@@ -46,13 +46,18 @@ export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 const OFFLINE = "HeyPi ist gerade nicht erreichbar. Bist du im Heimnetz oder im VPN?";
 
+/** Wert des Headers „Authorization“ – so schickt ihn die Web-App, und so gehört er in den Siri-Kurzbefehl. */
+export function authorizationValue(token: string): string {
+  return `Bearer ${token}`;
+}
+
 export function createApi(token: string, fetchImpl: FetchLike = (url, init) => fetch(url, init), base = ""): HeyPiApi {
   async function request<T>(path: string, init: RequestInit): Promise<T> {
     let response: Response;
     try {
       response = await fetchImpl(`${base}${path}`, {
         ...init,
-        headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${token}` },
+        headers: { ...(init.headers as Record<string, string> | undefined), Authorization: authorizationValue(token) },
         cache: "no-store",
       });
     } catch {

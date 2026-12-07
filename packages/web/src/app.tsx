@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ApiError, createApi, describeStatus, UnauthorizedError, type HeyPiApi } from "./api";
+import { ApiError, authorizationValue, createApi, describeStatus, UnauthorizedError, type HeyPiApi } from "./api";
+import { copyText } from "./platform/clipboard";
 import type { SpeechRecognizer } from "./platform/recognition";
 import type { Speaker } from "./platform/speech";
 import type { Settings } from "./settings";
@@ -16,7 +17,12 @@ export interface AppProps {
   readonly recognizer: SpeechRecognizer | null;
   readonly speaker: Speaker;
   readonly createApi?: (token: string) => HeyPiApi;
+  /** Zwischenablage; liefert false, wenn Kopieren nicht ging. */
+  readonly copy?: (text: string) => Promise<boolean>;
 }
+
+/** Kopieren für den Siri-Kurzbefehl: nichts zu zeigen, erledigt, oder Feld zum Abschreiben. */
+type SiriCopy = "idle" | "copied" | "manual";
 
 /** Schnellwahl: schickt dieselben Sätze, die man auch sagen könnte. */
 const QUICK_COMMANDS: readonly { readonly label: string; readonly text: string }[] = [
@@ -30,6 +36,7 @@ const QUICK_COMMANDS: readonly { readonly label: string; readonly text: string }
 const STATUS_INTERVAL_MS = 5_000;
 const MAX_ENTRIES = 6;
 const MIN_TOKEN_LENGTH = 16;
+const COPIED_NOTE_MS = 8_000;
 
 function MicIcon() {
   return (
@@ -40,7 +47,7 @@ function MicIcon() {
   );
 }
 
-export function App({ settings, recognizer, speaker, createApi: makeApi = createApi }: AppProps) {
+export function App({ settings, recognizer, speaker, createApi: makeApi = createApi, copy = copyText }: AppProps) {
   const [token, setToken] = useState<string | null>(settings.token);
   const [speak, setSpeak] = useState(settings.speak);
   const [entries, setEntries] = useState<readonly Entry[]>([]);
@@ -51,7 +58,9 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
   const [tokenInput, setTokenInput] = useState("");
+  const [siriCopy, setSiriCopy] = useState<SiriCopy>("idle");
   const inputRef = useRef<HTMLInputElement>(null);
+  const siriFieldRef = useRef<HTMLInputElement>(null);
   const nextId = useRef(1);
   const aborted = useRef(false);
   const api = useMemo(() => (token === null ? null : makeApi(token)), [token, makeApi]);
@@ -60,6 +69,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     (message: string) => {
       settings.token = null;
       setToken(null);
+      setSiriCopy("idle");
       setNotice(message);
       setStatusLine("Verbinde …");
     },
@@ -91,6 +101,19 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       document.removeEventListener("visibilitychange", whenVisible);
     };
   }, [api, refresh]);
+
+  useEffect(() => {
+    if (siriCopy === "copied") {
+      const timer = setTimeout(() => setSiriCopy("idle"), COPIED_NOTE_MS);
+      return () => clearTimeout(timer);
+    }
+    if (siriCopy === "manual") {
+      const field = siriFieldRef.current;
+      field?.focus();
+      field?.setSelectionRange(0, field.value.length);
+    }
+    return undefined;
+  }, [siriCopy]);
 
   const addEntry = (said: string, answer: string, understood: boolean) => {
     const entry = { id: nextId.current++, said, answer, understood };
@@ -180,6 +203,12 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     setTokenInput("");
     setNotice(null);
     setToken(value);
+  };
+
+  /** Kopiert „Bearer …“ für den Header des Siri-Kurzbefehls; geht das nicht, zum Abschreiben zeigen. */
+  const onCopyForSiri = async () => {
+    if (token === null) return;
+    setSiriCopy((await copy(authorizationValue(token))) ? "copied" : "manual");
   };
 
   const onSpeakChange = (event: Event) => {
@@ -309,7 +338,31 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
         <button type="button" class="link" onClick={() => logout("Bitte gib den Zugangsschlüssel ein.")}>
           Schlüssel ändern
         </button>
+        <button type="button" class="link" onClick={() => void onCopyForSiri()}>
+          Schlüssel für Siri kopieren
+        </button>
         {version !== null && <span class="version">Version {version}</span>}
+        {siriCopy === "copied" && (
+          <p class="siri-copy" role="status">
+            Kopiert. Im Siri-Kurzbefehl als Wert des Headers „Authorization“ einfügen.
+          </p>
+        )}
+        {siriCopy === "manual" && (
+          <div class="siri-copy">
+            <label for="siri-header">Kopieren ging nicht. Hier markieren und kopieren:</label>
+            <input
+              id="siri-header"
+              ref={siriFieldRef}
+              type="text"
+              readOnly
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              value={authorizationValue(token)}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </div>
+        )}
       </footer>
     </main>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, createApi, describeStatus, UnauthorizedError, type FetchLike, type StatusResponse } from "./api";
+import { ApiError, authorizationValue, createApi, describeStatus, UnauthorizedError, type FetchLike, type StatusResponse } from "./api";
 
 function respond(status: number, body: unknown): FetchLike {
   return async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -60,5 +60,11 @@ describe("Statuszeile", () => {
     [status({ erreichbar: false, fehler: "Music Assistant antwortet gerade nicht." }), "Music Assistant antwortet gerade nicht."],
   ])("%#: %s", (input, expected) => {
     expect(describeStatus(input)).toBe(expected);
+  });
+});
+
+describe("Header für den Siri-Kurzbefehl", () => {
+  it("ist „Bearer“, ein Leerzeichen und der Schlüssel", () => {
+    expect(authorizationValue("geheim-0123456789")).toBe("Bearer geheim-0123456789");
   });
 });

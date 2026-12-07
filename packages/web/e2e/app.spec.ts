@@ -92,3 +92,27 @@ test("zeigt ohne Spracherkennung den Weg übers Textfeld", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("Dieser Browser kann nicht zuhören.");
   await expect(page.getByRole("textbox", { name: "Befehl" })).toBeFocused();
 });
+
+test("kopiert die Header-Zeile für den Siri-Kurzbefehl", async ({ page, context }) => {
+  const errors = collectErrors(page);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`/#token=${E2E_TOKEN}`);
+  await page.getByRole("button", { name: "Schlüssel für Siri kopieren" }).click();
+  await expect(page.getByRole("status")).toHaveText(/^Kopiert\. Im Siri-Kurzbefehl/);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`Bearer ${E2E_TOKEN}`);
+  expect(errors).toEqual([]);
+});
+
+test("zeigt die Header-Zeile zum Abschreiben, wenn Kopieren nicht geht", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+  });
+  await page.goto(`/#token=${E2E_TOKEN}`);
+  await page.getByRole("button", { name: "Schlüssel für Siri kopieren" }).click();
+  const field = page.getByLabel("Kopieren ging nicht. Hier markieren und kopieren:");
+  await expect(field).toHaveValue(`Bearer ${E2E_TOKEN}`);
+  await expect(field).toBeFocused();
+  expect(await field.evaluate((input: HTMLInputElement) => input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0))).toBe(
+    `Bearer ${E2E_TOKEN}`,
+  );
+});

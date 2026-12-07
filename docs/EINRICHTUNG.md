@@ -64,7 +64,7 @@ Den angezeigten Link einmal auf jedem Gerät öffnen (Laptop, iPhone); die Web-A
 
 ## 7. Siri-Kurzbefehl
 
-Anleitung: [SIRI-KURZBEFEHL.md](SIRI-KURZBEFEHL.md). Den Schlüssel für den Header zeigt `sudo heypi schluessel`.
+Anleitung: [SIRI-KURZBEFEHL.md](SIRI-KURZBEFEHL.md). Die Zeile für den Header kopiert die Web-App auf dem iPhone (unten „Schlüssel für Siri kopieren“); `sudo heypi schluessel` zeigt sie auch.
 
 ## Im Betrieb
 

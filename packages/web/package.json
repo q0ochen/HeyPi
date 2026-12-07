@@ -1,7 +1,7 @@
 {
   "name": "@heypi/web",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "HeyPi als Web-App: großer Mikrofon-Knopf, Textfeld, Antworten zum Vorlesen.",
   "license": "CC0-1.0",
   "type": "module",

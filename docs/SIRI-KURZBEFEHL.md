@@ -5,7 +5,7 @@ Mit diesem Kurzbefehl sagst du „Hey Siri, Pi“, dann deinen Wunsch („Spiel 
 ## Vorher
 
 - HeyPi läuft auf dem Pi, und `https://hey.pi.e-ip.eu` ist im Browser erreichbar.
-- Du kennst den Zugangsschlüssel: `sudo heypi schluessel` zeigt ihn samt fertiger Header-Zeile.
+- Die Web-App ist auf dem iPhone eingerichtet. Unten auf **Schlüssel für Siri kopieren** tippen: Dann liegt die fertige Header-Zeile (`Bearer …`) in der Zwischenablage, und du fügst sie in Schritt 4 nur noch ein. Ohne Web-App zeigt `sudo heypi schluessel` dieselbe Zeile.
 
 ## Einrichten
 
@@ -18,7 +18,7 @@ Mit diesem Kurzbefehl sagst du „Hey Siri, Pi“, dann deinen Wunsch („Spiel 
    - **URL:** `https://hey.pi.e-ip.eu/api/befehl`
    - Auf den Pfeil tippen und aufklappen:
    - **Methode:** POST
-   - **Header:** neuer Header, Schlüssel `Authorization`, Wert `Bearer ` und direkt dahinter dein Zugangsschlüssel (ein Leerzeichen nach „Bearer“)
+   - **Header:** neuer Header, Schlüssel `Authorization`, Wert: die kopierte Zeile einfügen (`Bearer`, ein Leerzeichen, dann der Zugangsschlüssel)
    - **Anfragetext:** JSON → neues Feld vom Typ **Text**, Schlüssel `text`, Wert: Variable **Diktierter Text**
 5. Aktion **Wörterbuchwert abrufen** hinzufügen: **Wert** für Schlüssel `antwort` in **Inhalte der URL**.
 6. Aktion **Text sprechen** hinzufügen: Text = **Wörterbuchwert**.
