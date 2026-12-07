@@ -267,8 +267,10 @@ cmd_update() {
     ok "HeyPi $current ist aktuell"
     return
   fi
-  tmp="$(mktemp -d /tmp/heypi-update.XXXXXX)"
-  trap 'rm -rf "$tmp"' EXIT
+  # Global, nicht lokal: Die Aufräum-Falle läuft erst beim Beenden, nach dem Ende der Funktion.
+  HEYPI_UPDATE_DIR="$(mktemp -d /tmp/heypi-update.XXXXXX)"
+  trap 'if [[ -n ${HEYPI_UPDATE_DIR:-} ]]; then rm -rf -- "$HEYPI_UPDATE_DIR"; fi' EXIT
+  tmp=$HEYPI_UPDATE_DIR
   base="https://github.com/$REPO/releases/download/$tag"
   printf 'Lade HeyPi %s …\n' "$version"
   if ! curl -fsSL --proto '=https' --max-time 300 -o "$tmp/heypi-$version.tar.gz" "$base/heypi-$version.tar.gz" ||

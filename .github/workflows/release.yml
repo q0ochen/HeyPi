@@ -2,23 +2,33 @@ name: Release
 
 # Florian veröffentlicht ein Release auf GitHub (Tag v<Version>, Ziel main);
 # dieser Ablauf prüft den Stand, baut das Archiv und hängt es samt Prüfsumme an.
+# Bleibt der Lauf aus (so am 07.12.2026 bei v0.1.1): Actions → Release → Run workflow → Tag eintragen.
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag eines schon veröffentlichten Releases, z. B. v0.1.2"
+        required: true
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
   release:
     name: Archiv bauen und anhängen
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - uses: actions/setup-node@v4
         with:
@@ -40,4 +50,4 @@ jobs:
       - name: An das Release hängen
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" release/heypi-*.tar.gz release/heypi-*.tar.gz.sha256 --clobber
+        run: gh release upload "$RELEASE_TAG" release/heypi-*.tar.gz release/heypi-*.tar.gz.sha256 --clobber

@@ -1,7 +1,7 @@
 {
   "name": "heypi",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "HeyPi – Sprachsteuerung für den Raspberry Pi: Musik und Heizung per Siri-Kurzbefehl oder Web-App.",
   "license": "CC0-1.0",
   "type": "module",
