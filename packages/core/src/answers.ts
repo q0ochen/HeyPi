@@ -1,0 +1,87 @@
+import type { MediaKind } from "./commands";
+
+/** Was gespielt wird, für die Antwort. */
+export interface DescribedItem {
+  readonly kind: MediaKind;
+  readonly name: string;
+  readonly artists: readonly string[];
+}
+
+/** Was gerade läuft. */
+export interface NowPlayingInfo {
+  readonly title: string;
+  readonly artists: readonly string[];
+}
+
+/** „A“, „A und B“, „A, B und C“. */
+export function listArtists(artists: readonly string[]): string {
+  if (artists.length <= 1) return artists[0] ?? "";
+  return `${artists.slice(0, -1).join(", ")} und ${artists[artists.length - 1]}`;
+}
+
+const EXAMPLE = "Sag zum Beispiel: Spiel Musik von Norah Jones.";
+
+/** Antworten als kurze, ganze Sätze zum Anzeigen und Vorlesen. */
+export const answers = {
+  played(item: DescribedItem): string {
+    const by = item.artists.length > 0 ? ` von ${listArtists(item.artists)}` : "";
+    switch (item.kind) {
+      case "artist":
+        return `Ich spiele Musik von ${item.name}.`;
+      case "album":
+        return `Ich spiele das Album ${item.name}${by}.`;
+      case "track":
+        return `Ich spiele ${item.name}${by}.`;
+      case "playlist":
+        return `Ich spiele die Playlist ${item.name}.`;
+      case "radio":
+        return `Ich spiele ${item.name}.`;
+    }
+  },
+  notFound(query: string): string {
+    return `Dazu habe ich nichts gefunden: ${query}.`;
+  },
+  askWhat(kind: MediaKind | null): string {
+    switch (kind) {
+      case "radio":
+        return "Welchen Sender soll ich spielen?";
+      case "album":
+        return "Welches Album soll ich spielen?";
+      case "playlist":
+        return "Welche Playlist soll ich spielen?";
+      case "track":
+        return "Welches Lied soll ich spielen?";
+      default:
+        return `Was soll ich spielen? ${EXAMPLE}`;
+    }
+  },
+  resumed: "Weiter geht's.",
+  nothingToResume: `Gerade ist nichts in der Warteschlange. ${EXAMPLE}`,
+  paused: "Pause.",
+  stopped: "Musik ist aus.",
+  next: "Nächstes Lied.",
+  previous: "Zurück zum vorigen Lied.",
+  volume(percent: number): string {
+    return `Lautstärke ${percent} Prozent.`;
+  },
+  nothingPlaying: "Gerade läuft nichts.",
+  nowPlaying(info: NowPlayingInfo | null): string {
+    if (info === null) return "Gerade läuft nichts.";
+    return info.artists.length > 0 ? `Gerade läuft ${info.title} von ${listArtists(info.artists)}.` : `Gerade läuft ${info.title}.`;
+  },
+  help:
+    "Ich kann Musik spielen, zum Beispiel: Spiel Musik von Norah Jones, spiel das Album Come Away with Me oder spiel Radio Bayern 3. " +
+    "Außerdem verstehe ich Pause, weiter, nächstes Lied, zurück, lauter, leiser, Lautstärke 30 Prozent und: Was läuft gerade?",
+  unknown(text: string): string {
+    return text.length === 0 ? `Ja? ${EXAMPLE}` : `Das habe ich nicht verstanden: „${text}“. ${EXAMPLE}`;
+  },
+  musicUnavailable: "Music Assistant antwortet gerade nicht.",
+  musicUnauthorized: "Music Assistant lässt mich nicht rein. Der Zugangsschlüssel stimmt wohl nicht mehr.",
+  musicFailed: "Das hat nicht geklappt, Music Assistant hat einen Fehler gemeldet.",
+  playerMissing(name: string): string {
+    return `Ich finde den Lautsprecher ${name} nicht in Music Assistant.`;
+  },
+  unauthorized: "Der Zugangsschlüssel für HeyPi fehlt oder stimmt nicht.",
+  badRequest: "Das konnte ich nicht lesen. Schick mir einen Satz als Text.",
+  internalError: "Da ist bei mir etwas schiefgegangen.",
+} as const;

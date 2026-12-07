@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { Settings, tokenFromHash, type KeyValueStore } from "./settings";
+
+function memoryStore(): KeyValueStore & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => void data.set(key, value),
+    removeItem: (key) => void data.delete(key),
+  };
+}
+
+const brokenStore: KeyValueStore = {
+  getItem: () => {
+    throw new Error("gesperrt");
+  },
+  setItem: () => {
+    throw new Error("gesperrt");
+  },
+  removeItem: () => {
+    throw new Error("gesperrt");
+  },
+};
+
+describe("Einstellungen im Browser", () => {
+  it("liest den Schlüssel aus der Adresse", () => {
+    expect(tokenFromHash("#token=abc%2Bdef")).toBe("abc+def");
+    expect(tokenFromHash("#token=")).toBeNull();
+    expect(tokenFromHash("")).toBeNull();
+  });
+
+  it("merkt sich Schlüssel und Vorlesen", () => {
+    const store = memoryStore();
+    const settings = new Settings(store);
+    expect(settings.token).toBeNull();
+    expect(settings.speak).toBe(true);
+    settings.token = "0123456789abcdef";
+    settings.speak = false;
+    expect(new Settings(store).token).toBe("0123456789abcdef");
+    expect(new Settings(store).speak).toBe(false);
+    settings.token = null;
+    expect(store.data.has("heypi.zugang")).toBe(false);
+  });
+
+  it("kommt ohne nutzbaren Speicher aus", () => {
+    for (const store of [null, brokenStore]) {
+      const settings = new Settings(store);
+      settings.token = "0123456789abcdef";
+      settings.speak = false;
+      expect(settings.token).toBe("0123456789abcdef");
+      expect(settings.speak).toBe(false);
+    }
+  });
+});

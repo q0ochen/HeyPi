@@ -1,0 +1,102 @@
+import { germanTokens, type MediaKind } from "@heypi/core";
+import { MusicCommandError, type MusicItem, type MusicPort, type NowPlaying, type PlaybackState, type PlayerStatus } from "./port";
+
+/** Ein kleiner Katalog für Entwicklung und Tests. */
+export const FAKE_CATALOG: readonly MusicItem[] = [
+  { kind: "artist", name: "Norah Jones", artists: [], uri: "fake://artist/norah-jones" },
+  { kind: "album", name: "Come Away with Me (Remastered)", artists: ["Norah Jones"], uri: "fake://album/come-away-with-me" },
+  { kind: "track", name: "Don't Know Why", artists: ["Norah Jones"], uri: "fake://track/dont-know-why" },
+  { kind: "artist", name: "Queen", artists: [], uri: "fake://artist/queen" },
+  { kind: "track", name: "Bohemian Rhapsody", artists: ["Queen"], uri: "fake://track/bohemian-rhapsody" },
+  { kind: "artist", name: "Die Toten Hosen", artists: [], uri: "fake://artist/die-toten-hosen" },
+  { kind: "track", name: "Hallelujah", artists: ["Jeff Buckley"], uri: "fake://track/hallelujah-buckley" },
+  { kind: "track", name: "Hallelujah", artists: ["Leonard Cohen"], uri: "fake://track/hallelujah-cohen" },
+  { kind: "playlist", name: "Sport", artists: [], uri: "fake://playlist/sport" },
+  { kind: "radio", name: "BAYERN 3", artists: [], uri: "fake://radio/bayern-3" },
+  { kind: "radio", name: "Deutschlandfunk", artists: [], uri: "fake://radio/deutschlandfunk" },
+];
+
+/** Zwei Wörter passen, wenn sie gleich anfangen (grobe Suche wie bei einem echten Dienst). */
+function wordsMatch(query: string, word: string): boolean {
+  const length = Math.min(3, query.length);
+  return query.length > 0 && word.slice(0, length) === query.slice(0, length);
+}
+
+/** Musik-Attrappe: merkt sich alles, spielt nichts. */
+export class FakeMusic implements MusicPort {
+  state: PlaybackState = "idle";
+  volume = 30;
+  current: MusicItem | null = null;
+  readonly calls: string[] = [];
+  /** Wird gesetzt, damit der nächste Aufruf mit diesem Fehler scheitert. */
+  failure: Error | null = null;
+
+  constructor(private readonly catalog: readonly MusicItem[] = FAKE_CATALOG) {}
+
+  private record(call: string): void {
+    this.calls.push(call);
+    if (this.failure !== null) throw this.failure;
+  }
+
+  async search(query: string, kinds: readonly MediaKind[]): Promise<MusicItem[]> {
+    this.record(`search ${query}`);
+    const queryWords = germanTokens(query).filter((word) => word.length >= 2);
+    return this.catalog.filter((item) => {
+      if (!kinds.includes(item.kind)) return false;
+      const itemWords = germanTokens(`${item.name} ${item.artists.join(" ")}`);
+      return queryWords.some((queryWord) => itemWords.some((itemWord) => wordsMatch(queryWord, itemWord)));
+    });
+  }
+
+  async play(item: MusicItem): Promise<void> {
+    this.record(`play ${item.uri}`);
+    this.current = item;
+    this.state = "playing";
+  }
+
+  async pause(): Promise<void> {
+    this.record("pause");
+    if (this.state === "playing") this.state = "paused";
+  }
+
+  async resume(): Promise<boolean> {
+    this.record("resume");
+    if (this.current === null) return false;
+    this.state = "playing";
+    return true;
+  }
+
+  async stop(): Promise<void> {
+    this.record("stop");
+    this.state = "idle";
+  }
+
+  async next(): Promise<void> {
+    this.record("next");
+    if (this.state === "idle") throw new MusicCommandError("player_queues/next", null, "Queue is not active");
+  }
+
+  async previous(): Promise<void> {
+    this.record("previous");
+    if (this.state === "idle") throw new MusicCommandError("player_queues/previous", null, "Queue is not active");
+  }
+
+  async setVolume(percent: number): Promise<void> {
+    this.record(`volume ${percent}`);
+    this.volume = Math.round(Math.min(100, Math.max(0, percent)));
+  }
+
+  async status(): Promise<PlayerStatus> {
+    this.record("status");
+    return { state: this.state, volume: this.volume, nowPlaying: this.state === "idle" ? null : this.describeCurrent() };
+  }
+
+  private describeCurrent(): NowPlaying | null {
+    const current = this.current;
+    if (current === null) return null;
+    if (current.kind === "track" || current.kind === "radio") return { title: current.name, artists: current.artists };
+    const artist = current.kind === "artist" ? current.name : current.artists[0];
+    const track = this.catalog.find((item) => item.kind === "track" && artist !== undefined && item.artists.includes(artist));
+    return track !== undefined ? { title: track.name, artists: track.artists } : { title: `${current.name}, Titel 1`, artists: current.artists };
+  }
+}

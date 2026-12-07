@@ -1,0 +1,153 @@
+import { describe, expect, it } from "vitest";
+import type { Command, MediaKind, PlayCommand } from "../src/commands";
+import { parseCandidates, parseCommand } from "../src/parse";
+
+function asPlay(command: Command): PlayCommand {
+  expect(command.kind).toBe("play");
+  return command as PlayCommand;
+}
+
+describe("Musik spielen", () => {
+  const cases: [string, MediaKind | null, string][] = [
+    ["Spiel Musik von Norah Jones", "artist", "Norah Jones"],
+    ["Hey Pi, spiel Musik von Norah Jones", "artist", "Norah Jones"],
+    ["hey pi spiel mal was von Queen", "artist", "Queen"],
+    ["HeyPi spiele Lieder von den Toten Hosen", "artist", "Toten Hosen"],
+    ["Pi, spiel bitte Musik von AnnenMayKantereit.", "artist", "AnnenMayKantereit"],
+    ["Musik von Seeed", "artist", "Seeed"],
+    ["Spiel das Album Come Away with Me", "album", "Come Away with Me"],
+    ["spiel meine Playlist Sport", "playlist", "Sport"],
+    ["Spiel Radio Bayern 3", "radio", "Bayern 3"],
+    ["spiel den Sender Deutschlandfunk", "radio", "Deutschlandfunk"],
+    ["Radio Bamberg", "radio", "Bamberg"],
+    ["Spiel das Lied Hallelujah", "track", "Hallelujah"],
+    ["Spiel Norah Jones", null, "Norah Jones"],
+    ["spiel Hallelujah von Leonard Cohen", null, "Hallelujah von Leonard Cohen"],
+    ["Spiel Norah Jones ab", null, "Norah Jones"],
+  ];
+  it.each(cases)("„%s“ → %s „%s“", (text, kind, query) => {
+    const command = asPlay(parseCommand(text));
+    expect(command.mediaKind).toBe(kind);
+    expect(command.query).toBe(query);
+  });
+
+  it("formuliert Bitten um: kannst du … spielen, ich will … hören, mach … an, leg … auf", () => {
+    expect(asPlay(parseCommand("Hey Pi, kannst du bitte Norah Jones spielen?")).query).toBe("Norah Jones");
+    expect(asPlay(parseCommand("Ich möchte Radio Bayern 3 hören")).mediaKind).toBe("radio");
+    expect(asPlay(parseCommand("Ich würde gerne Queen hören")).query).toBe("Queen");
+    expect(asPlay(parseCommand("Mach mal Seeed an")).query).toBe("Seeed");
+    const lay = asPlay(parseCommand("Leg mal was von Queen auf"));
+    expect(lay.mediaKind).toBe("artist");
+    expect(lay.query).toBe("Queen");
+  });
+
+  it("liest „Titel von Künstler“ auf jede mögliche Art", () => {
+    const command = asPlay(parseCommand("Spiel Bolero von Herbert von Karajan"));
+    expect(command.readings).toEqual([
+      { title: "Bolero von Herbert von Karajan", artist: null },
+      { title: "Bolero", artist: "Herbert von Karajan" },
+      { title: "Bolero von Herbert", artist: "Karajan" },
+    ]);
+    expect(command.searches).toEqual(["Bolero von Herbert von Karajan", "Bolero Herbert Karajan"]);
+  });
+
+  it("lässt beim Suchen „von“ samt Artikel weg", () => {
+    expect(asPlay(parseCommand("spiele das Lied Yesterday von den Beatles")).searches).toEqual(["Yesterday von den Beatles", "Yesterday Beatles"]);
+  });
+
+  it("überhört Unbestimmtes am Anfang", () => {
+    expect(asPlay(parseCommand("spiel mal ein bisschen Jazz")).query).toBe("Jazz");
+    expect(asPlay(parseCommand("Spiel etwas Musik von Queen"))).toMatchObject({ mediaKind: "artist", query: "Queen" });
+    expect(parseCommand("spiel etwas")).toEqual({ kind: "resume" });
+    expect(parseCommand("spiel was anderes")).toEqual({ kind: "next" });
+  });
+
+  it("sucht beim Radio auch mit dem Wort Radio und mit Ziffern", () => {
+    const bamberg = asPlay(parseCommand("spiel Radio Bamberg"));
+    expect(bamberg.searches).toEqual(["Bamberg", "Radio Bamberg"]);
+    expect(bamberg.readings).toEqual([
+      { title: "Bamberg", artist: null },
+      { title: "Radio Bamberg", artist: null },
+    ]);
+    const bayern = asPlay(parseCommand("Spiel Radio Bayern drei"));
+    expect(bayern.query).toBe("Bayern drei");
+    expect(bayern.searches).toEqual(["Bayern 3", "Bayern drei", "Radio Bayern 3", "Radio Bayern drei"]);
+    expect(bayern.readings).toContainEqual({ title: "Bayern 3", artist: null });
+    expect(asPlay(parseCommand("spiel Radio eins")).searches).toEqual(["eins", "Radio 1", "Radio eins"]);
+  });
+
+  it("probiert bei Titeln auch Ziffern, lässt aber Artikel stehen", () => {
+    expect(asPlay(parseCommand("Spiel neunundneunzig Luftballons")).searches).toEqual(["neunundneunzig Luftballons", "99 Luftballons"]);
+    expect(asPlay(parseCommand("Spiel eine Nacht in Venedig")).searches).toEqual(["eine Nacht in Venedig"]);
+  });
+
+  it("fragt nach, wenn nur die Art genannt ist", () => {
+    const command = asPlay(parseCommand("Spiel Radio"));
+    expect(command.query).toBe("");
+    expect(command.searches).toEqual([]);
+  });
+});
+
+describe("Steuerung", () => {
+  const cases: [string, Command][] = [
+    ["Pause", { kind: "pause" }],
+    ["Hey Pi, Pause bitte", { kind: "pause" }],
+    ["halt", { kind: "pause" }],
+    ["Stopp", { kind: "stop" }],
+    ["Mach die Musik aus", { kind: "stop" }],
+    ["Musik aus", { kind: "stop" }],
+    ["hör auf", { kind: "stop" }],
+    ["weiter", { kind: "resume" }],
+    ["Spiel weiter", { kind: "resume" }],
+    ["Spiel Musik", { kind: "resume" }],
+    ["Musik an", { kind: "resume" }],
+    ["Mach Musik an", { kind: "resume" }],
+    ["Musik", { kind: "resume" }],
+    ["Nächstes Lied", { kind: "next" }],
+    ["Spiel das nächste Lied", { kind: "next" }],
+    ["weiter zum nächsten Song", { kind: "next" }],
+    ["überspringen", { kind: "next" }],
+    ["zurück", { kind: "previous" }],
+    ["das vorherige Lied", { kind: "previous" }],
+    ["lauter", { kind: "volumeUp" }],
+    ["Mach etwas lauter", { kind: "volumeUp" }],
+    ["leiser bitte", { kind: "volumeDown" }],
+    ["Lautstärke runter", { kind: "volumeDown" }],
+    ["Lautstärke auf 30 Prozent", { kind: "volumeSet", percent: 30 }],
+    ["Lautstärke 45", { kind: "volumeSet", percent: 45 }],
+    ["Lautstärke dreißig Prozent", { kind: "volumeSet", percent: 30 }],
+    ["Lautstärke fünf und zwanzig", { kind: "volumeSet", percent: 25 }],
+    ["Stell die Lautstärke ein bisschen höher", { kind: "volumeUp" }],
+    ["Was läuft gerade?", { kind: "nowPlaying" }],
+    ["Was ist das für ein Lied?", { kind: "nowPlaying" }],
+    ["Wer singt das?", { kind: "nowPlaying" }],
+    ["Welcher Sender ist das?", { kind: "nowPlaying" }],
+    ["Hilfe", { kind: "help" }],
+    ["Hey Pi, hilf mir", { kind: "help" }],
+    ["Halt die Musik an", { kind: "pause" }],
+    ["HP, Pause", { kind: "pause" }],
+    ["Hey Pi, nächster Song", { kind: "next" }],
+    ["Wie heißt der Song?", { kind: "nowPlaying" }],
+    ["Hey Pi, mach die Musik an", { kind: "resume" }],
+    ["Hey Pi, Musik stoppen", { kind: "stop" }],
+    ["Ruhe", { kind: "stop" }],
+    ["Was kannst du?", { kind: "help" }],
+  ];
+  it.each(cases)("„%s“", (text, expected) => {
+    expect(parseCommand(text)).toEqual(expected);
+  });
+});
+
+describe("Unverstandenes", () => {
+  it("meldet Unbekanntes mit dem bereinigten Text", () => {
+    expect(parseCommand("Hey Pi, wie wird das Wetter?")).toEqual({ kind: "unknown", text: "wie wird das Wetter" });
+    expect(parseCommand("Hey Pi")).toEqual({ kind: "unknown", text: "" });
+    expect(parseCommand("   ")).toEqual({ kind: "unknown", text: "" });
+  });
+
+  it("nimmt aus mehreren Erkennungsergebnissen das erste verständliche", () => {
+    expect(parseCandidates(["Hey Pi Spielmusik", "Hey Pi spiel Musik von Queen"])).toMatchObject({ kind: "play", query: "Queen" });
+    expect(parseCandidates(["bla", "blub"])).toEqual({ kind: "unknown", text: "bla" });
+    expect(parseCandidates([])).toEqual({ kind: "unknown", text: "" });
+  });
+});

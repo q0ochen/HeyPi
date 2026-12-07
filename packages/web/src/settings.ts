@@ -1,0 +1,71 @@
+/** Merkt sich Zugangsschlüssel und Vorlesen im Browser (localStorage, falls erlaubt). */
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+const TOKEN_KEY = "heypi.zugang";
+const SPEAK_KEY = "heypi.vorlesen";
+
+/** localStorage kann fehlen oder gesperrt sein (privates Surfen); dann gilt nur die laufende Sitzung. */
+export function browserStore(): KeyValueStore | null {
+  try {
+    const storage = globalThis.localStorage;
+    const probe = "heypi.probe";
+    storage.setItem(probe, probe);
+    storage.removeItem(probe);
+    return storage;
+  } catch {
+    return null;
+  }
+}
+
+/** Liest `#token=…` aus der Adresse, z. B. aus einem Lesezeichen. */
+export function tokenFromHash(hash: string): string | null {
+  const token = new URLSearchParams(hash.replace(/^#/, "")).get("token")?.trim() ?? "";
+  return token.length > 0 ? token : null;
+}
+
+export class Settings {
+  private memoryToken: string | null = null;
+  private memorySpeak = true;
+
+  constructor(private readonly store: KeyValueStore | null) {}
+
+  get token(): string | null {
+    try {
+      return this.store?.getItem(TOKEN_KEY) ?? this.memoryToken;
+    } catch {
+      return this.memoryToken;
+    }
+  }
+
+  set token(value: string | null) {
+    this.memoryToken = value;
+    try {
+      if (value === null) this.store?.removeItem(TOKEN_KEY);
+      else this.store?.setItem(TOKEN_KEY, value);
+    } catch {
+      // nur für diese Sitzung
+    }
+  }
+
+  get speak(): boolean {
+    try {
+      const stored = this.store?.getItem(SPEAK_KEY);
+      return stored === null || stored === undefined ? this.memorySpeak : stored === "ja";
+    } catch {
+      return this.memorySpeak;
+    }
+  }
+
+  set speak(value: boolean) {
+    this.memorySpeak = value;
+    try {
+      this.store?.setItem(SPEAK_KEY, value ? "ja" : "nein");
+    } catch {
+      // nur für diese Sitzung
+    }
+  }
+}

@@ -1,0 +1,38 @@
+name: Prüfen
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Typen, Lint, Tests, Bau, Rauchtest, Browsertests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Abhängigkeiten (exakt nach package-lock.json)
+        run: npm ci
+
+      # Google Chrome ist auf den GitHub-Rechnern installiert; Playwright nutzt ihn direkt.
+      - name: npm run check
+        run: npm run check
+
+      # Auf dem Pi läuft Node 20 aus Debian Trixie: das Bündel dort noch einmal starten.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Rauchtest mit Node 20
+        run: |
+          node --version
+          npm run smoke

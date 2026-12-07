@@ -1,0 +1,23 @@
+{
+  "name": "@heypi/web",
+  "private": true,
+  "version": "0.1.0",
+  "description": "HeyPi als Web-App: großer Mikrofon-Knopf, Textfeld, Antworten zum Vorlesen.",
+  "license": "CC0-1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "vite": "8.4.1"
+  }
+}

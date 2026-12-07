@@ -1,0 +1,53 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { buildApp } from "./app";
+import { ConfigError, loadConfig, type Config } from "./config";
+import { FakeMusic } from "./music/fake";
+import { MusicAssistantMusic } from "./music/musicAssistant";
+import type { MusicPort } from "./music/port";
+import { VERSION } from "./version";
+
+/** systemd startet bei diesem Code nicht neu (RestartPreventExitStatus=78): Ohne richtige Einstellungen hilft kein Neustart. */
+const EXIT_CONFIG = 78;
+
+/** Im Release liegt die Web-App neben dem Server: /opt/heypi/server/heypi-server.mjs und /opt/heypi/web/. */
+function bundledWebDir(): string | null {
+  const dir = fileURLToPath(new URL("../web/", import.meta.url));
+  return existsSync(`${dir}index.html`) ? dir : null;
+}
+
+function createMusic(config: Config): MusicPort {
+  if (config.fakeMusic) return new FakeMusic();
+  return new MusicAssistantMusic({ url: config.musicAssistantUrl, token: config.musicAssistantToken, playerName: config.playerName });
+}
+
+async function main(): Promise<void> {
+  let config: Config;
+  try {
+    config = loadConfig(process.env, bundledWebDir());
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      console.error(`HeyPi startet nicht: ${error.message}`);
+      process.exit(EXIT_CONFIG);
+    }
+    throw error;
+  }
+  const app = await buildApp({ token: config.token, music: createMusic(config), webDir: config.webDir, logger: { level: config.logLevel }, version: VERSION });
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      app.log.info(`${signal}: HeyPi beendet sich.`);
+      void app.close().then(() => process.exit(0));
+    });
+  }
+  await app.listen({ host: config.host, port: config.port });
+  app.log.info(
+    { version: VERSION, musik: config.fakeMusic ? "Attrappe" : config.musicAssistantUrl, lautsprecher: config.playerName, webApp: config.webDir ?? "aus" },
+    "HeyPi läuft",
+  );
+  if (!config.fakeMusic && config.musicAssistantToken === null) app.log.warn("MA_TOKEN fehlt: Music Assistant verlangt einen Zugangsschlüssel.");
+}
+
+main().catch((error: unknown) => {
+  console.error("HeyPi ist abgestürzt:", error);
+  process.exit(1);
+});

@@ -1,0 +1,17 @@
+{
+  "name": "@heypi/core",
+  "private": true,
+  "version": "0.1.0",
+  "description": "HeyPi-Kern: versteht deutsche Sprachbefehle und bewertet Suchtreffer. Ohne Ein- und Ausgabe.",
+  "license": "CC0-1.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  }
+}

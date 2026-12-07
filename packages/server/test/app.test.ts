@@ -1,0 +1,168 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app";
+import { FakeMusic } from "../src/music/fake";
+import { MusicUnavailableError } from "../src/music/port";
+
+const TOKEN = "test-zugang-0123456789abcdef";
+const auth = { authorization: `Bearer ${TOKEN}` };
+
+async function app(music = new FakeMusic(), webDir: string | null = null) {
+  return buildApp({ token: TOKEN, music, webDir, version: "9.9.9" });
+}
+
+describe("Schnittstelle", () => {
+  it("meldet sich gesund, ohne Zugangsschlüssel", async () => {
+    const server = await app();
+    const response = await server.inject({ method: "GET", url: "/api/gesund" });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ ok: true, version: "9.9.9" });
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it.each([
+    ["ohne Kopfzeile", {}],
+    ["mit falschem Schlüssel", { authorization: "Bearer falsch" }],
+    ["mit anderem Verfahren", { authorization: `Basic ${TOKEN}` }],
+    ["mit angehängtem Text", { authorization: `Bearer ${TOKEN} x` }],
+  ])("lehnt Befehle %s ab", async (_name, headers) => {
+    const music = new FakeMusic();
+    const server = await app(music);
+    const response = await server.inject({ method: "POST", url: "/api/befehl", headers, payload: { text: "Pause" } });
+    expect(response.statusCode).toBe(401);
+    expect(response.headers["www-authenticate"]).toBe('Bearer realm="HeyPi"');
+    expect(response.json()).toMatchObject({ verstanden: false, antwort: "Der Zugangsschlüssel für HeyPi fehlt oder stimmt nicht." });
+    expect(music.calls).toEqual([]);
+  });
+
+  it("schützt auch anders geschriebene Adressen", async () => {
+    const server = await app();
+    for (const url of ["/api/%62efehl", "/api//befehl", "/api/befehl?x=1"]) {
+      const response = await server.inject({ method: "POST", url, payload: { text: "Pause" } });
+      expect([401, 404]).toContain(response.statusCode);
+    }
+    const status = await server.inject({ method: "GET", url: "/api/status/" });
+    expect([401, 404]).toContain(status.statusCode);
+  });
+
+  it("führt einen Satz aus und nennt, was erkannt wurde", async () => {
+    const music = new FakeMusic();
+    const server = await app(music);
+    const response = await server.inject({ method: "POST", url: "/api/befehl", headers: auth, payload: { text: " Hey Pi, spiel Queen " } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      verstanden: true,
+      aktion: "play",
+      antwort: "Ich spiele Musik von Queen.",
+      gespielt: { art: "artist", name: "Queen", kuenstler: [] },
+      erkannt: "Hey Pi, spiel Queen",
+    });
+  });
+
+  it("nimmt den ersten verständlichen Kandidaten", async () => {
+    const server = await app();
+    const response = await server.inject({
+      method: "POST",
+      url: "/api/befehl",
+      headers: auth,
+      payload: { kandidaten: ["Hey Pi Spielmusik von", "Hey Pi spiel Musik von Queen", "Hey Pi spiel Musik von Quinn"] },
+    });
+    expect(response.json()).toMatchObject({ verstanden: true, erkannt: "Hey Pi spiel Musik von Queen" });
+  });
+
+  it("antwortet auch auf leere Sätze mit etwas Vorlesbarem", async () => {
+    const server = await app();
+    const response = await server.inject({ method: "POST", url: "/api/befehl", headers: auth, payload: { text: "   " } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ verstanden: false, aktion: "unknown", antwort: "Ja? Sag zum Beispiel: Spiel Musik von Norah Jones.", erkannt: "" });
+  });
+
+  it.each([
+    ["falscher Typ", { text: 42 }],
+    ["zu langer Text", { text: "x".repeat(501) }],
+    ["zu viele Kandidaten", { kandidaten: Array.from({ length: 11 }, () => "Pause") }],
+    ["kein JSON", "Pause"],
+  ])("weist ungültige Anfragen ab: %s", async (_name, payload) => {
+    const server = await app();
+    const response = await server.inject({
+      method: "POST",
+      url: "/api/befehl",
+      headers: { ...auth, "content-type": typeof payload === "string" ? "text/plain" : "application/json" },
+      payload: typeof payload === "string" ? payload : JSON.stringify(payload),
+    });
+    expect([400, 415]).toContain(response.statusCode);
+    expect(response.json()).toMatchObject({ verstanden: false, antwort: "Das konnte ich nicht lesen. Schick mir einen Satz als Text." });
+  });
+
+  it("meldet den Status der Musik", async () => {
+    const music = new FakeMusic();
+    const server = await app(music);
+    await server.inject({ method: "POST", url: "/api/befehl", headers: auth, payload: { text: "spiel Hallelujah von Jeff Buckley" } });
+    const response = await server.inject({ method: "GET", url: "/api/status", headers: auth });
+    expect(response.json()).toEqual({
+      version: "9.9.9",
+      musik: { erreichbar: true, zustand: "playing", titel: "Hallelujah", kuenstler: "Jeff Buckley", lautstaerke: 30 },
+    });
+  });
+
+  it("meldet im Status, wenn Music Assistant fehlt", async () => {
+    const music = new FakeMusic();
+    music.failure = new MusicUnavailableError("weg");
+    const server = await app(music);
+    const response = await server.inject({ method: "GET", url: "/api/status", headers: auth });
+    expect(response.json()).toEqual({
+      version: "9.9.9",
+      musik: { erreichbar: false, zustand: "unknown", titel: null, kuenstler: null, lautstaerke: null, fehler: "Music Assistant antwortet gerade nicht." },
+    });
+  });
+
+  it("antwortet auf Unbekanntes mit 404", async () => {
+    const server = await app();
+    const response = await server.inject({ method: "GET", url: "/gibt-es-nicht" });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ fehler: "Nicht gefunden." });
+  });
+});
+
+describe("Web-App", () => {
+  let webDir: string;
+
+  beforeAll(() => {
+    webDir = mkdtempSync(join(tmpdir(), "heypi-web-"));
+    mkdirSync(join(webDir, "assets"));
+    writeFileSync(join(webDir, "index.html"), "<!doctype html><title>HeyPi</title>");
+    writeFileSync(join(webDir, "assets", "index-abc123.js"), "console.log('HeyPi');");
+  });
+
+  afterAll(() => rmSync(webDir, { recursive: true, force: true }));
+
+  it("liefert die Seite mit strenger Content-Security-Policy und ohne Zwischenspeicher", async () => {
+    const server = await app(new FakeMusic(), webDir);
+    const response = await server.inject({ method: "GET", url: "/" });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("<title>HeyPi</title>");
+    expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
+    expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(response.headers["cache-control"]).toBe("no-cache");
+  });
+
+  it("lässt Dateien mit Prüfsumme lange im Zwischenspeicher", async () => {
+    const server = await app(new FakeMusic(), webDir);
+    const response = await server.inject({ method: "GET", url: "/assets/index-abc123.js" });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+  });
+
+  it("liefert nichts außerhalb des Ordners", async () => {
+    const server = await app(new FakeMusic(), webDir);
+    const response = await server.inject({ method: "GET", url: "/../package.json" });
+    expect(response.statusCode).toBe(404);
+  });
+
+  it("kommt ohne gebaute Web-App aus", async () => {
+    const server = await app(new FakeMusic(), join(webDir, "fehlt"));
+    expect((await server.inject({ method: "GET", url: "/" })).statusCode).toBe(404);
+  });
+});

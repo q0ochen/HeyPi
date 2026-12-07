@@ -1,0 +1,39 @@
+/** Arten von Musik, nach denen Music Assistant sucht. */
+export type MediaKind = "artist" | "album" | "track" | "playlist" | "radio";
+
+export const ALL_MEDIA_KINDS: readonly MediaKind[] = ["artist", "album", "playlist", "track", "radio"];
+
+/** Eine Lesart des Gesprochenen: Titel (oder Künstler, Album, Sender) und gegebenenfalls ein Künstler dazu. */
+export interface Reading {
+  readonly title: string;
+  readonly artist: string | null;
+}
+
+/** „Spiel …“: was gesucht und wie das Ergebnis bewertet wird. */
+export interface PlayCommand {
+  readonly kind: "play";
+  /** Gesuchte Art; `null` heißt: alles durchsuchen. */
+  readonly mediaKind: MediaKind | null;
+  /** Das Gewünschte, wie es gesagt wurde (für Antworten). */
+  readonly query: string;
+  /** Suchtexte für Music Assistant, der Reihe nach, bis etwas gefunden wird. */
+  readonly searches: readonly string[];
+  /** Lesarten zum Bewerten der Treffer, z. B. „Bolero“ von „Herbert von Karajan“. */
+  readonly readings: readonly Reading[];
+}
+
+export type Command =
+  | PlayCommand
+  | { readonly kind: "resume" }
+  | { readonly kind: "pause" }
+  | { readonly kind: "stop" }
+  | { readonly kind: "next" }
+  | { readonly kind: "previous" }
+  | { readonly kind: "volumeUp" }
+  | { readonly kind: "volumeDown" }
+  | { readonly kind: "volumeSet"; readonly percent: number }
+  | { readonly kind: "nowPlaying" }
+  | { readonly kind: "help" }
+  | { readonly kind: "unknown"; readonly text: string };
+
+export type CommandKind = Command["kind"];

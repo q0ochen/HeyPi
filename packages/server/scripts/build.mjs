@@ -1,0 +1,51 @@
+// Bündelt den Server samt Abhängigkeiten in eine Datei, damit auf dem Pi `node` genügt.
+// Daneben entsteht THIRD-PARTY-LICENSES.txt mit den Lizenzen der eingebündelten Pakete.
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const serverDir = fileURLToPath(new URL("..", import.meta.url));
+const rootDir = join(serverDir, "..", "..");
+const distDir = join(serverDir, "dist");
+const { version } = JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8"));
+
+mkdirSync(distDir, { recursive: true });
+const result = await build({
+  absWorkingDir: serverDir,
+  entryPoints: [join(serverDir, "src", "main.ts")],
+  outfile: join(distDir, "heypi-server.mjs"),
+  bundle: true,
+  platform: "node",
+  target: "node20",
+  format: "esm",
+  // Eingebündelte CommonJS-Pakete rufen `require` auf; in einem ES-Modul muss es erst angelegt werden.
+  banner: { js: "import { createRequire as __heypiCreateRequire } from 'node:module';\nconst require = __heypiCreateRequire(import.meta.url);" },
+  define: { __HEYPI_VERSION__: JSON.stringify(version) },
+  legalComments: "none",
+  metafile: true,
+  logLevel: "warning",
+});
+
+/** Paketordner (…/node_modules/name oder …/node_modules/@scope/name) einer eingebündelten Datei. */
+function packageDir(file) {
+  const parts = resolve(serverDir, file).split(sep);
+  const index = parts.lastIndexOf("node_modules");
+  if (index < 0) return null;
+  const length = parts[index + 1]?.startsWith("@") ? 3 : 2;
+  return parts.slice(0, index + length).join(sep);
+}
+
+const packages = [...new Set(Object.keys(result.metafile.inputs).map(packageDir).filter(Boolean))].sort();
+const sections = packages.map((dir) => {
+  const meta = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  const licenseFile = readdirSync(dir).find((name) => /^(licen[cs]e|copying)(\.|$)/i.test(name));
+  const text = licenseFile ? readFileSync(join(dir, licenseFile), "utf8").trim() : `Lizenz laut package.json: ${meta.license ?? "unbekannt"}`;
+  return `${meta.name} ${meta.version} (${meta.license ?? "?"})\n${"-".repeat(60)}\n${text}\n`;
+});
+writeFileSync(
+  join(distDir, "THIRD-PARTY-LICENSES.txt"),
+  `HeyPi ${version} enthält diese Pakete:\n\n${sections.join("\n")}`,
+);
+const size = (readFileSync(join(distDir, "heypi-server.mjs")).length / 1024).toFixed(0);
+console.log(`heypi-server.mjs (${size} KiB, ${packages.length} Pakete) in ${relative(rootDir, distDir).split(sep).join("/")}/`);

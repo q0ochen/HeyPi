@@ -1,0 +1,37 @@
+{
+  "name": "heypi",
+  "private": true,
+  "version": "0.1.0",
+  "description": "HeyPi – Sprachsteuerung für den Raspberry Pi: Musik und Heizung per Siri-Kurzbefehl oder Web-App.",
+  "license": "CC0-1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/server",
+    "packages/web"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "smoke": "node packages/server/scripts/smoke.mjs",
+    "e2e": "npm run e2e --workspace @heypi/web",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run smoke && npm run e2e",
+    "dev:server": "npm run dev --workspace @heypi/server",
+    "dev:web": "npm run dev --workspace @heypi/web",
+    "release:pack": "node scripts/pack-release.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.5",
+    "eslint": "10.13.0",
+    "globals": "17.13.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.0",
+    "vitest": "5.1.0"
+  }
+}
