@@ -82,7 +82,7 @@ npm run build --workspace @heypi/web
 npm run dev:server   # http://127.0.0.1:8930/#token=nur-zum-entwickeln-1234
 ```
 
-Ein Tag wie `v0.1.0` baut auf GitHub ein Release-Archiv mit Server-Bündel, Web-App und Lizenzen.
+Wird auf GitHub ein Release veröffentlicht (Tag `v<Version>`), baut GitHub Actions das Archiv mit Server-Bündel, Web-App, Einrichtungsskript und Lizenzen und hängt es samt Prüfsumme an.
 
 ## Auf dem Pi einrichten
 

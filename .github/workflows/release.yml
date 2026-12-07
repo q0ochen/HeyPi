@@ -1,15 +1,21 @@
 name: Release
 
+# Florian veröffentlicht ein Release auf GitHub (Tag v<Version>, Ziel main);
+# dieser Ablauf prüft den Stand, baut das Archiv und hängt es samt Prüfsumme an.
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
-    name: Release bauen und veröffentlichen
+    name: Archiv bauen und anhängen
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,16 +28,16 @@ jobs:
       - name: Abhängigkeiten (exakt nach package-lock.json)
         run: npm ci
 
+      - name: Shell-Skripte prüfen (shellcheck)
+        run: shellcheck -s bash deploy/install.sh deploy/heypi packages/web/scripts/icons.sh
+
       - name: npm run check
         run: npm run check
 
-      - name: Archiv packen
+      - name: Archiv packen (prüft, ob Tag und Version zusammenpassen)
         run: npm run release:pack
 
-      - name: Auf GitHub veröffentlichen
+      - name: An das Release hängen
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" release/heypi-*.tar.gz release/heypi-*.tar.gz.sha256 \
-            --title "HeyPi ${GITHUB_REF_NAME#v}" \
-            --notes "Server-Bündel, Web-App und Lizenzen. Auf dem Pi: sudo heypi-update (sobald eingerichtet)."
+        run: gh release upload "$GITHUB_REF_NAME" release/heypi-*.tar.gz release/heypi-*.tar.gz.sha256 --clobber

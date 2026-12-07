@@ -62,14 +62,15 @@ npm-Workspaces, TypeScript strict, Bezeichner englisch, Oberfläche/Antworten/Do
 
 ## Qualität
 
-- `npm run check` (Typen, Lint, Vitest, Bau, Rauchtest, Playwright mit Google Chrome) muss vor jedem Push grün sein. GitHub Actions prüft jeden Push; ein Tag `v*` baut das Release.
+- `npm run check` (Typen, Lint, Vitest, Bau, Rauchtest, Playwright mit Google Chrome) muss vor jedem Push grün sein; dazu `shellcheck` für die Skripte in `deploy/`. GitHub Actions prüft jeden Push.
+- Releases: Claude erhöht die Version in allen `package.json`, schiebt nach `main` und gibt Florian den Link `https://github.com/q0ochen/HeyPi/releases/new?tag=v<Version>&target=main`; Florian veröffentlicht mit einem Klick, GitHub Actions hängt Archiv und Prüfsumme an. (Tags kann Claude aus seiner Sitzung nicht schieben: Proxy antwortet 403.)
 - Neue Satzmuster immer mit Beispielsätzen in `packages/core/test/parse.test.ts` (Umlaute, Zahlwörter, Erkennungsfehler, Weckwort davor).
 - Adapter gegen Attrappen testen; Befehlsnamen von Music Assistant nur in `MA_COMMANDS` (nachschlagen unter `http://<pi>:8095/api-docs`).
 - Keine Geheimnisse im Repo. Abhängigkeiten mit fester Version; `package-lock.json` mit npm 11 erzeugen (`npx npm@11 install`), weil npm 10 an Vitest 5 scheitert.
 
 ## Einrichtung und Betrieb auf dem Pi
 
-- Release-Archiv (GitHub, bei jedem Tag `v*`): `server/heypi-server.mjs`, `web/`, `deploy/`, Lizenzen, Prüfsumme. Anleitung für Florian: `docs/EINRICHTUNG.md`.
+- Release-Archiv (hängt GitHub Actions an jedes veröffentlichte Release): `server/heypi-server.mjs`, `web/`, `deploy/`, Lizenzen, Prüfsumme. Anleitung für Florian: `docs/EINRICHTUNG.md`.
 - `deploy/install.sh` (Florian startet es mit sudo; wiederholbar; `pruefen` ändert nichts; `zurueck [--alles]` entfernt): Pakete `nodejs`, `podman`, `squeezelite`, ggf. `pipewire-alsa` aus Debian · HeyPi nach `/opt/heypi/releases/<Version>` mit Verweis `current`, Dienst `heypi` unter eigenem Benutzer mit Härtung und `RestartPreventExitStatus=78` · `/etc/heypi/heypi.env` (root:heypi 0640, Schlüssel wird erzeugt) · squeezelite: Systemdienst maskiert, stattdessen Benutzerdienst `heypi-squeezelite` von `q0ochen` (linger an) über PipeWire, Name „1337-Pi“ · Music Assistant 2.10.15 als Podman-Quadlet (`/etc/containers/systemd/music-assistant.container`, Netz des Hosts, Daten unter `/var/lib/heypi/music-assistant`, höchstens 1,5 Kerne und 2 GB) · nginx-Seite `hey.pi.e-ip.eu` mit den Zertifikatsdateien der vorhandenen Seite · Prüfung am Ende, bei Fehlstart zurück auf die vorige Fassung. Protokoll `/var/log/heypi/einrichtung.log`.
 - Befehl `heypi` (`/usr/local/sbin/heypi`): `status`, `schluessel`, `neuer-schluessel`, `ma-schluessel` (meldet sich mit Benutzername/Passwort bei Music Assistant an, legt einen langlebigen Schlüssel an und schaltet die Anbieter Squeezelite und Radio Browser ein), `update [Version]` (lädt das Release, prüft die Prüfsumme, ruft `install.sh` auf), `ma-update Version`, `neustart`, `protokoll`.
 - Music Assistant, gelernt beim Test mit 2.10.15: Ohne Konto antwortet `/api` mit 503 „Setup required“; das erste Konto lässt sich nur in den ersten 15 Minuten nach dem Start anlegen (danach Neustart). Langlebige Schlüssel gelten ein Jahr. Der Anbieter Squeezelite ist nicht von selbst an. Das HTTP-API liefert das Ergebnis direkt als JSON, Fehler als `{ error_code, details }` mit HTTP-Status.
