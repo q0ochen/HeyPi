@@ -15,13 +15,16 @@ Network=host
 Volume=@DATA@:/data
 Environment=TZ=Europe/Berlin
 LogDriver=journald
+# Bewusst ohne --memory: Raspberry Pi OS hat den Speicher-Controller der cgroups oft abgeschaltet,
+# dann würde der Container gar nicht starten. Smart Fades schaltet `heypi ma-schluessel` ab.
 
 [Service]
 Restart=always
 RestartSec=10
 # Der erste Start nach einem Update kann dauern.
 TimeoutStartSec=600
-# Das geschlossene Gehäuse mag keine Dauerlast: höchstens anderthalb Kerne und 2 GB.
+# Das geschlossene Gehäuse mag keine Dauerlast: höchstens anderthalb Kerne und 2 GB
+# (systemd übergeht Grenzen, deren cgroup-Controller fehlt, ohne Fehler).
 CPUQuota=150%
 MemoryMax=2G
 

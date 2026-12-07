@@ -37,6 +37,8 @@ Bricht etwas ab, steht der Grund am Ende der Ausgabe und im Protokoll `/var/log/
 
 ## 3. Music Assistant: Konto und Apple Music
 
+Mehr braucht HeyPi in Music Assistant nicht: Squeezelite, Radio Browser und Smart Fades erledigt Schritt 4. Player-Anbieter für Geräte, die es nicht gibt (z. B. AirPlay), dürfen weg.
+
 1. **Innerhalb von 15 Minuten** nach dem Start von Music Assistant im Browser öffnen (Laptop oder iPhone im Heimnetz): `http://192.168.137.42:8095`. Benutzernamen und Passwort (mindestens 8 Zeichen) festlegen. Die Frist ist ein Schutz von Music Assistant; ist sie verstrichen, startet `sudo heypi neustart` sie neu.
 2. In Music Assistant bei den Einstellungen unter den Musikanbietern **Apple Music** hinzufügen und mit der Apple-ID anmelden. Die Anmeldung gilt 180 Tage; danach meldet HeyPi „Dazu habe ich nichts gefunden“, und es heißt hier wieder anmelden.
 
@@ -46,7 +48,7 @@ Bricht etwas ab, steht der Grund am Ende der Ausgabe und im Protokoll `/var/log/
 sudo heypi ma-schluessel
 ```
 
-Fragt Benutzername und Passwort aus Schritt 3 (das Passwort wird nicht gespeichert), legt einen Schlüssel für HeyPi an (gilt ein Jahr), schaltet die Anbieter **Squeezelite** (der Lautsprecher „1337-Pi“) und **Radio Browser** (kostenlose Radiosender) ein und prüft die Verbindung.
+Fragt Benutzername und Passwort aus Schritt 3 (das Passwort wird nicht gespeichert), legt einen Schlüssel für HeyPi an (gilt ein Jahr), schaltet die Anbieter **Squeezelite** (der Lautsprecher „1337-Pi“) und **Radio Browser** (kostenlose Radiosender) ein, schaltet **Smart Fades** ab (KI-Überblendungen, die für jedes Lied ein neuronales Netz rechnen – zu viel Last für das geschlossene Gehäuse) und prüft die Verbindung.
 
 ## 5. Fritzbox
 
@@ -72,6 +74,7 @@ Anleitung: [SIRI-KURZBEFEHL.md](SIRI-KURZBEFEHL.md). Den Schlüssel für den Hea
 | `sudo heypi protokoll` | die letzten Zeilen von HeyPi, Music Assistant und squeezelite |
 | `sudo heypi update` | neueste HeyPi-Fassung von GitHub (Prüfsumme wird geprüft) |
 | `sudo heypi ma-update 2.x.y` | Music Assistant auf eine andere Fassung stellen |
+| `sudo heypi smart-fades-aus` | Smart Fades wieder abschalten, falls Music Assistant es eingeschaltet hat |
 | `sudo heypi neustart` | alles neu starten |
 | `sudo heypi neuer-schluessel` | neuer Zugangsschlüssel (Kurzbefehl und Browser brauchen ihn dann neu) |
 

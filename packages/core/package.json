@@ -1,7 +1,7 @@
 {
   "name": "@heypi/core",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "HeyPi-Kern: versteht deutsche Sprachbefehle und bewertet Suchtreffer. Ohne Ein- und Ausgabe.",
   "license": "CC0-1.0",
   "type": "module",

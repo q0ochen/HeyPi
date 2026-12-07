@@ -5,6 +5,7 @@
 #   sudo heypi schluessel        Zugangsschlüssel und Link für Web-App und Siri-Kurzbefehl zeigen
 #   sudo heypi neuer-schluessel  neuen Zugangsschlüssel erzeugen (alte Kurzbefehle und Browser müssen neu)
 #   sudo heypi ma-schluessel     HeyPi bei Music Assistant anmelden (fragt Benutzername und Passwort)
+#   sudo heypi smart-fades-aus   die rechenhungrigen KI-Überblendungen von Music Assistant abschalten
 #   sudo heypi update [VERSION]  neueste (oder angegebene) HeyPi-Fassung von GitHub einspielen
 #   sudo heypi ma-update VERSION Music Assistant auf eine andere Fassung stellen, z. B. 2.10.16
 #   sudo heypi neustart          HeyPi, Music Assistant und squeezelite neu starten
@@ -27,7 +28,7 @@ info() { printf '  · %s\n' "$*"; }
 bad()  { printf '  ✗ %s\n' "$*"; }
 fail() { printf '✗ %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,12p' "$(readlink -f "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -Eeuo/p' "$(readlink -f "${BASH_SOURCE[0]}")" | grep -E '^# (heypi|  )' | sed 's/^# //'; }
 
 need_root() { [[ $EUID -eq 0 ]] || fail "Bitte mit sudo: sudo heypi $*"; }
 
@@ -57,6 +58,19 @@ desktop_user() {
     [[ -e $link || -L $link ]] && { echo "$link" | cut -d/ -f3; return; }
   done
   echo "${SUDO_USER:-q0ochen}"
+}
+
+# Liest eine Liste von Anbieter-Einstellungen (JSON) von stdin und gibt die Kennungen der eingeschalteten aus.
+enabled_instances() {
+  node -e '
+    let input = "";
+    process.stdin.on("data", (chunk) => (input += chunk)).on("end", () => {
+      let list;
+      try { list = JSON.parse(input); } catch { process.exit(3); }
+      if (!Array.isArray(list)) process.exit(4);
+      for (const config of list) if (config && config.enabled && config.instance_id) console.log(config.instance_id);
+    });
+  '
 }
 
 # Liest JSON von stdin und gibt ein Feld (oder alles) aus.
@@ -151,6 +165,34 @@ ma_api() {
     --data-binary @- <<< "{\"message_id\":\"heypi\",\"command\":\"$command\",\"args\":$args}"
 }
 
+# Schaltet einen Anbieter in Music Assistant ab; er bleibt in den Einstellungen und lässt sich dort wieder einschalten.
+ma_provider_off() {
+  local token=$1 domain=$2 label=$3 configs ids id result
+  configs="$(ma_api "$token" config/providers "{\"provider_domain\":\"$domain\"}" || true)"
+  ids="$(enabled_instances <<< "$configs" || true)"
+  if [[ -z $ids ]]; then
+    ok "$label ist aus"
+    return 0
+  fi
+  for id in $ids; do
+    result="$(ma_api "$token" config/providers/save "{\"provider_domain\":\"$domain\",\"instance_id\":\"$id\",\"values\":{\"enabled\":false}}" || true)"
+    if [[ $(json_get enabled <<< "$result" 2>/dev/null || true) == false ]]; then
+      ok "$label abgeschaltet"
+    else
+      bad "$label ließ sich nicht abschalten: $(head -c 200 <<< "$result")"
+    fi
+  done
+}
+
+# Smart Fades rechnet für jedes Lied ein neuronales Netz (Takt, Tonart, Gesang) – Dauerlast für das geschlossene Gehäuse.
+cmd_smart_fades_aus() {
+  need_root smart-fades-aus
+  local token
+  token="$(env_get MA_TOKEN)"
+  [[ -n $token ]] || fail "HeyPi ist noch nicht bei Music Assistant angemeldet: sudo heypi ma-schluessel"
+  ma_provider_off "$token" smart_fades "Smart Fades"
+}
+
 cmd_ma_schluessel() {
   need_root ma-schluessel
   local url code
@@ -192,6 +234,7 @@ cmd_ma_schluessel() {
       info "Anbieter $domain: ${reason:-$(head -c 200 <<< "$result")} – notfalls im Browser hinzufügen"
     fi
   done
+  ma_provider_off "$session" smart_fades "Smart Fades (KI-Überblendungen, viel Rechenlast)"
 
   env_set MA_TOKEN "$token"
   systemctl restart heypi.service
@@ -228,8 +271,10 @@ cmd_update() {
   trap 'rm -rf "$tmp"' EXIT
   base="https://github.com/$REPO/releases/download/$tag"
   printf 'Lade HeyPi %s …\n' "$version"
-  curl -fsSL --proto '=https' --max-time 300 -o "$tmp/heypi-$version.tar.gz" "$base/heypi-$version.tar.gz"
-  curl -fsSL --proto '=https' --max-time 60 -o "$tmp/heypi-$version.tar.gz.sha256" "$base/heypi-$version.tar.gz.sha256"
+  if ! curl -fsSL --proto '=https' --max-time 300 -o "$tmp/heypi-$version.tar.gz" "$base/heypi-$version.tar.gz" ||
+    ! curl -fsSL --proto '=https' --max-time 60 -o "$tmp/heypi-$version.tar.gz.sha256" "$base/heypi-$version.tar.gz.sha256"; then
+    fail "Das Release $tag hat noch kein Archiv – GitHub baut es nach dem Veröffentlichen etwa zwei Minuten lang. Gleich noch einmal versuchen."
+  fi
   (cd "$tmp" && sha256sum -c --quiet "heypi-$version.tar.gz.sha256") || fail "Prüfsumme stimmt nicht – nichts geändert"
   ok "Prüfsumme in Ordnung"
   tar -xzf "$tmp/heypi-$version.tar.gz" -C "$tmp"
@@ -281,6 +326,7 @@ case "${1:-hilfe}" in
   schluessel) cmd_schluessel ;;
   neuer-schluessel) cmd_neuer_schluessel ;;
   ma-schluessel) cmd_ma_schluessel ;;
+  smart-fades-aus) cmd_smart_fades_aus ;;
   update) cmd_update "${2:-}" ;;
   ma-update) cmd_ma_update "${2:-}" ;;
   neustart) cmd_neustart ;;
