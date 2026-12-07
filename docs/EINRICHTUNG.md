@@ -1,0 +1,103 @@
+# HeyPi auf dem Pi einrichten
+
+Für Raspberry Pi OS 13 (Trixie, 64 Bit) mit Desktop, nginx und dem Zertifikat für `*.pi.e-ip.eu`. Dauer: rund 20 Minuten, davon einige Minuten Download (Music Assistant ist gut 1 GB groß).
+
+Alle Befehle laufen im Terminal auf dem Pi oder per SSH vom Laptop. sudo fragt nach dem Passwort.
+
+## 1. Herunterladen und prüfen
+
+```sh
+mkdir -p ~/einrichtung && cd ~/einrichtung
+curl -fLO https://github.com/q0ochen/HeyPi/releases/download/v0.1.0/heypi-0.1.0.tar.gz
+curl -fLO https://github.com/q0ochen/HeyPi/releases/download/v0.1.0/heypi-0.1.0.tar.gz.sha256
+sha256sum -c heypi-0.1.0.tar.gz.sha256
+tar -xzf heypi-0.1.0.tar.gz
+sudo bash heypi-0.1.0/deploy/install.sh pruefen
+```
+
+`pruefen` ändert nichts. Es meldet, was fehlt oder stört, und endet mit „Bereit zum Einrichten“.
+
+## 2. Einrichten
+
+```sh
+sudo bash heypi-0.1.0/deploy/install.sh
+```
+
+Das Skript
+
+- installiert `nodejs`, `podman`, `squeezelite` und (falls nötig) `pipewire-alsa` aus Debian,
+- legt HeyPi nach `/opt/heypi` und startet den Dienst `heypi` unter einem eigenen Benutzer,
+- erzeugt den Zugangsschlüssel in `/etc/heypi/heypi.env`,
+- schaltet den Systemdienst von squeezelite ab und startet squeezelite stattdessen als Benutzerdienst von `q0ochen` (nur so kommt er an PipeWire und damit an die Klinke zum Monitor),
+- lädt Music Assistant und startet es als Dienst `music-assistant` (Podman-Container),
+- legt die nginx-Seite `https://hey.pi.e-ip.eu` mit dem vorhandenen Zertifikat an,
+- prüft am Ende alles und sagt, was als Nächstes kommt.
+
+Bricht etwas ab, steht der Grund am Ende der Ausgabe und im Protokoll `/var/log/heypi/einrichtung.log`. Ein zweiter Lauf setzt fort; schon Erledigtes bleibt.
+
+## 3. Music Assistant: Konto und Apple Music
+
+1. **Innerhalb von 15 Minuten** nach dem Start von Music Assistant im Browser öffnen (Laptop oder iPhone im Heimnetz): `http://192.168.137.42:8095`. Benutzernamen und Passwort (mindestens 8 Zeichen) festlegen. Die Frist ist ein Schutz von Music Assistant; ist sie verstrichen, startet `sudo heypi neustart` sie neu.
+2. In Music Assistant bei den Einstellungen unter den Musikanbietern **Apple Music** hinzufügen und mit der Apple-ID anmelden. Die Anmeldung gilt 180 Tage; danach meldet HeyPi „Dazu habe ich nichts gefunden“, und es heißt hier wieder anmelden.
+
+## 4. HeyPi mit Music Assistant verbinden
+
+```sh
+sudo heypi ma-schluessel
+```
+
+Fragt Benutzername und Passwort aus Schritt 3 (das Passwort wird nicht gespeichert), legt einen Schlüssel für HeyPi an (gilt ein Jahr), schaltet die Anbieter **Squeezelite** (der Lautsprecher „1337-Pi“) und **Radio Browser** (kostenlose Radiosender) ein und prüft die Verbindung.
+
+## 5. Fritzbox
+
+In der Sonneberger Fritzbox die DNS-Rebind-Ausnahme `hey.pi.e-ip.eu` eintragen (Heimnetz → Netzwerk → Netzwerkeinstellungen, dort wie bei `kontakte.pi.e-ip.eu`). In Bamberg klappt es auch ohne; für den Gleichklang dort ebenfalls eintragen.
+
+## 6. Ausprobieren
+
+```sh
+sudo heypi schluessel
+```
+
+Den angezeigten Link einmal auf jedem Gerät öffnen (Laptop, iPhone); die Web-App merkt sich den Schlüssel. Dann den Mikrofon-Knopf antippen und „Spiel Radio Bayern 3“ sagen. Auf dem iPhone als Home-Bildschirm-App fragt sie einmal nach dem Schlüssel (Safari und Home-Bildschirm teilen ihn nicht).
+
+## 7. Siri-Kurzbefehl
+
+Anleitung: [SIRI-KURZBEFEHL.md](SIRI-KURZBEFEHL.md). Den Schlüssel für den Header zeigt `sudo heypi schluessel`.
+
+## Im Betrieb
+
+| Befehl | Wofür |
+|---|---|
+| `heypi status` (mit `sudo` ausführlicher) | läuft alles? was spielt? |
+| `sudo heypi protokoll` | die letzten Zeilen von HeyPi, Music Assistant und squeezelite |
+| `sudo heypi update` | neueste HeyPi-Fassung von GitHub (Prüfsumme wird geprüft) |
+| `sudo heypi ma-update 2.x.y` | Music Assistant auf eine andere Fassung stellen |
+| `sudo heypi neustart` | alles neu starten |
+| `sudo heypi neuer-schluessel` | neuer Zugangsschlüssel (Kurzbefehl und Browser brauchen ihn dann neu) |
+
+Regelmäßig: alle 180 Tage Apple Music in Music Assistant neu anmelden, einmal im Jahr `sudo heypi ma-schluessel`.
+
+Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüssel und Music-Assistant-Daten bleiben für eine neue Einrichtung. Mit `zurueck --alles` ist auch das weg. Die Pakete bleiben; den Befehl zum Entfernen zeigt das Skript.
+
+## Was wo liegt
+
+| Ort | Inhalt |
+|---|---|
+| `/opt/heypi/current` | das Programm (Verweis auf `releases/<Version>`, die letzten drei Fassungen bleiben) |
+| `/etc/heypi/heypi.env` | Einstellungen und Schlüssel (nur root und HeyPi lesen) |
+| `/var/lib/heypi/music-assistant` | Daten von Music Assistant |
+| `/etc/containers/systemd/music-assistant.container` | Music Assistant als Dienst (Podman) |
+| `/etc/systemd/user/heypi-squeezelite.service` | squeezelite als Benutzerdienst |
+| `/etc/nginx/sites-available/hey.pi.e-ip.eu` | nginx-Seite |
+| `/var/log/heypi/einrichtung.log` | Protokoll der Einrichtung |
+
+## Wenn es hakt
+
+| Zeichen | Abhilfe |
+|---|---|
+| „Music Assistant ist noch nicht eingerichtet“ | Schritt 3; Frist verpasst: `sudo heypi neustart` |
+| „Ich finde den Lautsprecher 1337-Pi nicht …“ | `heypi status`: läuft squeezelite? Ist der Anbieter Squeezelite in Music Assistant an? |
+| „Music Assistant lässt mich nicht rein …“ | Schlüssel abgelaufen: `sudo heypi ma-schluessel` |
+| „Dazu habe ich nichts gefunden …“ | Apple Music in Music Assistant neu anmelden; Sender brauchen den Anbieter Radio Browser |
+| kein Ton, obwohl „spielt“ | Lautstärke am Monitor; Ausgabegerät im Desktop (Lautsprecher-Symbol) auf die Klinke stellen |
+| Web-App lädt nicht | Heimnetz oder VPN? DNS-Rebind-Ausnahme (Schritt 5)? `heypi status` |

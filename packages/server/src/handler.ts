@@ -1,5 +1,5 @@
 import { ALL_MEDIA_KINDS, answers, defaultRanker, type Choice, type Command, type MediaKind, type PlayCommand, type Ranker } from "@heypi/core";
-import { MusicAuthError, MusicUnavailableError, PlayerNotFoundError, type MusicItem, type MusicPort } from "./music/port";
+import { MusicAuthError, MusicNotSetUpError, MusicUnavailableError, PlayerNotFoundError, type MusicItem, type MusicPort } from "./music/port";
 
 /** Antwort auf einen Befehl, so wie sie über `POST /api/befehl` hinausgeht. */
 export interface CommandResult {
@@ -26,6 +26,7 @@ const MAX_SEARCHES = 3;
 export function errorAnswer(error: unknown): string {
   if (error instanceof PlayerNotFoundError) return answers.playerMissing(error.playerName);
   if (error instanceof MusicAuthError) return answers.musicUnauthorized;
+  if (error instanceof MusicNotSetUpError) return answers.musicNotSetUp;
   if (error instanceof MusicUnavailableError) return answers.musicUnavailable;
   return answers.musicFailed;
 }

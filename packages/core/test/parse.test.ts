@@ -48,11 +48,11 @@ describe("Musik spielen", () => {
       { title: "Bolero", artist: "Herbert von Karajan" },
       { title: "Bolero von Herbert", artist: "Karajan" },
     ]);
-    expect(command.searches).toEqual(["Bolero von Herbert von Karajan", "Bolero Herbert Karajan"]);
+    expect(command.searches).toEqual(["Bolero Herbert Karajan", "Bolero", "Bolero von Herbert von Karajan"]);
   });
 
   it("lässt beim Suchen „von“ samt Artikel weg", () => {
-    expect(asPlay(parseCommand("spiele das Lied Yesterday von den Beatles")).searches).toEqual(["Yesterday von den Beatles", "Yesterday Beatles"]);
+    expect(asPlay(parseCommand("spiele das Lied Yesterday von den Beatles")).searches).toEqual(["Yesterday Beatles", "Yesterday", "Yesterday von den Beatles"]);
   });
 
   it("überhört Unbestimmtes am Anfang", () => {

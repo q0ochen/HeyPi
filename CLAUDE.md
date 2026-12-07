@@ -13,7 +13,8 @@ Dieses Dokument ist der Startprompt für jede Sitzung an HeyPi (Chat im Claude-P
 
 | Thema | Gewählt | Verworfen, weil … |
 |---|---|---|
-| Musikquelle | Florians Apple-Music-Abo über **Music Assistant** (Docker auf dem Pi) | MusicKit: Entwicklerkonto 99 €/Jahr · Amazon Music: Web-API nur für freigeschaltete Partner |
+| Musikquelle | Florians Apple-Music-Abo über **Music Assistant** (Container auf dem Pi) | MusicKit: Entwicklerkonto 99 €/Jahr · Amazon Music: Web-API nur für freigeschaltete Partner |
+| Container | **Podman** mit Quadlet (Dienst `music-assistant`) | Docker: eigener Dauer-Dienst und eigene Firewall-Regeln auf dem Pi, kein Gewinn für einen einzigen Container |
 | Ausgabe | squeezelite auf dem Pi → Klinke → Monitor-Lautsprecher (Monitor schläft nie) | – |
 | Spracherkennung | auf dem Gerät in der Hand (Siri-Diktat, Web Speech API); der Pi bekommt nur Text | Whisper auf dem Pi: langsam, heizt das geschlossene Gehäuse auf |
 | Verstehen | feste deutsche Satzmuster + unscharfer Abgleich (Kölner Phonetik, Jaro-Winkler) aus Drink With Me | Claude-API: kostet Geld |
@@ -66,17 +67,28 @@ npm-Workspaces, TypeScript strict, Bezeichner englisch, Oberfläche/Antworten/Do
 - Adapter gegen Attrappen testen; Befehlsnamen von Music Assistant nur in `MA_COMMANDS` (nachschlagen unter `http://<pi>:8095/api-docs`).
 - Keine Geheimnisse im Repo. Abhängigkeiten mit fester Version; `package-lock.json` mit npm 11 erzeugen (`npx npm@11 install`), weil npm 10 an Vitest 5 scheitert.
 
-## Einrichtung und Betrieb auf dem Pi (Plan)
+## Einrichtung und Betrieb auf dem Pi
 
-- Release-Archiv: `server/heypi-server.mjs`, `web/`, Lizenzen. Kommt nach `/opt/heypi`.
-- `install.sh` (wiederholbar, Florian startet es mit sudo): `nodejs` und `squeezelite` aus Debian (squeezelite als Benutzerdienst von `q0ochen` über PipeWire, Name „1337-Pi“), Docker mit Music Assistant (Netz des Hosts, Daten unter `/var/lib/heypi/music-assistant`), systemd-Dienst `heypi` unter eigenem Benutzer (`RestartPreventExitStatus=78` bei falscher Konfiguration), `/etc/heypi/heypi.env` (nur root und Dienst), nginx-Site `hey.pi.e-ip.eu`. `install.sh zurueck` nimmt alles zurück. `sudo heypi-update` holt das neueste Release.
-- Macht Florian selbst: Apple-Music-Anmeldung im Music-Assistant-Webinterface (läuft nach 180 Tagen ab), langlebigen Schlüssel in Music Assistant anlegen, DNS-Rebind-Ausnahme für `hey.pi.e-ip.eu`, Siri-Kurzbefehl (`docs/SIRI-KURZBEFEHL.md`).
+- Release-Archiv (GitHub, bei jedem Tag `v*`): `server/heypi-server.mjs`, `web/`, `deploy/`, Lizenzen, Prüfsumme. Anleitung für Florian: `docs/EINRICHTUNG.md`.
+- `deploy/install.sh` (Florian startet es mit sudo; wiederholbar; `pruefen` ändert nichts; `zurueck [--alles]` entfernt): Pakete `nodejs`, `podman`, `squeezelite`, ggf. `pipewire-alsa` aus Debian · HeyPi nach `/opt/heypi/releases/<Version>` mit Verweis `current`, Dienst `heypi` unter eigenem Benutzer mit Härtung und `RestartPreventExitStatus=78` · `/etc/heypi/heypi.env` (root:heypi 0640, Schlüssel wird erzeugt) · squeezelite: Systemdienst maskiert, stattdessen Benutzerdienst `heypi-squeezelite` von `q0ochen` (linger an) über PipeWire, Name „1337-Pi“ · Music Assistant 2.10.15 als Podman-Quadlet (`/etc/containers/systemd/music-assistant.container`, Netz des Hosts, Daten unter `/var/lib/heypi/music-assistant`, höchstens 1,5 Kerne und 2 GB) · nginx-Seite `hey.pi.e-ip.eu` mit den Zertifikatsdateien der vorhandenen Seite · Prüfung am Ende, bei Fehlstart zurück auf die vorige Fassung. Protokoll `/var/log/heypi/einrichtung.log`.
+- Befehl `heypi` (`/usr/local/sbin/heypi`): `status`, `schluessel`, `neuer-schluessel`, `ma-schluessel` (meldet sich mit Benutzername/Passwort bei Music Assistant an, legt einen langlebigen Schlüssel an und schaltet die Anbieter Squeezelite und Radio Browser ein), `update [Version]` (lädt das Release, prüft die Prüfsumme, ruft `install.sh` auf), `ma-update Version`, `neustart`, `protokoll`.
+- Music Assistant, gelernt beim Test mit 2.10.15: Ohne Konto antwortet `/api` mit 503 „Setup required“; das erste Konto lässt sich nur in den ersten 15 Minuten nach dem Start anlegen (danach Neustart). Langlebige Schlüssel gelten ein Jahr. Der Anbieter Squeezelite ist nicht von selbst an. Das HTTP-API liefert das Ergebnis direkt als JSON, Fehler als `{ error_code, details }` mit HTTP-Status.
+- Macht Florian selbst: Konto in Music Assistant (`http://192.168.137.42:8095`), Apple-Music-Anmeldung dort (läuft nach 180 Tagen ab), `sudo heypi ma-schluessel`, DNS-Rebind-Ausnahme für `hey.pi.e-ip.eu`, Siri-Kurzbefehl (`docs/SIRI-KURZBEFEHL.md`).
+- Getestet: HeyPi gegen ein echtes Music Assistant 2.10.15 mit squeezelite (Test-Anbieter statt Apple Music): spielen, Pause, weiter, nächstes, zurück, Lautstärke, Status, Fehlerfälle. `install.sh` in einem Debian-13-Behälter mit echtem apt, nginx und Zertifikat; systemd, loginctl und podman dort als Attrappen.
 
 ## Phasen
 
-1. **Version 1:** Musik, Web-App, Siri-Kurzbefehl. *Stand: Code, Tests und Release-Bau fertig; `install.sh` und der erste Test auf dem Pi fehlen.*
-2. **Version 2:** Bosch Smart Home Controller II (lokale REST-Schnittstelle mit Client-Zertifikat; Kopplung über die Taste am Controller und das Systempasswort): Raumtemperatur setzen und abfragen, Räume per unscharfem Abgleich („stell das Wohnzimmer auf 21 Grad“). Der Controller braucht ein LAN-Kabel zur Fritzbox.
-3. **Danach:** Claude über MCP, Mikrofon am Pi mit openWakeWord für ein echtes „Hey Pi“, weitere Lautsprecher in Music Assistant.
+1. **Version 1 – Musik:** Web-App, Siri-Kurzbefehl, Music Assistant. *Stand 07.12.2026: Release 0.1.0 mit Einrichtungsskript fertig; die Einrichtung auf dem Pi steht aus.*
+2. **Version 1.1 – Monitor** (nach der Installation von Version 1): Seite `/monitor` für den Bildschirm am Pi, im Kiosk-Chromium über den labwc-Autostart. Inhalt: Google-Kalender als Wochenansicht, unten „Läuft gerade: Titel – Künstler“. Anfang eines Monitors aus Kacheln (später Raumtemperatur, Wetter). Geklärt (ausführlich in `claude/heypi-monitor-kalender.md` im Projekt):
+   - **Daten:** Googles „Privatadresse im iCal-Format“; der Server holt sie und wertet sie mit ical.js aus (Wiederholungen, EXDATE, geänderte Vorkommen, Zeitzonen; MPL-2.0, in die Drittlizenzen). `CalendarPort` mit iCal-Adapter und Attrappe (gleiches Wochenmuster mit KW im Titel). Keine Calendar-API (eigenes Cloud-Projekt), kein Abruf im Browser (CORS), keine fertige Kalender-App.
+   - **Schnittstelle:** `GET /api/kalender?von=JJJJ-MM-TT&bis=JJJJ-MM-TT` (höchstens 6 Wochen) → `{ erreichbar, stand, kalender: [{ name, farbe }], termine: [{ id, titel, ort?, beginn, ende, ganztags, abgesagt, kalender }], fehler? }`. Abruf nur bei Bedarf (gilt `HEYPI_KALENDER_MINUTEN`, Standard 10), nie zwei gleichzeitig, mit Zeit- und Größenlimit; bei Fehlern den letzten Stand mit `fehler` weitergeben.
+   - **Einstellungen:** `HEYPI_KALENDER_ICS` (eine oder mehrere Adressen; Reihenfolge = Farbe und Vorrang; ein Geheimnis: nie protokollieren, nie ins Repo; lokale Dateien erlaubt), `HEYPI_KALENDER_ICH` (eigene Adressen, falls die Ableitung aus der Kalender-Adresse nicht reicht), `HEYPI_ZEITZONE` (Standard `Europe/Berlin`).
+   - **Regeln:** Abgelehnte Termine (eigener Teilnehmer mit `PARTSTAT=DECLINED`) durchgestrichen und blass zeigen – so markiert Florian Abgesagtes. `STATUS:CANCELLED` weglassen. Doppelte Termine (gleiche UID, gleicher Beginn) nur einmal; der zuerst eingetragene Kalender gewinnt. Nur eingetragene Kalender zeigen. Offen: ob die Privatadresse abgelehnte Termine überhaupt mitliefert – beim ersten echten Abruf prüfen.
+   - **Anzeige:** eigenes Wochenraster in Preact mit eigenem Vite-Einstieg (Mo–So, Kopf „KW 50 · 7.–13. Dezember 2026“ mit Uhr, Zeile für Ganztägiges, Stundenraster füllt die Höhe ohne Scrollen, Standard 7–20 Uhr und bei Bedarf weiter, Überlappendes nebeneinander, heute hervorgehoben mit Jetzt-Linie, Vergangenes gedimmt). Blättern mit ←/→, Bild↑/↓, n/p, j/k, t/Pos1 und Klick auf den Rand; nach 10 Minuten ohne Eingabe zurück zur aktuellen Woche. Sparsam: Kalender alle 5 Minuten, Status alle 15 Sekunden, Uhr einmal pro Minute, keine Animationen; dunkel, große Schrift.
+   - **Tests:** iCal-Beispiele (Wiederholung mit EXDATE und geändertem Vorkommen, abgesagtes Vorkommen, mehrtägig ganztägig, abgelehnt, UTC und TZID, Woche mit Zeitumstellung), Wochenrechnung, Anordnung; Playwright mit `timezoneId: 'Europe/Berlin'`.
+   - **Noch zu entscheiden:** eigener Nur-Lese-Schlüssel für den Kiosk (nur `/api/kalender` und `/api/status`); wie der Mauszeiger verschwindet.
+3. **Version 2 – Heizung:** Bosch Smart Home Controller II (lokale REST-Schnittstelle mit Client-Zertifikat; Kopplung über die Taste am Controller und das Systempasswort): Raumtemperatur setzen und abfragen, Räume per unscharfem Abgleich („stell das Wohnzimmer auf 21 Grad“), Raumtemperatur als Kachel auf dem Monitor. Der Controller braucht ein LAN-Kabel zur Fritzbox.
+4. **Danach:** Claude über MCP, Mikrofon am Pi mit openWakeWord für ein echtes „Hey Pi“, weitere Lautsprecher in Music Assistant, Wetter-Kachel.
 
 ## Arbeitsweise
 

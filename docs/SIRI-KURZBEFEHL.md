@@ -5,7 +5,7 @@ Mit diesem Kurzbefehl sagst du „Hey Siri, Pi“, dann deinen Wunsch („Spiel 
 ## Vorher
 
 - HeyPi läuft auf dem Pi, und `https://hey.pi.e-ip.eu` ist im Browser erreichbar.
-- Du kennst den Zugangsschlüssel (`HEYPI_TOKEN` in `/etc/heypi/heypi.env`; anzeigen mit `sudo cat /etc/heypi/heypi.env`).
+- Du kennst den Zugangsschlüssel: `sudo heypi schluessel` zeigt ihn samt fertiger Header-Zeile.
 
 ## Einrichten
 
@@ -40,9 +40,9 @@ Wörterbuchwert sprechen
 |---|---|
 | „Der Zugangsschlüssel für HeyPi fehlt oder stimmt nicht.“ | Header prüfen: `Bearer`, ein Leerzeichen, dann der Schlüssel ohne Anführungszeichen |
 | nichts, oder der Kurzbefehl meldet einen Fehler beim Abrufen | iPhone nicht im Heimnetz oder VPN aus; oder die Fritzbox blockt den Namen (DNS-Rebind-Ausnahme für `hey.pi.e-ip.eu` fehlt) |
-| „Music Assistant antwortet gerade nicht.“ | Music Assistant läuft nicht (auf dem Pi: `sudo docker ps`) |
-| „Music Assistant lässt mich nicht rein …“ | `MA_TOKEN` in `/etc/heypi/heypi.env` erneuern |
-| „Ich finde den Lautsprecher 1337-Pi nicht …“ | squeezelite läuft nicht oder heißt in Music Assistant anders (`MA_PLAYER`) |
+| „Music Assistant antwortet gerade nicht.“ | Music Assistant läuft nicht (auf dem Pi: `heypi status`) |
+| „Music Assistant lässt mich nicht rein …“ | Schlüssel abgelaufen (gilt ein Jahr): `sudo heypi ma-schluessel` |
+| „Ich finde den Lautsprecher 1337-Pi nicht …“ | squeezelite läuft nicht oder heißt in Music Assistant anders (`heypi status`) |
 | „Dazu habe ich nichts gefunden …“ | Apple-Music-Anmeldung in Music Assistant abgelaufen (alle 180 Tage) oder der Name wurde falsch verstanden |
 
 ## Kurz und schnell

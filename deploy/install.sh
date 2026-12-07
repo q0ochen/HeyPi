@@ -1,0 +1,642 @@
+#!/usr/bin/env bash
+# HeyPi auf dem Raspberry Pi einrichten, prüfen oder entfernen (Raspberry Pi OS 13 „Trixie“).
+#
+#   sudo bash install.sh                   einrichten oder auf diese Fassung bringen (wiederholbar)
+#   sudo bash install.sh pruefen           nur nachsehen, nichts ändern
+#   sudo bash install.sh zurueck           HeyPi entfernen; Einstellungen und Music-Assistant-Daten bleiben
+#   sudo bash install.sh zurueck --alles   zusätzlich Einstellungen, Music-Assistant-Daten und -Abbild löschen
+#
+# Was eingerichtet wird:
+#   - Pakete aus Debian: nodejs, podman, squeezelite, pipewire-alsa, curl
+#   - HeyPi nach /opt/heypi (Dienst heypi, eigener Systembenutzer heypi), Einstellungen in /etc/heypi/heypi.env
+#   - Music Assistant als Podman-Container (Dienst music-assistant, Daten in /var/lib/heypi/music-assistant)
+#   - squeezelite als Benutzerdienst des Desktop-Benutzers (spielt über PipeWire), der Systemdienst wird maskiert
+#   - nginx-Seite für https://hey.pi.e-ip.eu mit dem vorhandenen Zertifikat
+#   - Befehl `heypi` (status, schluessel, ma-schluessel, update …)
+#
+# Protokoll: /var/log/heypi/einrichtung.log
+# Deutsche Anführungszeichen („…“) stehen absichtlich in Texten; „A && ok || warn“ ist hier gewollt.
+# shellcheck disable=SC1111,SC2015
+set -Eeuo pipefail
+shopt -s nullglob
+umask 022
+export LC_ALL=C.UTF-8
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RELEASE_DIR="$(cd "$HERE/.." && pwd)"
+VERSION="$(tr -d '[:space:]' < "$RELEASE_DIR/VERSION" 2>/dev/null || true)"
+MODE="${1:-installieren}"
+ALLES="${2:-}"
+
+# Anpassbar über die Umgebung (für Tests oder einen anderen Pi).
+SERVER_NAME="${HEYPI_SERVER_NAME:-hey.pi.e-ip.eu}"
+CERT_DIR="${HEYPI_CERT_DIR:-/etc/acme-certs/pi.e-ip.eu}"
+STATE_FILE=/var/lib/heypi/einrichtung.state
+# Wer den Ton bekommt: angegeben, beim letzten Lauf gemerkt, wer sudo aufgerufen hat, sonst q0ochen.
+REMEMBERED_USER="$(sed -n 's/^desktop_user=//p' "$STATE_FILE" 2>/dev/null | tail -n 1 || true)"
+DESKTOP_USER="${HEYPI_DESKTOP_USER:-${REMEMBERED_USER:-${SUDO_USER:-q0ochen}}}"
+PLAYER_NAME="${HEYPI_PLAYER:-1337-Pi}"
+MA_IMAGE_REPO="ghcr.io/music-assistant/server"
+MA_IMAGE="${HEYPI_MA_IMAGE:-$MA_IMAGE_REPO:2.10.15}"
+MIN_FREE_GB=6
+
+INSTALL_ROOT=/opt/heypi
+ENV_DIR=/etc/heypi
+ENV_FILE=$ENV_DIR/heypi.env
+STATE_DIR=/var/lib/heypi
+MA_DATA=$STATE_DIR/music-assistant
+QUADLET=/etc/containers/systemd/music-assistant.container
+UNIT=/etc/systemd/system/heypi.service
+USER_UNIT=/etc/systemd/user/heypi-squeezelite.service
+NGINX_SITE=/etc/nginx/sites-available/$SERVER_NAME
+NGINX_LINK=/etc/nginx/sites-enabled/$SERVER_NAME
+ADMIN_CMD=/usr/local/sbin/heypi
+LOG_DIR=/var/log/heypi
+MA_URL=http://127.0.0.1:8095
+
+PROBLEMS=0
+WARNINGS=0
+
+ok()   { printf '  ✓ %s\n' "$*"; }
+info() { printf '  · %s\n' "$*"; }
+warn() { printf '  ! %s\n' "$*"; WARNINGS=$((WARNINGS + 1)); }
+bad()  { printf '  ✗ %s\n' "$*"; PROBLEMS=$((PROBLEMS + 1)); }
+step() { printf '\n== %s\n' "$*"; }
+fail() { printf '\n✗ %s\n' "$*" >&2; exit 1; }
+
+on_error() {
+  local code=$? line=$1 command=$2
+  printf '\n✗ Abgebrochen (Zeile %s, Code %s): %s\n' "$line" "$code" "$command" >&2
+  printf '  Protokoll: %s/einrichtung.log – ein zweiter Lauf setzt dort fort, wo es gehakt hat.\n' "$LOG_DIR" >&2
+  exit "$code"
+}
+trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
+
+usage() {
+  sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+require_root() {
+  [[ $EUID -eq 0 ]] || fail "Bitte mit sudo starten: sudo bash $0 $MODE"
+}
+
+start_log() {
+  install -d -m 0750 "$LOG_DIR"
+  exec > >(tee -a "$LOG_DIR/einrichtung.log") 2>&1
+  printf '\n===== %s · HeyPi %s · %s =====\n' "$(date '+%F %T')" "${VERSION:-?}" "$MODE"
+}
+
+state_get() { [[ -f $STATE_FILE ]] && sed -n "s/^$1=//p" "$STATE_FILE" | tail -n 1 || true; }
+state_set() {
+  install -d -m 0755 "$STATE_DIR"
+  touch "$STATE_FILE"
+  local rest
+  rest="$(grep -v "^$1=" "$STATE_FILE" || true)"
+  printf '%s\n%s=%s\n' "$rest" "$1" "$2" | sed '/^$/d' > "$STATE_FILE.neu"
+  mv -f "$STATE_FILE.neu" "$STATE_FILE"
+}
+
+env_get() { [[ -f $ENV_FILE ]] && sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 || true; }
+
+wait_for_url() {
+  local url=$1 seconds=$2
+  for ((i = 0; i < seconds; i++)); do
+    curl -fsS -o /dev/null --max-time 3 "$url" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+is_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+
+port_owner() {
+  ss -Hltnp "sport = :$1" 2>/dev/null | grep -oE 'users:\(\("[^"]+"' | head -n 1 | sed 's/users:(("//' || true
+}
+
+desktop_uid() { id -u "$DESKTOP_USER"; }
+
+user_systemctl() { systemctl --user -M "$DESKTOP_USER@" "$@"; }
+
+# ---------------------------------------------------------------------------------------------------------------
+# Prüfen
+
+check_release() {
+  [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { bad "Keine gültige Version in $RELEASE_DIR/VERSION"; return; }
+  if [[ -f $RELEASE_DIR/server/heypi-server.mjs && -f $RELEASE_DIR/web/index.html && -f $HERE/heypi ]]; then
+    ok "Release HeyPi $VERSION vollständig ($RELEASE_DIR)"
+  else
+    bad "Release unvollständig: $RELEASE_DIR"
+  fi
+}
+
+check_system() {
+  local codename="" pretty=""
+  if [[ -r /etc/os-release ]]; then
+    # shellcheck source=/dev/null
+    codename="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
+    # shellcheck source=/dev/null
+    pretty="$(. /etc/os-release && echo "${PRETTY_NAME:-}")"
+  fi
+  [[ $codename == trixie ]] && ok "System: $pretty" || warn "Gebaut für Debian 13 (trixie), gefunden: ${pretty:-unbekannt}"
+  [[ $(uname -m) == aarch64 ]] && ok "64 Bit (aarch64)" || warn "Gebaut für aarch64, gefunden: $(uname -m)"
+  if id "$DESKTOP_USER" > /dev/null 2>&1; then
+    ok "Desktop-Benutzer für den Ton: $DESKTOP_USER"
+  else
+    bad "Benutzer $DESKTOP_USER fehlt (anderen mit HEYPI_DESKTOP_USER=… angeben)"
+  fi
+  [[ $PLAYER_NAME =~ ^[A-Za-z0-9._\ -]+$ ]] || bad "Ungeeigneter Lautsprecher-Name: $PLAYER_NAME"
+}
+
+find_certs() {
+  CERT_FILE="" KEY_FILE=""
+  # Dieselben Dateien wie die vorhandene Seite für pi.e-ip.eu (die Namen legt die Zertifikats-Einrichtung fest).
+  local files=(/etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf)
+  if ((${#files[@]})); then
+    CERT_FILE="$(grep -hoE '^\s*ssl_certificate\s+[^;]+' "${files[@]}" 2>/dev/null | awk '{print $2}' | grep -F "$CERT_DIR/" | head -n 1 || true)"
+    KEY_FILE="$(grep -hoE '^\s*ssl_certificate_key\s+[^;]+' "${files[@]}" 2>/dev/null | awk '{print $2}' | grep -F "$CERT_DIR/" | head -n 1 || true)"
+  fi
+  local name
+  if [[ -z $CERT_FILE ]]; then
+    for name in fullchain.pem fullchain.cer fullchain.crt cert.pem; do [[ -f $CERT_DIR/$name ]] && { CERT_FILE=$CERT_DIR/$name; break; }; done
+  fi
+  if [[ -z $KEY_FILE ]]; then
+    for name in privkey.pem key.pem "$(basename "$CERT_DIR").key"; do [[ -f $CERT_DIR/$name ]] && { KEY_FILE=$CERT_DIR/$name; break; }; done
+  fi
+  [[ -n $CERT_FILE && -f $CERT_FILE && -n $KEY_FILE && -f $KEY_FILE ]]
+}
+
+check_nginx() {
+  if ! command -v nginx > /dev/null; then
+    bad "nginx fehlt (es trägt sonst die Kontakte – ist es noch installiert?)"
+    return
+  fi
+  ok "nginx vorhanden"
+  if find_certs; then
+    ok "Zertifikat: $CERT_FILE"
+    if command -v openssl > /dev/null; then
+      if openssl x509 -in "$CERT_FILE" -noout -checkhost "$SERVER_NAME" 2>/dev/null | grep -q 'does match'; then
+        ok "Zertifikat gilt für $SERVER_NAME"
+      else
+        bad "Zertifikat gilt nicht für $SERVER_NAME"
+      fi
+      openssl x509 -in "$CERT_FILE" -noout -checkend 604800 > /dev/null 2>&1 || warn "Zertifikat läuft in weniger als 7 Tagen ab"
+    fi
+  else
+    bad "Kein Zertifikat in $CERT_DIR gefunden (HEYPI_CERT_DIR=… angeben)"
+  fi
+}
+
+check_packages() {
+  local missing=() package
+  for package in nodejs podman squeezelite curl ca-certificates; do is_installed "$package" || missing+=("$package"); done
+  if is_installed pipewire && ! is_installed pipewire-alsa; then missing+=(pipewire-alsa); fi
+  if ((${#missing[@]})); then info "Wird installiert: ${missing[*]}"; else ok "Pakete vollständig"; fi
+}
+
+check_ports() {
+  local port owner
+  for port in 8930 8095 8097 3483 9000; do
+    owner="$(port_owner "$port")"
+    case "$port:$owner" in
+      *:) ;;
+      8930:node) ;;
+      8095:* | 8097:* | 3483:* | 9000:*) [[ $owner =~ ^(python|python3|mass|conmon|podman|pasta|rootlessport)$ ]] || warn "Port $port ist belegt von „$owner“ (braucht Music Assistant)" ;;
+      *) warn "Port $port ist belegt von „$owner“" ;;
+    esac
+  done
+  ok "Ports geprüft (8930 HeyPi; 8095, 8097, 3483, 9000 Music Assistant)"
+}
+
+check_disk() {
+  if command -v podman > /dev/null && podman image exists "$MA_IMAGE" 2> /dev/null; then
+    ok "Music-Assistant-Abbild schon da ($MA_IMAGE)"
+    return
+  fi
+  local free_gb
+  free_gb="$(df -BG --output=avail /var/lib 2>/dev/null | tail -n 1 | tr -dc '0-9' || true)"
+  if [[ -n $free_gb && $free_gb -ge $MIN_FREE_GB ]]; then
+    ok "Freier Speicher: ${free_gb} GB (Music Assistant braucht rund 3 GB)"
+  else
+    bad "Zu wenig freier Speicher: ${free_gb:-?} GB, nötig sind mindestens $MIN_FREE_GB GB"
+  fi
+}
+
+check_network() {
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://ghcr.io/v2/ || true)"
+  if [[ $code == 401 || $code == 200 ]]; then ok "GitHub-Container-Registry erreichbar"; else warn "ghcr.io nicht erreichbar (Antwort ${code:-keine}) – nötig für Music Assistant"; fi
+}
+
+check_existing() {
+  if [[ -L $INSTALL_ROOT/current ]]; then
+    info "Eingerichtet ist HeyPi $(cat "$INSTALL_ROOT/current/VERSION" 2>/dev/null || echo '?') – wird auf $VERSION gebracht"
+  fi
+  if systemctl is-enabled --quiet squeezelite.service 2>/dev/null; then
+    info "Der Systemdienst squeezelite ist an – HeyPi schaltet ihn ab (er kommt nicht an PipeWire)"
+  fi
+}
+
+check_all() {
+  step "HeyPi $VERSION – Prüfung (ändert nichts)"
+  check_release
+  check_system
+  check_nginx
+  check_packages
+  check_ports
+  check_disk
+  check_network
+  check_existing
+  printf '\n'
+  if ((PROBLEMS)); then
+    printf '✗ %s Problem(e), %s Hinweis(e). Erst beheben, dann einrichten.\n' "$PROBLEMS" "$WARNINGS"
+    exit 1
+  fi
+  printf '✓ Bereit zum Einrichten (%s Hinweis(e)): sudo bash %s\n' "$WARNINGS" "$0"
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Einrichten
+
+install_packages() {
+  local missing=() package
+  for package in nodejs podman squeezelite curl ca-certificates; do is_installed "$package" || missing+=("$package"); done
+  if is_installed pipewire && ! is_installed pipewire-alsa; then missing+=(pipewire-alsa); fi
+  if ((${#missing[@]} == 0)); then
+    ok "Pakete vollständig"
+  else
+    info "Installiere: ${missing[*]}"
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
+    state_set pakete "$(state_get pakete) ${missing[*]}"
+    ok "Pakete installiert"
+  fi
+  node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 20 || (a === 20 && b >= 19) ? 0 : 1)' ||
+    fail "Node $(node --version) ist zu alt, nötig ist 20.19 oder neuer"
+  ok "Node $(node --version)"
+}
+
+ensure_user() {
+  if id heypi > /dev/null 2>&1; then
+    ok "Systembenutzer heypi vorhanden"
+  else
+    useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin --comment "HeyPi" heypi
+    ok "Systembenutzer heypi angelegt"
+  fi
+}
+
+install_release() {
+  local target=$INSTALL_ROOT/releases/$VERSION
+  PREVIOUS_RELEASE="$(readlink "$INSTALL_ROOT/current" 2>/dev/null || true)"
+  install -d -m 0755 "$INSTALL_ROOT/releases"
+  if [[ $RELEASE_DIR != "$target" ]]; then
+    rm -rf "$target.neu"
+    install -d -m 0755 "$target.neu"
+    local item
+    for item in server web deploy VERSION LICENSE README.md THIRD-PARTY-LICENSES.txt; do
+      [[ -e $RELEASE_DIR/$item ]] && cp -a "$RELEASE_DIR/$item" "$target.neu/"
+    done
+    chown -R root:root "$target.neu"
+    chmod -R u+rwX,go+rX,go-w "$target.neu"
+    chmod 0755 "$target.neu/deploy/heypi" "$target.neu/deploy/install.sh"
+    rm -rf "$target"
+    mv "$target.neu" "$target"
+  fi
+  ln -sfn "releases/$VERSION" "$INSTALL_ROOT/current.neu"
+  mv -Tf "$INSTALL_ROOT/current.neu" "$INSTALL_ROOT/current"
+  ok "Programm: $INSTALL_ROOT/current → releases/$VERSION"
+  # Die drei neuesten Fassungen behalten.
+  local versions=() dir old
+  for dir in "$INSTALL_ROOT"/releases/*/; do
+    dir="${dir%/}"
+    dir="${dir##*/}"
+    [[ $dir =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && versions+=("$dir")
+  done
+  ((${#versions[@]} > 3)) || return 0
+  while read -r old; do
+    if [[ -n $old && $old != "$VERSION" ]]; then
+      rm -rf "${INSTALL_ROOT:?}/releases/$old"
+      info "Alte Fassung $old entfernt"
+    fi
+  done < <(printf '%s\n' "${versions[@]}" | sort -V | head -n -3)
+  return 0
+}
+
+new_token() { head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'; }
+
+ensure_env() {
+  install -d -m 0750 -o root -g heypi "$ENV_DIR"
+  if [[ -f $ENV_FILE ]]; then
+    ok "Einstellungen vorhanden: $ENV_FILE"
+  else
+    cat > "$ENV_FILE.neu" << EOF
+# HeyPi – Einstellungen. Nach Änderungen: sudo systemctl restart heypi
+# Zugangsschlüssel für Web-App und Siri-Kurzbefehl (anzeigen: sudo heypi schluessel)
+HEYPI_TOKEN=$(new_token)
+HEYPI_PORT=8930
+HEYPI_LOG_LEVEL=info
+# Music Assistant; MA_TOKEN trägt „sudo heypi ma-schluessel“ ein
+MA_URL=$MA_URL
+MA_TOKEN=
+MA_PLAYER=$PLAYER_NAME
+EOF
+    mv "$ENV_FILE.neu" "$ENV_FILE"
+    ok "Einstellungen angelegt, neuer Zugangsschlüssel: $ENV_FILE"
+  fi
+  chown root:heypi "$ENV_FILE"
+  chmod 0640 "$ENV_FILE"
+}
+
+install_admin_command() {
+  ln -sfn "$INSTALL_ROOT/current/deploy/heypi" "$ADMIN_CMD"
+  ok "Befehl heypi ($ADMIN_CMD)"
+}
+
+install_service() {
+  install -m 0644 "$HERE/heypi.service" "$UNIT"
+  systemctl daemon-reload
+  systemctl enable heypi.service > /dev/null 2>&1
+  systemctl restart heypi.service
+  ok "Dienst heypi läuft neu"
+}
+
+setup_squeezelite() {
+  if systemctl is-enabled --quiet squeezelite.service 2>/dev/null || systemctl is-active --quiet squeezelite.service 2>/dev/null; then
+    systemctl stop squeezelite.service 2>/dev/null || true
+    systemctl disable squeezelite.service > /dev/null 2>&1 || true
+  fi
+  systemctl mask squeezelite.service > /dev/null 2>&1
+  ok "Systemdienst squeezelite abgeschaltet (maskiert)"
+
+  sed "s/@PLAYER@/$PLAYER_NAME/g" "$HERE/heypi-squeezelite.service" > "$USER_UNIT.neu"
+  local changed=yes
+  if [[ -f $USER_UNIT ]] && cmp -s "$USER_UNIT.neu" "$USER_UNIT"; then changed=no; fi
+  install -m 0644 "$USER_UNIT.neu" "$USER_UNIT"
+  rm -f "$USER_UNIT.neu"
+
+  if [[ $(loginctl show-user "$DESKTOP_USER" -p Linger --value 2>/dev/null || echo no) != yes ]]; then
+    [[ -n $(state_get linger_vorher) ]] || state_set linger_vorher no
+    loginctl enable-linger "$DESKTOP_USER"
+    ok "$DESKTOP_USER: Benutzerdienste starten jetzt mit dem Pi (linger)"
+  else
+    [[ -n $(state_get linger_vorher) ]] || state_set linger_vorher yes
+  fi
+  local uid
+  uid="$(desktop_uid)"
+  for ((i = 0; i < 15; i++)); do systemctl is-active --quiet "user@$uid.service" && break; sleep 1; done
+  systemctl is-active --quiet "user@$uid.service" || fail "Benutzerdienste von $DESKTOP_USER laufen nicht (user@$uid.service)"
+  user_systemctl daemon-reload
+  user_systemctl enable heypi-squeezelite.service > /dev/null 2>&1
+  # Nur bei Änderungen neu starten: Ein Neustart unterbricht laufende Musik.
+  if [[ $changed == yes ]]; then user_systemctl restart heypi-squeezelite.service; else user_systemctl start heypi-squeezelite.service; fi
+  ok "squeezelite „$PLAYER_NAME“ läuft als Benutzerdienst von $DESKTOP_USER"
+}
+
+image_version() { [[ -f $1 ]] && sed -n "s#^Image=$MA_IMAGE_REPO:##p" "$1" | head -n 1 || true; }
+
+setup_music_assistant() {
+  install -d -m 0750 "$MA_DATA"
+  install -d -m 0755 "$(dirname "$QUADLET")"
+  local image=$MA_IMAGE installed wanted
+  # Mit `heypi ma-update` neuer gestellte Fassungen bleiben stehen.
+  installed="$(image_version "$QUADLET")"
+  wanted="${MA_IMAGE##*:}"
+  if [[ -n $installed && $installed != "$wanted" && $(printf '%s\n%s\n' "$installed" "$wanted" | sort -V | tail -n 1) == "$installed" ]]; then
+    image="$MA_IMAGE_REPO:$installed"
+    info "Music Assistant bleibt auf $installed (neuer als $wanted)"
+  fi
+  sed -e "s#@IMAGE@#$image#" -e "s#@DATA@#$MA_DATA#" "$HERE/music-assistant.container" > "$QUADLET.neu"
+  local changed=yes
+  if [[ -f $QUADLET ]] && cmp -s "$QUADLET.neu" "$QUADLET"; then changed=no; fi
+  mv -f "$QUADLET.neu" "$QUADLET"
+  chmod 0644 "$QUADLET"
+  if podman image exists "$image"; then
+    ok "Abbild vorhanden: $image"
+  else
+    info "Lade $image (gut 1 GB, dauert einige Minuten) …"
+    podman pull "$image"
+    ok "Abbild geladen"
+  fi
+  systemctl daemon-reload
+  if [[ $changed == yes ]] || ! systemctl is-active --quiet music-assistant.service; then
+    systemctl restart music-assistant.service
+    info "Music Assistant startet (beim ersten Mal bis zu zwei Minuten) …"
+  fi
+  if wait_for_url "$MA_URL/info" 240; then
+    ok "Music Assistant läuft ($(curl -fsS "$MA_URL/info" | grep -oE '"server_version": *"[^"]+"' | grep -oE '[0-9][^"]*' || echo '?'))"
+  else
+    fail "Music Assistant antwortet nicht – nachsehen mit: journalctl -u music-assistant -n 50"
+  fi
+}
+
+setup_nginx() {
+  find_certs || fail "Kein Zertifikat in $CERT_DIR gefunden"
+  local port
+  port="$(env_get HEYPI_PORT)"
+  port="${port:-8930}"
+  sed -e "s#@SERVER_NAME@#$SERVER_NAME#g" -e "s#@CERT@#$CERT_FILE#" -e "s#@KEY@#$KEY_FILE#" -e "s#@PORT@#$port#" \
+    "$HERE/nginx-site.conf" > "$NGINX_SITE.neu"
+  # Ohne IPv6 im Kernel würde nginx an „listen [::]“ scheitern.
+  [[ -f /proc/net/if_inet6 ]] || sed -i '/listen \[::\]/d' "$NGINX_SITE.neu"
+  local backup=""
+  if [[ -f $NGINX_SITE ]]; then
+    backup="$NGINX_SITE.vorher"
+    cp -a "$NGINX_SITE" "$backup"
+  fi
+  mv -f "$NGINX_SITE.neu" "$NGINX_SITE"
+  ln -sfn "$NGINX_SITE" "$NGINX_LINK"
+  if ! nginx -t > /dev/null 2>&1; then
+    nginx -t || true
+    if [[ -n $backup ]]; then mv -f "$backup" "$NGINX_SITE"; else rm -f "$NGINX_LINK" "$NGINX_SITE"; fi
+    fail "nginx lehnt die Seite ab – nichts geändert, die alte Fassung ist zurück"
+  fi
+  rm -f "$backup"
+  systemctl reload nginx
+  ok "nginx: https://$SERVER_NAME → 127.0.0.1:$port"
+}
+
+rollback_release() {
+  if [[ -n ${PREVIOUS_RELEASE:-} && $PREVIOUS_RELEASE != "releases/$VERSION" && -d $INSTALL_ROOT/$PREVIOUS_RELEASE ]]; then
+    ln -sfn "$PREVIOUS_RELEASE" "$INSTALL_ROOT/current.neu"
+    mv -Tf "$INSTALL_ROOT/current.neu" "$INSTALL_ROOT/current"
+    systemctl restart heypi.service || true
+    printf '  ↩ zurück auf %s\n' "$PREVIOUS_RELEASE"
+  fi
+}
+
+verify() {
+  local port token status
+  port="$(env_get HEYPI_PORT)"
+  port="${port:-8930}"
+  if wait_for_url "http://127.0.0.1:$port/api/gesund" 30; then
+    ok "HeyPi antwortet auf 127.0.0.1:$port"
+  else
+    journalctl -u heypi -n 20 --no-pager || true
+    rollback_release
+    fail "HeyPi startet nicht (siehe oben)"
+  fi
+  if curl -fsS -o /dev/null --max-time 5 --resolve "$SERVER_NAME:443:127.0.0.1" "https://$SERVER_NAME/api/gesund"; then
+    ok "https://$SERVER_NAME antwortet (auf dem Pi geprüft)"
+  else
+    warn "https://$SERVER_NAME antwortet auf dem Pi nicht – nginx-Fehlerprotokoll prüfen"
+  fi
+  MA_SETUP_DONE=no
+  # Ohne Konto antwortet Music Assistant auf jeden Befehl mit 503 („Setup required“), sonst mit 401 (kein Schlüssel).
+  status="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$MA_URL/api" -H 'Content-Type: application/json' -d '{"message_id":"1","command":"players/all","args":{}}' || true)"
+  if [[ $status == 503 ]]; then
+    info "Music Assistant hat noch kein Konto"
+  else
+    MA_SETUP_DONE=yes
+    ok "Music Assistant hat ein Konto"
+  fi
+  MA_TOKEN_SET=no
+  [[ -n $(env_get MA_TOKEN) ]] && MA_TOKEN_SET=yes
+  if [[ $MA_TOKEN_SET == yes ]]; then
+    token="$(env_get HEYPI_TOKEN)"
+    if curl -fsS --max-time 10 -H "Authorization: Bearer $token" "http://127.0.0.1:$port/api/status" | grep -q '"erreichbar":true'; then
+      ok "HeyPi erreicht Music Assistant und den Lautsprecher „$PLAYER_NAME“"
+    else
+      warn "HeyPi erreicht Music Assistant oder den Lautsprecher noch nicht: sudo heypi status"
+    fi
+  fi
+}
+
+summary() {
+  local ip
+  ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+  printf '\n✓ HeyPi %s ist eingerichtet.\n' "$VERSION"
+  if [[ $MA_SETUP_DONE == no || $MA_TOKEN_SET == no ]]; then
+    printf '\nAls Nächstes (ausführlich in docs/EINRICHTUNG.md):\n'
+    if [[ $MA_SETUP_DONE == no ]]; then
+      printf '  1. Innerhalb von 15 Minuten im Browser http://%s:8095 öffnen und das Konto für Music Assistant anlegen.\n' "${ip:-<pi>}"
+      printf '     Zu spät? sudo heypi neustart – dann läuft die Frist neu.\n'
+      printf '  2. Dort Apple Music als Musikanbieter hinzufügen und mit der Apple-ID anmelden.\n'
+      printf '  3. sudo heypi ma-schluessel – verbindet HeyPi mit Music Assistant.\n'
+    else
+      printf '  1. sudo heypi ma-schluessel – verbindet HeyPi mit Music Assistant.\n'
+    fi
+    printf '  Danach: sudo heypi schluessel – Zugangsschlüssel und Link für Web-App und Kurzbefehl.\n'
+  else
+    printf '  Stand: sudo heypi status · Schlüssel: sudo heypi schluessel\n'
+  fi
+  ((WARNINGS)) && printf '\n%s Hinweis(e) oben beachten.\n' "$WARNINGS"
+  printf 'Protokoll: %s/einrichtung.log\n' "$LOG_DIR"
+}
+
+install_all() {
+  step "1/8 Voraussetzungen"
+  check_release
+  check_system
+  check_nginx
+  check_ports
+  check_disk
+  ((PROBLEMS == 0)) || fail "$PROBLEMS Problem(e) – nichts geändert. Einzelheiten: sudo bash $0 pruefen"
+  step "2/8 Pakete"
+  install_packages
+  step "3/8 HeyPi-Programm"
+  ensure_user
+  install_release
+  ensure_env
+  install_admin_command
+  step "4/8 Dienst heypi"
+  install_service
+  step "5/8 squeezelite"
+  setup_squeezelite
+  step "6/8 Music Assistant"
+  setup_music_assistant
+  step "7/8 nginx"
+  setup_nginx
+  step "8/8 Prüfen"
+  verify
+  state_set version "$VERSION"
+  state_set desktop_user "$DESKTOP_USER"
+  summary
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Entfernen
+
+uninstall_all() {
+  step "HeyPi entfernen${ALLES:+ ($ALLES)}"
+  if [[ -f $UNIT ]]; then
+    systemctl disable --now heypi.service > /dev/null 2>&1 || true
+    rm -f "$UNIT"
+    ok "Dienst heypi entfernt"
+  fi
+  rm -f "$ADMIN_CMD"
+  if [[ -e $NGINX_LINK || -e $NGINX_SITE ]]; then
+    rm -f "$NGINX_LINK" "$NGINX_SITE"
+    if nginx -t > /dev/null 2>&1; then systemctl reload nginx; fi
+    ok "nginx-Seite $SERVER_NAME entfernt"
+  fi
+  if id "$DESKTOP_USER" > /dev/null 2>&1 && systemctl is-active --quiet "user@$(desktop_uid).service"; then
+    user_systemctl disable --now heypi-squeezelite.service > /dev/null 2>&1 || true
+  fi
+  if [[ -f $USER_UNIT ]]; then
+    rm -f "$USER_UNIT"
+    user_systemctl daemon-reload > /dev/null 2>&1 || true
+    ok "squeezelite-Benutzerdienst entfernt"
+  fi
+  systemctl unmask squeezelite.service > /dev/null 2>&1 || true
+  systemctl disable squeezelite.service > /dev/null 2>&1 || true
+  if [[ $(state_get linger_vorher) == no ]]; then
+    loginctl disable-linger "$DESKTOP_USER" 2>/dev/null || true
+    ok "linger für $DESKTOP_USER wieder aus"
+  fi
+  if [[ -f $QUADLET ]]; then
+    local image
+    image="$(sed -n 's/^Image=//p' "$QUADLET" | head -n 1)"
+    systemctl stop music-assistant.service 2>/dev/null || true
+    rm -f "$QUADLET"
+    systemctl daemon-reload
+    podman rm -f music-assistant > /dev/null 2>&1 || true
+    ok "Music Assistant gestoppt und entfernt"
+    if [[ $ALLES == --alles && -n $image ]]; then
+      podman rmi -f "$image" > /dev/null 2>&1 || true
+      ok "Abbild $image gelöscht"
+    fi
+  fi
+  systemctl daemon-reload
+  rm -rf "${INSTALL_ROOT:?}"
+  ok "Programm $INSTALL_ROOT entfernt"
+  if [[ $ALLES == --alles ]]; then
+    rm -rf "${MA_DATA:?}" "${ENV_DIR:?}"
+    userdel heypi 2>/dev/null || true
+    ok "Einstellungen, Music-Assistant-Daten und Benutzer heypi gelöscht"
+  else
+    info "Bleiben für eine neue Einrichtung: $ENV_FILE (Schlüssel), $MA_DATA (Music Assistant)"
+  fi
+  local packages
+  packages="$(state_get pakete | xargs)"
+  [[ -n $packages ]] && info "Von HeyPi installierte Pakete (bleiben): $packages – entfernen mit: sudo apt remove $packages"
+  if [[ $ALLES == --alles ]]; then
+    rm -f "$STATE_FILE"
+    rmdir "$STATE_DIR" 2>/dev/null || true
+  fi
+  printf '\n✓ HeyPi ist entfernt.\n'
+}
+
+case "$MODE" in
+  installieren)
+    require_root
+    start_log
+    install_all
+    ;;
+  pruefen)
+    require_root
+    start_log
+    check_all
+    ;;
+  zurueck)
+    require_root
+    [[ -z $ALLES || $ALLES == --alles ]] || fail "Unbekannte Angabe: $ALLES (nur --alles)"
+    start_log
+    uninstall_all
+    ;;
+  hilfe | -h | --help)
+    usage
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac

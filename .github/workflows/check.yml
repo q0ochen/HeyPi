@@ -23,6 +23,9 @@ jobs:
       - name: Abhängigkeiten (exakt nach package-lock.json)
         run: npm ci
 
+      - name: Shell-Skripte prüfen (shellcheck)
+        run: shellcheck -s bash deploy/install.sh deploy/heypi packages/web/scripts/icons.sh
+
       # Google Chrome ist auf den GitHub-Rechnern installiert; Playwright nutzt ihn direkt.
       - name: npm run check
         run: npm run check

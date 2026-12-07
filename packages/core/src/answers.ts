@@ -76,6 +76,7 @@ export const answers = {
     return text.length === 0 ? `Ja? ${EXAMPLE}` : `Das habe ich nicht verstanden: „${text}“. ${EXAMPLE}`;
   },
   musicUnavailable: "Music Assistant antwortet gerade nicht.",
+  musicNotSetUp: "Music Assistant ist noch nicht eingerichtet. Lege dort zuerst das Konto an.",
   musicUnauthorized: "Music Assistant lässt mich nicht rein. Der Zugangsschlüssel stimmt wohl nicht mehr.",
   musicFailed: "Das hat nicht geklappt, Music Assistant hat einen Fehler gemeldet.",
   playerMissing(name: string): string {

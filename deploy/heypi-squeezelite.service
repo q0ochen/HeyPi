@@ -1,0 +1,16 @@
+# HeyPi: squeezelite als Benutzerdienst des Desktop-Benutzers.
+# install.sh setzt @PLAYER@ ein und legt die Datei nach /etc/systemd/user/.
+# Als Benutzerdienst spielt squeezelite über PipeWire auf den Standardausgang (Klinke zum Monitor).
+[Unit]
+Description=squeezelite für HeyPi (Lautsprecher „@PLAYER@“)
+Wants=pipewire.service
+After=pipewire.service wireplumber.service pipewire-pulse.service
+
+[Service]
+# -s: direkt zu Music Assistant auf diesem Pi · -o default: ALSA → PipeWire · -C 5: Ausgang nach 5 s Stille freigeben
+ExecStart=/usr/bin/squeezelite -n "@PLAYER@" -s 127.0.0.1 -o default -C 5
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

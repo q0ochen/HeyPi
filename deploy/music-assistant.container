@@ -1,0 +1,29 @@
+# HeyPi: Music Assistant als Podman-Container (Quadlet).
+# install.sh setzt @IMAGE@ und @DATA@ ein und legt die Datei nach /etc/containers/systemd/.
+# systemd macht daraus den Dienst music-assistant.service, der mit dem Pi startet.
+[Unit]
+Description=Music Assistant (für HeyPi)
+Documentation=https://music-assistant.io
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=music-assistant
+Image=@IMAGE@
+# Netz des Pi: squeezelite und die Web-Oberfläche (Port 8095) erreichen Music Assistant direkt.
+Network=host
+Volume=@DATA@:/data
+Environment=TZ=Europe/Berlin
+LogDriver=journald
+
+[Service]
+Restart=always
+RestartSec=10
+# Der erste Start nach einem Update kann dauern.
+TimeoutStartSec=600
+# Das geschlossene Gehäuse mag keine Dauerlast: höchstens anderthalb Kerne und 2 GB.
+CPUQuota=150%
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

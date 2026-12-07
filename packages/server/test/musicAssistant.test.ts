@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MA_COMMANDS, MusicAssistantMusic, toMusicItem, type FetchLike } from "../src/music/musicAssistant";
-import { MusicAuthError, MusicCommandError, MusicUnavailableError, PlayerNotFoundError } from "../src/music/port";
+import { MusicAuthError, MusicCommandError, MusicNotSetUpError, MusicUnavailableError, PlayerNotFoundError } from "../src/music/port";
 
 interface Sent {
   readonly url: string;
@@ -160,7 +160,8 @@ describe("Music Assistant", () => {
   it.each([
     ["abgelehnter Schlüssel", { status: 401, body: { message_id: "1", error_code: 20, details: "Authentication required" } }, MusicAuthError],
     ["fehlendes Recht", { status: 403, body: { message_id: "1", error_code: 21, details: "Insufficient permissions" } }, MusicAuthError],
-    ["Einrichtung fehlt", { status: 503, raw: "Setup required" }, MusicUnavailableError],
+    ["Einrichtung fehlt", { status: 503, raw: "Setup required" }, MusicNotSetUpError],
+    ["Neustart", { status: 503, raw: "Service Unavailable" }, MusicUnavailableError],
     ["abgelehnter Befehl", { status: 400, body: { message_id: "1", error_code: 3, details: "Queue is not active" } }, MusicCommandError],
     ["Fehler mit Status 200", { status: 200, body: { message_id: "1", error_code: 999, details: "Internal server error" } }, MusicCommandError],
     ["nicht erreichbar", Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }), MusicUnavailableError],

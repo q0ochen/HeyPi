@@ -1,0 +1,46 @@
+# HeyPi – von install.sh nach /etc/systemd/system/heypi.service kopiert.
+[Unit]
+Description=HeyPi – Sprachsteuerung für den Pi
+Documentation=https://github.com/q0ochen/HeyPi
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=heypi
+Group=heypi
+EnvironmentFile=/etc/heypi/heypi.env
+ExecStart=/usr/bin/node /opt/heypi/current/server/heypi-server.mjs
+Restart=on-failure
+RestartSec=5
+# 78: Einstellungen unbrauchbar – ein Neustart hilft dann nicht.
+RestartPreventExitStatus=78
+
+# Wenig Last für das geschlossene Gehäuse.
+CPUQuota=50%
+MemoryMax=256M
+
+# Abschotten: HeyPi liest nur sein Programm und spricht nur über das Netz.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

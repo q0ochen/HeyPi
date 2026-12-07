@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+# heypi – HeyPi auf dem Pi verwalten. Liegt nach der Einrichtung unter /usr/local/sbin/heypi.
+#
+#   heypi status                 Stand von HeyPi, Music Assistant, squeezelite und nginx
+#   sudo heypi schluessel        Zugangsschlüssel und Link für Web-App und Siri-Kurzbefehl zeigen
+#   sudo heypi neuer-schluessel  neuen Zugangsschlüssel erzeugen (alte Kurzbefehle und Browser müssen neu)
+#   sudo heypi ma-schluessel     HeyPi bei Music Assistant anmelden (fragt Benutzername und Passwort)
+#   sudo heypi update [VERSION]  neueste (oder angegebene) HeyPi-Fassung von GitHub einspielen
+#   sudo heypi ma-update VERSION Music Assistant auf eine andere Fassung stellen, z. B. 2.10.16
+#   sudo heypi neustart          HeyPi, Music Assistant und squeezelite neu starten
+#   sudo heypi protokoll [N]     die letzten N Zeilen aus dem Journal (Standard 60)
+# Deutsche Anführungszeichen („…“) stehen absichtlich in Texten; „A && ok || warn“ ist hier gewollt.
+# shellcheck disable=SC1111,SC2015
+set -Eeuo pipefail
+export LC_ALL=C.UTF-8
+
+REPO="q0ochen/HeyPi"
+INSTALL_ROOT=/opt/heypi
+ENV_FILE=/etc/heypi/heypi.env
+QUADLET=/etc/containers/systemd/music-assistant.container
+STATE_FILE=/var/lib/heypi/einrichtung.state
+MA_IMAGE_REPO="ghcr.io/music-assistant/server"
+SERVER_NAME="${HEYPI_SERVER_NAME:-hey.pi.e-ip.eu}"
+
+ok()   { printf '  ✓ %s\n' "$*"; }
+info() { printf '  · %s\n' "$*"; }
+bad()  { printf '  ✗ %s\n' "$*"; }
+fail() { printf '✗ %s\n' "$*" >&2; exit 1; }
+
+usage() { sed -n '2,12p' "$(readlink -f "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; }
+
+need_root() { [[ $EUID -eq 0 ]] || fail "Bitte mit sudo: sudo heypi $*"; }
+
+env_get() { sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -n 1 || true; }
+
+env_set() {
+  local key=$1 value=$2 tmp
+  tmp="$(mktemp "$ENV_FILE.XXXXXX")"
+  awk -v key="$key" -v value="$value" '
+    BEGIN { done = 0 }
+    $0 ~ "^" key "=" { if (!done) { print key "=" value; done = 1 } next }
+    { print }
+    END { if (!done) print key "=" value }
+  ' "$ENV_FILE" > "$tmp"
+  chown root:heypi "$tmp"
+  chmod 0640 "$tmp"
+  mv -f "$tmp" "$ENV_FILE"
+}
+
+desktop_user() {
+  local user
+  user="$(sed -n 's/^desktop_user=//p' "$STATE_FILE" 2>/dev/null | tail -n 1 || true)"
+  [[ -n $user ]] && { echo "$user"; return; }
+  # Wer squeezelite als Benutzerdienst eingeschaltet hat.
+  local link
+  for link in /home/*/.config/systemd/user/default.target.wants/heypi-squeezelite.service; do
+    [[ -e $link || -L $link ]] && { echo "$link" | cut -d/ -f3; return; }
+  done
+  echo "${SUDO_USER:-q0ochen}"
+}
+
+# Liest JSON von stdin und gibt ein Feld (oder alles) aus.
+json_get() {
+  node -e '
+    let input = "";
+    process.stdin.on("data", (chunk) => (input += chunk)).on("end", () => {
+      let value;
+      try { value = JSON.parse(input); } catch { process.exit(3); }
+      for (const key of process.argv.slice(1)) value = value == null ? undefined : value[key];
+      if (value === undefined || value === null) process.exit(4);
+      process.stdout.write(typeof value === "string" ? value : JSON.stringify(value));
+    });
+  ' "$@"
+}
+
+port() { local value; value="$(env_get HEYPI_PORT)"; echo "${value:-8930}"; }
+ma_url() { local value; value="$(env_get MA_URL)"; echo "${value:-http://127.0.0.1:8095}"; }
+
+unit_state() { systemctl is-active "$1" 2>/dev/null || true; }
+
+# ---------------------------------------------------------------------------------------------------------------
+
+cmd_status() {
+  local version user state
+  version="$(cat "$INSTALL_ROOT/current/VERSION" 2>/dev/null || echo '?')"
+  printf 'HeyPi %s\n' "$version"
+  state="$(unit_state heypi.service)"
+  [[ $state == active ]] && ok "Dienst heypi läuft" || bad "Dienst heypi: $state"
+  state="$(unit_state music-assistant.service)"
+  local image
+  image="$(sed -n 's/^Image=//p' "$QUADLET" 2>/dev/null | head -n 1 || true)"
+  [[ $state == active ]] && ok "Music Assistant läuft (${image##*:})" || bad "Music Assistant: $state"
+  user="$(desktop_user)"
+  state="$(systemctl --user -M "$user@" is-active heypi-squeezelite.service 2>/dev/null || true)"
+  [[ $state == active ]] && ok "squeezelite läuft (Benutzerdienst von $user)" || bad "squeezelite (Benutzer $user): ${state:-unbekannt}"
+  if curl -fsS -o /dev/null --max-time 5 --resolve "$SERVER_NAME:443:127.0.0.1" "https://$SERVER_NAME/api/gesund" 2>/dev/null; then
+    ok "https://$SERVER_NAME antwortet"
+  else
+    bad "https://$SERVER_NAME antwortet nicht (nginx?)"
+  fi
+  if [[ $EUID -ne 0 ]]; then
+    info "Mehr mit sudo heypi status (Musik und Anmeldung)"
+    return
+  fi
+  local token body
+  [[ -n $(env_get MA_TOKEN) ]] || { bad "HeyPi ist nicht bei Music Assistant angemeldet: sudo heypi ma-schluessel"; return; }
+  token="$(env_get HEYPI_TOKEN)"
+  body="$(curl -fsS --max-time 15 -H "Authorization: Bearer $token" "http://127.0.0.1:$(port)/api/status" 2>/dev/null || true)"
+  if [[ -z $body ]]; then
+    bad "HeyPi antwortet nicht auf /api/status"
+  elif [[ $(json_get musik erreichbar <<< "$body" || true) == true ]]; then
+    ok "Music Assistant und Lautsprecher erreichbar"
+    local zustand titel kuenstler lautstaerke
+    zustand="$(json_get musik zustand <<< "$body" || true)"
+    titel="$(json_get musik titel <<< "$body" || true)"
+    kuenstler="$(json_get musik kuenstler <<< "$body" || true)"
+    lautstaerke="$(json_get musik lautstaerke <<< "$body" || true)"
+    case "$zustand" in
+      playing) info "Musik: spielt „$titel“${kuenstler:+ – $kuenstler}, Lautstärke ${lautstaerke:-?} %" ;;
+      paused) info "Musik: Pause bei „$titel“, Lautstärke ${lautstaerke:-?} %" ;;
+      *) info "Musik: aus, Lautstärke ${lautstaerke:-?} %" ;;
+    esac
+  else
+    bad "$(json_get musik fehler <<< "$body" || echo 'Music Assistant nicht erreichbar')"
+  fi
+}
+
+cmd_schluessel() {
+  need_root schluessel
+  local token
+  token="$(env_get HEYPI_TOKEN)"
+  [[ -n $token ]] || fail "Kein Zugangsschlüssel in $ENV_FILE"
+  printf 'Zugangsschlüssel:\n  %s\n\n' "$token"
+  printf 'Web-App (einmal je Gerät öffnen, der Schlüssel wird gemerkt):\n  https://%s/#token=%s\n\n' "$SERVER_NAME" "$token"
+  printf 'Siri-Kurzbefehl, Header „Authorization“:\n  Bearer %s\n' "$token"
+}
+
+cmd_neuer_schluessel() {
+  need_root neuer-schluessel
+  local token
+  token="$(head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
+  env_set HEYPI_TOKEN "$token"
+  systemctl restart heypi.service
+  ok "Neuer Zugangsschlüssel aktiv – Kurzbefehl und Browser brauchen ihn neu"
+  cmd_schluessel
+}
+
+ma_api() {
+  local token=$1 command=$2 args=$3
+  curl -sS --max-time 30 -X POST "$(ma_url)/api" -H 'Content-Type: application/json' -H "Authorization: Bearer $token" \
+    --data-binary @- <<< "{\"message_id\":\"heypi\",\"command\":\"$command\",\"args\":$args}"
+}
+
+cmd_ma_schluessel() {
+  need_root ma-schluessel
+  local url code
+  url="$(ma_url)"
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST "$url/api" -H 'Content-Type: application/json' -d '{"message_id":"1","command":"players/all","args":{}}' || true)"
+  case "$code" in
+    000) fail "Music Assistant antwortet nicht unter $url (läuft der Dienst? sudo heypi status)" ;;
+    503) fail "Music Assistant hat noch kein Konto. Erst im Browser http://$(hostname -I | awk '{print $1}'):8095 das Konto anlegen (innerhalb von 15 Minuten nach dem Start; sonst sudo heypi neustart)." ;;
+  esac
+  printf 'Anmeldung bei Music Assistant (wie im Browser). Das Passwort wird nicht gespeichert.\n'
+  local user password session
+  read -rp 'Benutzername: ' user
+  read -rsp 'Passwort (unsichtbar): ' password
+  printf '\n'
+  session="$(printf '%s\n%s\n' "$user" "$password" | node -e '
+    const [user, password] = require("fs").readFileSync(0, "utf8").split("\n");
+    process.stdout.write(JSON.stringify({ provider_id: "builtin", credentials: { username: user, password }, device_name: "HeyPi-Einrichtung" }));
+  ' | curl -sS --max-time 20 -X POST "$url/auth/login" -H 'Content-Type: application/json' --data-binary @- | json_get token || true)"
+  password=""
+  [[ -n $session ]] || fail "Anmeldung abgelehnt – Benutzername oder Passwort stimmen nicht."
+  ok "Angemeldet"
+
+  local token
+  token="$(ma_api "$session" auth/token/create "{\"name\":\"HeyPi ($(hostname))\"}" | json_get || true)"
+  [[ $token == ey* ]] || fail "Music Assistant hat keinen Schlüssel ausgestellt."
+  ok "Langlebiger Schlüssel „HeyPi ($(hostname))“ angelegt (gilt ein Jahr)"
+
+  # squeezelite: der Lautsprecher am Pi · radiobrowser: kostenlose Radiosender
+  local domain result type reason
+  for domain in squeezelite radiobrowser; do
+    result="$(ma_api "$session" config/providers/setup "{\"provider_domain\":\"$domain\"}" || true)"
+    type="$(json_get type <<< "$result" 2>/dev/null || true)"
+    reason="$(json_get reason <<< "$result" 2>/dev/null || true)"
+    if [[ $type == finish ]]; then
+      ok "Anbieter $domain eingeschaltet"
+    elif [[ $reason == already_configured ]]; then
+      ok "Anbieter $domain war schon eingeschaltet"
+    else
+      info "Anbieter $domain: ${reason:-$(head -c 200 <<< "$result")} – notfalls im Browser hinzufügen"
+    fi
+  done
+
+  env_set MA_TOKEN "$token"
+  systemctl restart heypi.service
+  ok "MA_TOKEN in $ENV_FILE eingetragen, HeyPi neu gestartet"
+
+  local heypi_token body
+  heypi_token="$(env_get HEYPI_TOKEN)"
+  printf '  · Warte auf den Lautsprecher …\n'
+  for ((i = 0; i < 30; i++)); do
+    sleep 2
+    body="$(curl -fsS --max-time 10 -H "Authorization: Bearer $heypi_token" "http://127.0.0.1:$(port)/api/status" 2>/dev/null || true)"
+    [[ $(json_get musik erreichbar <<< "$body" 2>/dev/null || true) == true ]] && { ok "HeyPi erreicht Music Assistant und den Lautsprecher"; return; }
+  done
+  bad "$(json_get musik fehler <<< "$body" 2>/dev/null || echo 'Noch keine Verbindung') – sudo heypi status"
+  exit 1
+}
+
+cmd_update() {
+  need_root update
+  local wanted=${1:-} tag version current tmp base
+  if [[ -n $wanted ]]; then
+    tag="v${wanted#v}"
+  else
+    tag="$(curl -fsSL --max-time 20 "https://api.github.com/repos/$REPO/releases/latest" | json_get tag_name)" || fail "Neueste Fassung nicht abrufbar"
+  fi
+  version="${tag#v}"
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Ungültige Version: $tag"
+  current="$(cat "$INSTALL_ROOT/current/VERSION" 2>/dev/null || true)"
+  if [[ $version == "$current" && -z $wanted ]]; then
+    ok "HeyPi $current ist aktuell"
+    return
+  fi
+  tmp="$(mktemp -d /tmp/heypi-update.XXXXXX)"
+  trap 'rm -rf "$tmp"' EXIT
+  base="https://github.com/$REPO/releases/download/$tag"
+  printf 'Lade HeyPi %s …\n' "$version"
+  curl -fsSL --proto '=https' --max-time 300 -o "$tmp/heypi-$version.tar.gz" "$base/heypi-$version.tar.gz"
+  curl -fsSL --proto '=https' --max-time 60 -o "$tmp/heypi-$version.tar.gz.sha256" "$base/heypi-$version.tar.gz.sha256"
+  (cd "$tmp" && sha256sum -c --quiet "heypi-$version.tar.gz.sha256") || fail "Prüfsumme stimmt nicht – nichts geändert"
+  ok "Prüfsumme in Ordnung"
+  tar -xzf "$tmp/heypi-$version.tar.gz" -C "$tmp"
+  bash "$tmp/heypi-$version/deploy/install.sh"
+}
+
+cmd_ma_update() {
+  need_root ma-update
+  local version=${1:-} current image
+  current="$(sed -n "s#^Image=$MA_IMAGE_REPO:##p" "$QUADLET" 2>/dev/null | head -n 1 || true)"
+  if [[ -z $version ]]; then
+    printf 'Music Assistant läuft in Fassung %s.\n' "${current:-?}"
+    printf 'Neuere Fassungen: https://github.com/music-assistant/server/releases – dann: sudo heypi ma-update 2.x.y\n'
+    return
+  fi
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Ungültige Version: $version"
+  image="$MA_IMAGE_REPO:$version"
+  podman pull "$image"
+  sed -i "s#^Image=.*#Image=$image#" "$QUADLET"
+  systemctl daemon-reload
+  systemctl restart music-assistant.service
+  printf '  · Music Assistant startet …\n'
+  for ((i = 0; i < 180; i++)); do
+    curl -fsS -o /dev/null --max-time 3 "$(ma_url)/info" 2>/dev/null && { ok "Music Assistant $version läuft"; return; }
+    sleep 1
+  done
+  fail "Music Assistant $version antwortet nicht – zurück mit: sudo heypi ma-update ${current:-<alte Fassung>}"
+}
+
+cmd_neustart() {
+  need_root neustart
+  local user
+  user="$(desktop_user)"
+  systemctl restart music-assistant.service && ok "Music Assistant neu gestartet (die 15-Minuten-Frist für ein neues Konto läuft neu)"
+  systemctl --user -M "$user@" restart heypi-squeezelite.service && ok "squeezelite neu gestartet"
+  systemctl restart heypi.service && ok "HeyPi neu gestartet"
+}
+
+cmd_protokoll() {
+  local lines=${1:-60}
+  [[ $lines =~ ^[0-9]+$ ]] || fail "Zeilenzahl erwartet"
+  journalctl -u heypi.service -u music-assistant.service -n "$lines" --no-pager
+  printf '\n-- squeezelite\n'
+  journalctl "_SYSTEMD_USER_UNIT=heypi-squeezelite.service" -n 15 --no-pager 2>/dev/null || true
+}
+
+case "${1:-hilfe}" in
+  status) cmd_status ;;
+  schluessel) cmd_schluessel ;;
+  neuer-schluessel) cmd_neuer_schluessel ;;
+  ma-schluessel) cmd_ma_schluessel ;;
+  update) cmd_update "${2:-}" ;;
+  ma-update) cmd_ma_update "${2:-}" ;;
+  neustart) cmd_neustart ;;
+  protokoll) cmd_protokoll "${2:-60}" ;;
+  hilfe | -h | --help) usage ;;
+  *) usage; exit 2 ;;
+esac

@@ -44,7 +44,12 @@ export class MusicError extends Error {
 
 /** Die Musikquelle antwortet nicht (aus, startet gerade, Netz weg, Zeitüberschreitung). */
 export class MusicUnavailableError extends MusicError {
-  override readonly name = "MusicUnavailableError";
+  override readonly name: string = "MusicUnavailableError";
+}
+
+/** Music Assistant läuft, hat aber noch kein Konto (Ersteinrichtung im Browser fehlt). */
+export class MusicNotSetUpError extends MusicUnavailableError {
+  override readonly name = "MusicNotSetUpError";
 }
 
 /** Die Musikquelle lehnt den Zugangsschlüssel ab. */

@@ -2,7 +2,7 @@
 
 Sprachsteuerung für den Raspberry Pi: „Hey Pi, spiel Musik von Norah Jones“ – und die Lautsprecher am Pi spielen. Bedienung über einen Siri-Kurzbefehl oder eine Web-App mit großem Mikrofon-Knopf. Die Spracherkennung läuft auf dem iPhone bzw. im Browser; der Pi bekommt nur Text, versteht ihn mit festen deutschen Satzmustern und steuert [Music Assistant](https://www.music-assistant.io/). Keine Cloud, keine Kosten.
 
-> Stand: Version 0.1 – Musik per Text und Sprache, Web-App, Release-Bau. Das Einrichtungsskript für den Pi folgt.
+> Stand: Version 0.1 – Musik per Text und Sprache, Web-App, Einrichtungsskript für den Pi. Getestet gegen Music Assistant 2.10.15 mit squeezelite.
 
 ## Was HeyPi versteht
 
@@ -83,6 +83,10 @@ npm run dev:server   # http://127.0.0.1:8930/#token=nur-zum-entwickeln-1234
 ```
 
 Ein Tag wie `v0.1.0` baut auf GitHub ein Release-Archiv mit Server-Bündel, Web-App und Lizenzen.
+
+## Auf dem Pi einrichten
+
+Kurz: Release laden, Prüfsumme prüfen, `sudo bash heypi-<Version>/deploy/install.sh`. Das Skript richtet HeyPi, Music Assistant (Podman-Container), squeezelite und nginx ein und lässt sich gefahrlos wiederholen. Danach verwaltet der Befehl `heypi` alles (`status`, `schluessel`, `ma-schluessel`, `update` …). Schritt für Schritt: [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md).
 
 ## Siri-Kurzbefehl
 

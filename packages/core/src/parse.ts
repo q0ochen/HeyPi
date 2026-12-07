@@ -152,7 +152,10 @@ function play(mediaKind: MediaKind | null, words: readonly Word[]): PlayCommand 
     searches = [HAS_LETTER.test(digits) ? digits : "", query, ...named];
     readings.push(...[...new Set(named)].map((title) => ({ title, artist: null })));
   } else {
-    searches = [query, digits, rawText(withoutVon(words))];
+    // „Hallelujah von Leonard Cohen“: die Dienste finden „Hallelujah Leonard Cohen“ am besten, die eigene
+    // Bibliothek nur den Titel allein; die Bewertung prüft danach, ob der Künstler passt.
+    const von = words.findIndex((word, index) => word.norm === "von" && index > 0 && index < words.length - 1);
+    searches = von > 0 ? [rawText(withoutVon(words)), rawText(words.slice(0, von)), query, digits] : [query, digits];
   }
   return { kind: "play", mediaKind, query, searches: [...new Set(searches)].filter((text) => text.length > 0), readings };
 }

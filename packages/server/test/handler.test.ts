@@ -2,7 +2,7 @@ import { parseCommand } from "@heypi/core";
 import { describe, expect, it } from "vitest";
 import { executeCommand } from "../src/handler";
 import { FakeMusic } from "../src/music/fake";
-import { MusicAuthError, MusicCommandError, MusicUnavailableError, PlayerNotFoundError } from "../src/music/port";
+import { MusicAuthError, MusicCommandError, MusicNotSetUpError, MusicUnavailableError, PlayerNotFoundError } from "../src/music/port";
 
 async function say(music: FakeMusic, text: string) {
   return executeCommand(parseCommand(text), { music });
@@ -90,6 +90,7 @@ describe("Befehle ausführen", () => {
   it.each([
     [new MusicUnavailableError("weg"), "Music Assistant antwortet gerade nicht."],
     [new MusicAuthError("nein"), "Music Assistant lässt mich nicht rein. Der Zugangsschlüssel stimmt wohl nicht mehr."],
+    [new MusicNotSetUpError("leer"), "Music Assistant ist noch nicht eingerichtet. Lege dort zuerst das Konto an."],
     [new PlayerNotFoundError("1337-Pi", []), "Ich finde den Lautsprecher 1337-Pi nicht in Music Assistant."],
     [new MusicCommandError("player_queues/pause", 999, "kaputt"), "Das hat nicht geklappt, Music Assistant hat einen Fehler gemeldet."],
   ])("übersetzt %s in einen Satz", async (error, answer) => {

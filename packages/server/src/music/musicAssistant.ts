@@ -3,6 +3,7 @@ import { normalizeGerman, type MediaKind } from "@heypi/core";
 import {
   MusicAuthError,
   MusicCommandError,
+  MusicNotSetUpError,
   MusicUnavailableError,
   PlayerNotFoundError,
   type MusicItem,
@@ -282,6 +283,9 @@ export class MusicAssistantMusic implements MusicPort {
     const json = record(body);
     if (response.status === 401 || response.status === 403) {
       throw new MusicAuthError(`Music Assistant lehnt den Zugang ab (${response.status}): ${string(json?.details) ?? text.slice(0, 200)}`);
+    }
+    if (response.status === 503 && /setup required/i.test(text)) {
+      throw new MusicNotSetUpError("Music Assistant ist noch nicht eingerichtet (kein Konto angelegt).");
     }
     if (response.status === 502 || response.status === 503 || response.status === 504) {
       throw new MusicUnavailableError(`Music Assistant ist nicht bereit (${response.status}): ${string(json?.details) ?? text.slice(0, 200)}`);
