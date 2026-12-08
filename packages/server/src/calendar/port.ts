@@ -7,10 +7,23 @@ export interface CalendarPort {
 }
 
 /**
- * Farben der Kalender in der eingetragenen Reihenfolge. Dunkel genug für weiße Schrift
- * und hell genug, um sich vom dunklen Monitor abzuheben.
+ * Farben der Kalender in der eingetragenen Reihenfolge (zwölf, Florian hat zehn Kalender). Weiße Schrift hat auf
+ * jeder mindestens 4,5:1 Kontrast; benachbarte Farbtöne liegen weit auseinander, die ersten am weitesten.
  */
-export const CALENDAR_COLORS = ["#3b5bdb", "#0b7285", "#b35309", "#a61e4d", "#6741d9", "#2b8a3e"] as const;
+export const CALENDAR_COLORS = [
+  "#3b5bdb", // Blau
+  "#0b7285", // Petrol
+  "#b35309", // Bernstein
+  "#a61e4d", // Himbeere
+  "#2f7d32", // Grün
+  "#6741d9", // Violett
+  "#c92a2a", // Rot
+  "#5f6b07", // Oliv
+  "#9c36b5", // Lila
+  "#495057", // Schiefer
+  "#7d4e24", // Braun
+  "#087f5b", // Meergrün
+] as const;
 
 export const NO_CALENDAR_HINT = "Kein Kalender eingetragen: sudo heypi kalender";
 

@@ -1,7 +1,7 @@
 {
   "name": "@heypi/core",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "HeyPi-Kern: versteht deutsche Sprachbefehle, bewertet Suchtreffer und rechnet mit Kalendertagen und Zeitzonen. Ohne Ein- und Ausgabe.",
   "license": "CC0-1.0",
   "type": "module",

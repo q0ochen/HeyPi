@@ -79,7 +79,7 @@ Der Bildschirm am Pi zeigt die Woche aus dem Google-Kalender und darunter, was g
    ```
 
    Weitere Kalender nacheinander eingeben; der erste bestimmt Farbe und Vorrang bei doppelten Terminen. Den Schnippikeller-Kalender nicht eintragen. Am Ende zeigt der Befehl, wie viele Termine ankommen und ob abgelehnte Termine erkannt werden (sie erscheinen durchgestrichen).
-4. Vollbild beim Anmelden einschalten und neu starten:
+4. Vollbild beim Anmelden einschalten und neu starten (fehlt Chromium, bietet `heypi monitor an` an, es zu installieren):
 
    ```sh
    sudo heypi monitor an
