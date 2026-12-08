@@ -96,6 +96,7 @@ Bedienung:
 - **Aktualisieren** (Knopf oben in der Mitte oder Taste `r`): Der Pi holt die Kalender sofort neu von Google. Sonst lädt er sie alle 10 Minuten; wie schnell Google eine Änderung in der Privatadresse liefert, bestimmt Google.
 - Nach 10 Minuten ohne Eingabe: aktuelle Woche, Stunden nach der Uhr, Ganztägiges zu. Der Mauszeiger verschwindet nach 3 Sekunden.
 - **Schließen:** × oben rechts (oder Alt+F4). Wieder öffnen: Startmenü → Zubehör → **HeyPi-Monitor**. Dauerhaft aus: `sudo heypi monitor aus`.
+- **Bildschirm an und aus:** Der Monitor folgt dem Bildschirm. Schaltest du ihn ein, startet die Monitor-Seite; schaltest du ihn aus, schließt sie sich und die Musik pausiert (die Lautsprecher stecken im Bildschirm). Ist er beim Hochfahren aus, startet sie gar nicht erst. Das klappt nur, wenn sich der Bildschirm beim Ausschalten über HDMI abmeldet – `sudo heypi monitor status` zeigt, was der Pi gerade sieht („Bildschirm: an (HDMI-A-1)“ oder „aus“).
 
 Musik am Monitor: unten **Pause/Weiter** und **Nächstes**, daneben ein Feld für Musikwünsche („Norah Jones“, „Radio Bayern 3“ oder auch „Pause“) – Enter schickt ab. Enter oder `/` springt ins Feld, die Leertaste schaltet Pause/Weiter. Die Lautstärke regelst du am Pi selbst (Lautsprecher-Symbol), die Antwort auf einen Wunsch steht kurz unten links.
 

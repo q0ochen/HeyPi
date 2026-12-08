@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# heypi-kiosk – zeigt die Monitor-Seite im Vollbild (Chromium im Kiosk-Modus).
-# Läuft als Benutzer der Arbeitsfläche, gestartet über ~/.config/autostart/heypi-monitor.desktop
-# oder über den Eintrag „HeyPi-Monitor“ im Startmenü (Zubehör), den es beim ersten Start anlegt.
-# Ein- und ausschalten: sudo heypi monitor an | aus. Schließen im Betrieb: × oben rechts oder Alt+F4.
+# heypi-kiosk – zeigt die Monitor-Seite im Vollbild (Chromium im Kiosk-Modus) und folgt dem Bildschirm:
+#   Bildschirm an  → die Monitor-Seite startet (beim Anmelden und bei jedem Einschalten),
+#   Bildschirm aus → die Monitor-Seite schließt sich und die Musik pausiert (die Lautsprecher stecken im Bildschirm).
+# Ob der Bildschirm an ist, meldet er über HDMI (/sys/class/drm/*-HDMI-A-*/status). Meldet er sich beim Ausschalten
+# nicht ab oder gibt es keinen HDMI-Anschluss, gilt er als an – dann bleibt alles wie vor dieser Fassung.
+#
+# Läuft als Benutzer der Arbeitsfläche. Aus ~/.config/autostart/heypi-monitor.desktop (ohne Argument) wacht es über
+# den Bildschirm; läuft der Wächter schon – etwa beim Klick auf „HeyPi-Monitor“ im Startmenü –, öffnet es die Seite
+# sofort. Ein- und ausschalten: sudo heypi monitor an | aus. Schließen im Betrieb: × oben rechts oder Alt+F4.
 set -Eeuo pipefail
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -12,66 +17,139 @@ PROFILE="$CONFIG_HOME/heypi-kiosk"
 MENU_ENTRY="${XDG_DATA_HOME:-$HOME/.local/share}/applications/heypi-monitor.desktop"
 # Fester Pfad über „current“: gilt auch nach dem nächsten Update.
 KIOSK=/opt/heypi/current/deploy/heypi-kiosk
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/heypi-kiosk.lock"
+# Zum Testen umstellbar.
+DRM="${HEYPI_KIOSK_DRM:-/sys/class/drm}"
+INTERVAL="${HEYPI_KIOSK_INTERVAL:-5}"
 
 say() { printf 'heypi-kiosk: %s\n' "$*" >&2; }
 
 # Eintrag im Startmenü, um den Monitor nach dem Schließen wieder zu öffnen.
-if [[ ! -f $MENU_ENTRY && -x $KIOSK ]]; then
-  mkdir -p "${MENU_ENTRY%/*}"
-  printf '%s\n' \
+write_menu_entry() {
+  [[ -x $KIOSK ]] || return 0
+  local wanted
+  wanted="$(printf '%s\n' \
     '[Desktop Entry]' \
     'Type=Application' \
     'Name=HeyPi-Monitor' \
     'Comment=Wochenkalender und laufende Musik im Vollbild' \
-    "Exec=$KIOSK" \
+    "Exec=$KIOSK --jetzt" \
     'Icon=x-office-calendar' \
-    'Categories=Utility;' > "$MENU_ENTRY" || say "Eintrag im Startmenü ließ sich nicht anlegen"
-fi
-
-# Läuft der Monitor schon, kein zweites Fenster öffnen.
-if pgrep -u "$(id -u)" -f -- "--user-data-dir=$PROFILE" > /dev/null; then
-  say "Der Monitor läuft schon."
-  exit 0
-fi
-
-[[ -r $ADDRESS_FILE ]] || {
-  say "$ADDRESS_FILE fehlt – sudo heypi monitor an"
-  exit 1
+    'Categories=Utility;')"
+  [[ -f $MENU_ENTRY && $(< "$MENU_ENTRY") == "$wanted" ]] && return 0
+  mkdir -p "${MENU_ENTRY%/*}"
+  printf '%s\n' "$wanted" > "$MENU_ENTRY" || say "Eintrag im Startmenü ließ sich nicht anlegen"
 }
-url="$(head -n 1 "$ADDRESS_FILE")"
-health="${url%%/monitor*}/api/gesund"
 
-browser=""
-for candidate in chromium chromium-browser; do
-  if command -v "$candidate" > /dev/null; then
-    browser="$candidate"
-    break
+running() { pgrep -u "$(id -u)" -f -- "--user-data-dir=$PROFILE" > /dev/null; }
+
+# an, aus oder unbekannt (kein HDMI-Anschluss gefunden)
+screen_state() {
+  local file found=0
+  for file in "$DRM"/card*-HDMI-A-*/status; do
+    [[ -r $file ]] || continue
+    found=1
+    if [[ $(< "$file") == connected ]]; then
+      echo an
+      return 0
+    fi
+  done
+  if ((found)); then echo aus; else echo unbekannt; fi
+}
+
+start_browser() {
+  running && return 0
+  [[ -r $ADDRESS_FILE ]] || {
+    say "$ADDRESS_FILE fehlt – sudo heypi monitor an"
+    return 1
+  }
+  local url health browser="" candidate prefs
+  url="$(head -n 1 "$ADDRESS_FILE")"
+  health="${url%%/monitor*}/api/gesund"
+  for candidate in chromium chromium-browser; do
+    if command -v "$candidate" > /dev/null; then
+      browser="$candidate"
+      break
+    fi
+  done
+  [[ -n $browser ]] || {
+    say "Chromium fehlt – sudo apt install chromium"
+    return 1
+  }
+  # Erst starten, wenn HeyPi antwortet: Eine Fehlerseite lädt Chromium nicht von selbst neu. Höchstens 10 Minuten.
+  for ((i = 0; i < 300; i++)); do
+    curl -fsS -o /dev/null --max-time 2 "$health" 2> /dev/null && break
+    sleep 2
+  done
+  # Nach einem Stromausfall oder dem Schließen beim Ausschalten nicht „Seiten wiederherstellen?“ fragen.
+  prefs="$PROFILE/Default/Preferences"
+  if [[ -f $prefs ]]; then
+    sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$prefs" || true
   fi
-done
-[[ -n $browser ]] || {
-  say "Chromium fehlt – sudo apt install chromium"
-  exit 1
+  # Eigene Sitzung: Der Wächter läuft weiter und kann die Seite beim Ausschalten schließen.
+  setsid -f "$browser" \
+    --kiosk \
+    --noerrdialogs \
+    --disable-infobars \
+    --no-first-run \
+    --password-store=basic \
+    --check-for-update-interval=31536000 \
+    --disable-features=Translate \
+    --user-data-dir="$PROFILE" \
+    "$url" 9>&-
 }
 
-# Erst starten, wenn HeyPi antwortet: Eine Fehlerseite lädt Chromium nicht von selbst neu. Höchstens 10 Minuten.
-for ((i = 0; i < 300; i++)); do
-  curl -fsS -o /dev/null --max-time 2 "$health" 2> /dev/null && break
-  sleep 2
-done
+stop_browser() {
+  running || return 0
+  pkill -u "$(id -u)" -f -- "--user-data-dir=$PROFILE" || true
+}
 
-# Nach einem Stromausfall nicht „Seiten wiederherstellen?“ fragen.
-prefs="$PROFILE/Default/Preferences"
-if [[ -f $prefs ]]; then
-  sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$prefs" || true
+# Pausiert über HeyPi (mit dem Monitor-Schlüssel); läuft nichts, schadet es nicht.
+pause_music() {
+  [[ -r $ADDRESS_FILE ]] || return 0
+  local url token
+  url="$(head -n 1 "$ADDRESS_FILE")"
+  token="${url##*#token=}"
+  [[ $token != "$url" && -n $token ]] || return 0
+  # Den Schlüssel über die Standardeingabe, nicht in der Befehlszeile (die sieht jeder mit ps).
+  printf 'Authorization: Bearer %s\n' "$token" |
+    curl -fsS -o /dev/null --max-time 15 -X POST -H @- -H 'Content-Type: application/json' \
+      --data '{"text":"Pause"}' "${url%%/monitor*}/api/befehl" 2> /dev/null ||
+    say "Musik ließ sich nicht pausieren"
+}
+
+# Reagiert nur auf Wechsel: Wer den Monitor bei eingeschaltetem Bildschirm mit × schließt, behält ihn zu.
+watch_screen() {
+  local previous="" state
+  while true; do
+    state="$(screen_state)"
+    [[ $state == unbekannt ]] && state=an
+    if [[ $state != "$previous" ]]; then
+      if [[ $state == an ]]; then
+        say "Bildschirm an – der Monitor startet"
+        start_browser || true
+      elif [[ -n $previous ]]; then
+        say "Bildschirm aus – der Monitor schließt sich, die Musik pausiert"
+        stop_browser
+        pause_music
+      fi
+      previous=$state
+    fi
+    sleep "$INTERVAL"
+  done
+}
+
+write_menu_entry
+
+if [[ ${1:-} == --jetzt ]]; then
+  start_browser
+  exit
 fi
 
-exec "$browser" \
-  --kiosk \
-  --noerrdialogs \
-  --disable-infobars \
-  --no-first-run \
-  --password-store=basic \
-  --check-for-update-interval=31536000 \
-  --disable-features=Translate \
-  --user-data-dir="$PROFILE" \
-  "$url"
+# Nur ein Wächter. Läuft schon einer, öffnet dieser Aufruf die Seite sofort.
+exec 9> "$LOCK"
+if ! flock -n 9; then
+  start_browser
+  exit
+fi
+watch_screen

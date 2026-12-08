@@ -169,6 +169,7 @@ cmd_status() {
   ((calendars > 0)) && ok "Kalender: $calendars eingetragen (prüfen: sudo heypi kalender pruefen)" || info "Kein Kalender für den Monitor: sudo heypi kalender"
   home="$(user_home "$user")"
   [[ -f $home/.config/autostart/heypi-monitor.desktop ]] && ok "Monitor startet beim Anmelden von $user" || info "Monitor startet nicht von selbst: sudo heypi monitor an"
+  info "Bildschirm: $(screen_info)"
 }
 
 cmd_schluessel() {
@@ -300,6 +301,22 @@ write_monitor_address() {
   printf 'http://127.0.0.1:%s/monitor#token=%s\n' "$(port)" "$token" | sudo -u "$user" sh -c 'umask 077; cat > "$1"' sh "$home/.config/heypi/monitor-adresse"
 }
 
+# Ob der Bildschirm am Pi an ist, meldet er über HDMI – manche Bildschirme auch ausgeschaltet als „connected“.
+screen_info() {
+  local file name found=""
+  for file in /sys/class/drm/card*-HDMI-A-*/status; do
+    [[ -r $file ]] || continue
+    found=1
+    name="${file%/status}"
+    name="${name#*/card*-}"
+    if [[ $(< "$file") == connected ]]; then
+      printf 'an (%s)\n' "$name"
+      return 0
+    fi
+  done
+  if [[ -n $found ]]; then echo aus; else echo "unbekannt (kein HDMI-Anschluss gefunden)"; fi
+}
+
 cmd_monitor() {
   need_root monitor
   local user home autostart menu
@@ -333,17 +350,22 @@ cmd_monitor() {
         "Exec=$INSTALL_ROOT/current/deploy/heypi-kiosk" \
         'NoDisplay=true' \
         'X-GNOME-Autostart-enabled=true' | sudo -u "$user" tee "$autostart" > /dev/null
-      ok "Der Monitor startet beim Anmelden von $user im Vollbild"
+      ok "Der Monitor startet im Vollbild, wenn der Bildschirm an ist – beim Anmelden von $user und bei jedem Einschalten"
+      info "Bildschirm aus: Der Monitor schließt sich und die Musik pausiert"
       info "Gleich sehen: sudo reboot · Blättern: Pfeiltasten, t = heute"
       info "Schließen: × oben rechts oder Alt+F4 · wieder öffnen: Startmenü → Zubehör → HeyPi-Monitor"
       [[ -n $(env_get HEYPI_KALENDER_ICS) ]] || info "Noch kein Kalender eingetragen: sudo heypi kalender"
       ;;
     aus)
       rm -f "$autostart" "$menu" "$home/.config/heypi/monitor-adresse"
+      # Den Wächter beenden, damit er den Monitor nicht beim nächsten Einschalten wieder öffnet.
+      pkill -u "$user" -f -- "deploy/heypi-kiosk" 2> /dev/null || true
       ok "Der Monitor startet nicht mehr von selbst (ein laufender schließt sich mit × oben rechts oder Alt+F4)"
       ;;
     status)
       [[ -f $autostart ]] && ok "Der Monitor startet beim Anmelden von $user" || info "Der Monitor startet nicht von selbst: sudo heypi monitor an"
+      info "Bildschirm: $(screen_info)"
+      pgrep -u "$user" -f -- "deploy/heypi-kiosk" > /dev/null && ok "Der Wächter läuft (Bildschirm an: Monitor startet, aus: schließt sich, Musik pausiert)"
       ;;
     *) fail "sudo heypi monitor [an|aus|status]" ;;
   esac
