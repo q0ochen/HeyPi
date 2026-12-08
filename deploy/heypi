@@ -6,7 +6,7 @@
 #   sudo heypi neuer-schluessel [monitor]  neuen Zugangsschlüssel (oder Monitor-Schlüssel) erzeugen
 #   sudo heypi kalender          Google-Kalender für den Monitor eintragen (fragt die geheime iCal-Adresse)
 #   sudo heypi kalender pruefen  zeigen, was der Monitor aus dem Kalender bekommt (aus: Kalender austragen)
-#   sudo heypi monitor an|aus    Monitor-Seite beim Anmelden im Vollbild zeigen (Chromium-Kiosk)
+#   sudo heypi monitor an|aus    Monitor einrichten oder austragen – öffnen mit heypi-monitor oder im Startmenü
 #   sudo heypi lautstaerke [N]   Lautstärke des Pi zeigen oder auf N % setzen (mit Dauer, zum Prüfen)
 #   sudo heypi ma-schluessel     HeyPi bei Music Assistant anmelden (fragt Benutzername und Passwort)
 #   sudo heypi smart-fades-aus   die rechenhungrigen KI-Überblendungen von Music Assistant abschalten
@@ -168,7 +168,13 @@ cmd_status() {
   calendars="$(env_get HEYPI_KALENDER_ICS | wc -w)"
   ((calendars > 0)) && ok "Kalender: $calendars eingetragen (prüfen: sudo heypi kalender pruefen)" || info "Kein Kalender für den Monitor: sudo heypi kalender"
   home="$(user_home "$user")"
-  [[ -f $home/.config/autostart/heypi-monitor.desktop ]] && ok "Monitor startet beim Anmelden von $user" || info "Monitor startet nicht von selbst: sudo heypi monitor an"
+  if [[ ! -f $home/.config/heypi/monitor-adresse ]]; then
+    info "Monitor nicht eingerichtet: sudo heypi monitor an"
+  elif pgrep -u "$user" -f -- "--user-data-dir=$home/.config/heypi-kiosk" > /dev/null; then
+    ok "Monitor offen (schließen: heypi-monitor zu)"
+  else
+    ok "Monitor eingerichtet, gerade zu (öffnen: heypi-monitor oder Startmenü)"
+  fi
 }
 
 cmd_schluessel() {
@@ -302,13 +308,14 @@ write_monitor_address() {
 
 cmd_monitor() {
   need_root monitor
-  local user home autostart menu
+  local user home autostart menu profile kiosk="$INSTALL_ROOT/current/deploy/heypi-kiosk"
   user="$(desktop_user)"
   home="$(user_home "$user")"
   [[ -n $home && -d $home ]] || fail "Benutzer $user nicht gefunden"
+  # Bis 0.2.3 startete der Monitor beim Anmelden; „an“ und „aus“ räumen das weg.
   autostart="$home/.config/autostart/heypi-monitor.desktop"
-  # Den Eintrag im Startmenü legt heypi-kiosk beim ersten Start selbst an.
   menu="$home/.local/share/applications/heypi-monitor.desktop"
+  profile="$home/.config/heypi-kiosk"
   case "${1:-status}" in
     an)
       if ! command -v chromium > /dev/null && ! command -v chromium-browser > /dev/null; then
@@ -324,26 +331,27 @@ cmd_monitor() {
         ok "Monitor-Schlüssel angelegt"
       fi
       write_monitor_address "$user"
-      sudo -u "$user" mkdir -p "$home/.config/autostart"
-      printf '%s\n' \
-        '[Desktop Entry]' \
-        'Type=Application' \
-        'Name=HeyPi-Monitor' \
-        'Comment=Wochenkalender und laufende Musik im Vollbild' \
-        "Exec=$INSTALL_ROOT/current/deploy/heypi-kiosk" \
-        'NoDisplay=true' \
-        'X-GNOME-Autostart-enabled=true' | sudo -u "$user" tee "$autostart" > /dev/null
-      ok "Der Monitor startet beim Anmelden von $user im Vollbild"
-      info "Gleich sehen: sudo reboot · Blättern: Pfeiltasten, t = heute"
-      info "Schließen: × oben rechts oder Alt+F4 · wieder öffnen: Startmenü → Zubehör → HeyPi-Monitor"
+      rm -f "$autostart"
+      sudo -u "$user" env HOME="$home" "$kiosk" menue || fail "Eintrag im Startmenü ließ sich nicht anlegen"
+      ok "Monitor eingerichtet – er startet nicht von selbst"
+      info "Öffnen: im Terminal heypi-monitor (ohne sudo) oder Startmenü → Zubehör → HeyPi-Monitor"
+      info "Schließen: × oben rechts, Alt+F4 oder heypi-monitor zu · Blättern: Pfeiltasten, t = heute"
       [[ -n $(env_get HEYPI_KALENDER_ICS) ]] || info "Noch kein Kalender eingetragen: sudo heypi kalender"
       ;;
     aus)
+      pkill -u "$user" -f -- "--user-data-dir=$profile" 2> /dev/null || true
       rm -f "$autostart" "$menu" "$home/.config/heypi/monitor-adresse"
-      ok "Der Monitor startet nicht mehr von selbst (ein laufender schließt sich mit × oben rechts oder Alt+F4)"
+      ok "Monitor zu und ausgetragen (wieder einrichten: sudo heypi monitor an)"
       ;;
     status)
-      [[ -f $autostart ]] && ok "Der Monitor startet beim Anmelden von $user" || info "Der Monitor startet nicht von selbst: sudo heypi monitor an"
+      if [[ ! -f $home/.config/heypi/monitor-adresse ]]; then
+        info "Monitor nicht eingerichtet: sudo heypi monitor an"
+      elif pgrep -u "$user" -f -- "--user-data-dir=$profile" > /dev/null; then
+        ok "Monitor offen (schließen: heypi-monitor zu)"
+      else
+        ok "Monitor eingerichtet, gerade zu (öffnen: heypi-monitor oder Startmenü → Zubehör → HeyPi-Monitor)"
+      fi
+      [[ -f $autostart ]] && info "Er startet noch beim Anmelden (alte Einrichtung) – sudo heypi monitor an stellt das ab" || true
       ;;
     *) fail "sudo heypi monitor [an|aus|status]" ;;
   esac

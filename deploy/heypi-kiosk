@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# heypi-kiosk – zeigt die Monitor-Seite im Vollbild (Chromium im Kiosk-Modus).
-# Läuft als Benutzer der Arbeitsfläche, gestartet über ~/.config/autostart/heypi-monitor.desktop
-# oder über den Eintrag „HeyPi-Monitor“ im Startmenü (Zubehör), den es beim ersten Start anlegt.
-# Ein- und ausschalten: sudo heypi monitor an | aus. Schließen im Betrieb: × oben rechts oder Alt+F4.
+# heypi-monitor (heypi-kiosk) – zeigt die Monitor-Seite im Vollbild (Chromium im Kiosk-Modus). Startet nur auf Wunsch:
+#   heypi-monitor          Monitor öffnen – im Terminal am Pi, per SSH oder über Startmenü → Zubehör → HeyPi-Monitor
+#   heypi-monitor zu       Monitor schließen (sonst × oben rechts oder Alt+F4)
+#   heypi-monitor status   ist er offen?
+# Einrichten und entfernen: sudo heypi monitor an | aus. Läuft als Benutzer der Arbeitsfläche, nie mit sudo.
 set -Eeuo pipefail
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -13,10 +14,16 @@ MENU_ENTRY="${XDG_DATA_HOME:-$HOME/.local/share}/applications/heypi-monitor.desk
 # Fester Pfad über „current“: gilt auch nach dem nächsten Update.
 KIOSK=/opt/heypi/current/deploy/heypi-kiosk
 
-say() { printf 'heypi-kiosk: %s\n' "$*" >&2; }
+say() { printf '%s\n' "$*"; }
+fail() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
 
-# Eintrag im Startmenü, um den Monitor nach dem Schließen wieder zu öffnen.
-if [[ ! -f $MENU_ENTRY && -x $KIOSK ]]; then
+running() { pgrep -u "$(id -u)" -f -- "--user-data-dir=$PROFILE" > /dev/null; }
+
+# Eintrag im Startmenü (legt sudo heypi monitor an über diesen Aufruf an).
+write_menu_entry() {
   mkdir -p "${MENU_ENTRY%/*}"
   printf '%s\n' \
     '[Desktop Entry]' \
@@ -25,53 +32,88 @@ if [[ ! -f $MENU_ENTRY && -x $KIOSK ]]; then
     'Comment=Wochenkalender und laufende Musik im Vollbild' \
     "Exec=$KIOSK" \
     'Icon=x-office-calendar' \
-    'Categories=Utility;' > "$MENU_ENTRY" || say "Eintrag im Startmenü ließ sich nicht anlegen"
-fi
-
-# Läuft der Monitor schon, kein zweites Fenster öffnen.
-if pgrep -u "$(id -u)" -f -- "--user-data-dir=$PROFILE" > /dev/null; then
-  say "Der Monitor läuft schon."
-  exit 0
-fi
-
-[[ -r $ADDRESS_FILE ]] || {
-  say "$ADDRESS_FILE fehlt – sudo heypi monitor an"
-  exit 1
+    'Categories=Utility;' > "$MENU_ENTRY"
 }
-url="$(head -n 1 "$ADDRESS_FILE")"
-health="${url%%/monitor*}/api/gesund"
 
-browser=""
-for candidate in chromium chromium-browser; do
-  if command -v "$candidate" > /dev/null; then
-    browser="$candidate"
-    break
+open_monitor() {
+  if running; then
+    say "Der Monitor ist schon offen."
+    return 0
   fi
-done
-[[ -n $browser ]] || {
-  say "Chromium fehlt – sudo apt install chromium"
-  exit 1
+  [[ -r $ADDRESS_FILE ]] || fail "Der Monitor ist nicht eingerichtet: sudo heypi monitor an"
+  local url browser="" candidate socket prefs i
+  url="$(head -n 1 "$ADDRESS_FILE")"
+  for candidate in chromium chromium-browser; do
+    if command -v "$candidate" > /dev/null; then
+      browser="$candidate"
+      break
+    fi
+  done
+  [[ -n $browser ]] || fail "Chromium fehlt – sudo apt install chromium"
+
+  # Aus einem Terminal ohne Arbeitsfläche (SSH): die Wayland-Sitzung desselben Benutzers nehmen.
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  if [[ -z ${WAYLAND_DISPLAY:-} && -z ${DISPLAY:-} ]]; then
+    for socket in "$XDG_RUNTIME_DIR"/wayland-[0-9]*; do
+      if [[ -S $socket ]]; then
+        export WAYLAND_DISPLAY="${socket##*/}"
+        break
+      fi
+    done
+  fi
+  [[ -n ${WAYLAND_DISPLAY:-}${DISPLAY:-} ]] || fail "Am Pi ist niemand angemeldet – erst die Arbeitsfläche starten."
+
+  # Kurz auf HeyPi warten (etwa gleich nach dem Hochfahren): Eine Fehlerseite lädt Chromium nicht von selbst neu.
+  for ((i = 0; i < 30; i++)); do
+    curl -fsS -o /dev/null --max-time 2 "${url%%/monitor*}/api/gesund" 2> /dev/null && break
+    sleep 2
+  done
+  ((i < 30)) || say "HeyPi antwortet gerade nicht – der Monitor versucht es weiter."
+
+  # Nach einem Stromausfall nicht „Seiten wiederherstellen?“ fragen.
+  prefs="$PROFILE/Default/Preferences"
+  if [[ -f $prefs ]]; then
+    sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$prefs" || true
+  fi
+
+  # Schlank: kein Netz im Hintergrund (Aktualisierungen, Übersetzen, Suche nach Cast-Geräten), keine Erweiterungen,
+  # keine Synchronisierung. Eigene Sitzung, damit das Terminal frei bleibt und sein Schließen den Monitor nicht beendet.
+  setsid -f "$browser" \
+    --kiosk \
+    --noerrdialogs \
+    --disable-infobars \
+    --no-first-run \
+    --no-default-browser-check \
+    --password-store=basic \
+    --check-for-update-interval=31536000 \
+    --disable-background-networking \
+    --disable-component-update \
+    --disable-sync \
+    --disable-extensions \
+    --disable-default-apps \
+    --disable-features=Translate,MediaRouter,DialMediaRouteProvider,OptimizationHints,SpareRendererForSitePerProcess \
+    --user-data-dir="$PROFILE" \
+    "$url" > /dev/null 2>&1 < /dev/null
+  say "Der Monitor ist offen. Schließen: × oben rechts oder heypi-monitor zu"
 }
 
-# Erst starten, wenn HeyPi antwortet: Eine Fehlerseite lädt Chromium nicht von selbst neu. Höchstens 10 Minuten.
-for ((i = 0; i < 300; i++)); do
-  curl -fsS -o /dev/null --max-time 2 "$health" 2> /dev/null && break
-  sleep 2
-done
+close_monitor() {
+  if ! running; then
+    say "Der Monitor ist schon zu."
+    return 0
+  fi
+  pkill -u "$(id -u)" -f -- "--user-data-dir=$PROFILE" || true
+  say "Der Monitor ist zu."
+}
 
-# Nach einem Stromausfall nicht „Seiten wiederherstellen?“ fragen.
-prefs="$PROFILE/Default/Preferences"
-if [[ -f $prefs ]]; then
-  sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$prefs" || true
-fi
+[[ $EUID -ne 0 ]] || fail "Bitte ohne sudo: heypi-monitor${1:+ $1}"
 
-exec "$browser" \
-  --kiosk \
-  --noerrdialogs \
-  --disable-infobars \
-  --no-first-run \
-  --password-store=basic \
-  --check-for-update-interval=31536000 \
-  --disable-features=Translate \
-  --user-data-dir="$PROFILE" \
-  "$url"
+case "${1:-}" in
+  "" | auf | an) open_monitor ;;
+  zu | aus) close_monitor ;;
+  status)
+    if running; then say "Der Monitor ist offen (schließen: heypi-monitor zu)."; else say "Der Monitor ist zu (öffnen: heypi-monitor)."; fi
+    ;;
+  menue) write_menu_entry ;;
+  *) fail "heypi-monitor [zu|status]" ;;
+esac

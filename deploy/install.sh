@@ -54,6 +54,7 @@ VOLUME_SOCKET=/run/heypi-lautstaerke/socket
 NGINX_SITE=/etc/nginx/sites-available/$SERVER_NAME
 NGINX_LINK=/etc/nginx/sites-enabled/$SERVER_NAME
 ADMIN_CMD=/usr/local/sbin/heypi
+MONITOR_CMD=/usr/local/bin/heypi-monitor
 LOG_DIR=/var/log/heypi
 MA_URL=http://127.0.0.1:8095
 
@@ -369,6 +370,18 @@ EOF
 install_admin_command() {
   ln -sfn "$INSTALL_ROOT/current/deploy/heypi" "$ADMIN_CMD"
   ok "Befehl heypi ($ADMIN_CMD)"
+  ln -sfn "$INSTALL_ROOT/current/deploy/heypi-kiosk" "$MONITOR_CMD"
+  ok "Befehl heypi-monitor ($MONITOR_CMD, ohne sudo)"
+}
+
+# Bis 0.2.3 startete der Monitor beim Anmelden. Jetzt nur auf Wunsch: Startmenü oder heypi-monitor.
+update_monitor_start() {
+  local home
+  home="$(getent passwd "$DESKTOP_USER" | cut -d: -f6)"
+  [[ -n $home && -f $home/.config/autostart/heypi-monitor.desktop ]] || return 0
+  rm -f "$home/.config/autostart/heypi-monitor.desktop"
+  runuser -u "$DESKTOP_USER" -- env HOME="$home" "$INSTALL_ROOT/current/deploy/heypi-kiosk" menue || warn "Eintrag „HeyPi-Monitor“ im Startmenü fehlt – sudo heypi monitor an"
+  ok "Monitor startet nicht mehr beim Anmelden – öffnen: heypi-monitor oder Startmenü → Zubehör → HeyPi-Monitor"
 }
 
 install_service() {
@@ -576,7 +589,7 @@ summary() {
     printf '  Danach: sudo heypi schluessel – Zugangsschlüssel und Link für Web-App und Kurzbefehl.\n'
   else
     printf '  Stand: sudo heypi status · Schlüssel: sudo heypi schluessel\n'
-    printf '  Monitor: sudo heypi kalender (Google-Kalender eintragen) · sudo heypi monitor an (Vollbild am Pi)\n'
+    printf '  Monitor: sudo heypi kalender (Kalender eintragen) · sudo heypi monitor an (einrichten) · heypi-monitor (öffnen)\n'
   fi
   ((WARNINGS)) && printf '\n%s Hinweis(e) oben beachten.\n' "$WARNINGS"
   printf 'Protokoll: %s/einrichtung.log\n' "$LOG_DIR"
@@ -597,6 +610,7 @@ install_all() {
   install_release
   ensure_env
   install_admin_command
+  update_monitor_start
   step "4/8 Dienst heypi"
   install_service
   step "5/8 Ton: squeezelite und Lautstärke"
@@ -628,7 +642,7 @@ uninstall_all() {
     rm -f "$VOLUME_UNIT"
     ok "Helfer heypi-lautstaerke entfernt"
   fi
-  rm -f "$ADMIN_CMD"
+  rm -f "$ADMIN_CMD" "$MONITOR_CMD"
   if [[ -e $NGINX_LINK || -e $NGINX_SITE ]]; then
     rm -f "$NGINX_LINK" "$NGINX_SITE"
     if nginx -t > /dev/null 2>&1; then systemctl reload nginx; fi

@@ -79,12 +79,14 @@ Der Bildschirm am Pi zeigt die Woche aus dem Google-Kalender und darunter, was g
    ```
 
    Weitere Kalender nacheinander eingeben; der erste bestimmt Farbe und Vorrang bei doppelten Terminen. Den Schnippikeller-Kalender nicht eintragen. Am Ende zeigt der Befehl, wie viele Termine ankommen und ob abgelehnte Termine erkannt werden (sie erscheinen durchgestrichen).
-4. Vollbild beim Anmelden einschalten und neu starten (fehlt Chromium, bietet `heypi monitor an` an, es zu installieren):
+4. Monitor einrichten (fehlt Chromium, bietet `heypi monitor an` an, es zu installieren) und öffnen:
 
    ```sh
    sudo heypi monitor an
-   sudo reboot
+   heypi-monitor
    ```
+
+   Der Monitor startet nicht von selbst (seit 0.2.4). Öffnen: im Terminal `heypi-monitor` (ohne sudo, auch per SSH) oder Startmenü → Zubehör → **HeyPi-Monitor**.
 
 Bedienung:
 
@@ -95,7 +97,7 @@ Bedienung:
 - **Termin anklicken:** zeigt alles, was der Termin enthält (Zeit, Ort, Kalender, Beschreibung, Link, Teilnehmer). Schließen mit ×, Esc oder Klick daneben.
 - **Aktualisieren** (Knopf oben in der Mitte oder Taste `r`): Der Pi holt die Kalender sofort neu von Google. Sonst lädt er sie alle 10 Minuten; wie schnell Google eine Änderung in der Privatadresse liefert, bestimmt Google.
 - Nach 10 Minuten ohne Eingabe: aktuelle Woche, Stunden nach der Uhr, Ganztägiges zu. Der Mauszeiger verschwindet nach 3 Sekunden.
-- **Schließen:** × oben rechts (oder Alt+F4). Wieder öffnen: Startmenü → Zubehör → **HeyPi-Monitor**. Dauerhaft aus: `sudo heypi monitor aus`.
+- **Schließen:** × oben rechts, Alt+F4 oder im Terminal `heypi-monitor zu`. Wieder öffnen: `heypi-monitor` oder Startmenü → Zubehör → **HeyPi-Monitor**. Ganz austragen: `sudo heypi monitor aus`.
 
 Musik am Monitor: unten **Pause/Weiter** und **Nächstes**, daneben ein Feld für Musikwünsche („Norah Jones“, „Radio Bayern 3“ oder auch „Pause“) – Enter schickt ab. Enter oder `/` springt ins Feld, die Leertaste schaltet Pause/Weiter. Die Lautstärke regelst du am Pi selbst (Lautsprecher-Symbol), die Antwort auf einen Wunsch steht kurz unten links.
 
@@ -118,7 +120,8 @@ Auf einem anderen Bildschirm: den Monitor-Link aus `sudo heypi schluessel` öffn
 | `sudo heypi neuer-schluessel` | neuer Zugangsschlüssel (Kurzbefehl und Browser brauchen ihn dann neu) |
 | `sudo heypi neuer-schluessel monitor` | neuer Monitor-Schlüssel (der Kiosk am Pi nimmt ihn beim nächsten Start) |
 | `sudo heypi kalender` | Kalender-Adressen neu eintragen (`kalender pruefen` zeigt, was ankommt; `kalender aus` trägt aus) |
-| `sudo heypi monitor an` / `aus` | Monitor beim Anmelden im Vollbild starten / nicht mehr starten |
+| `sudo heypi monitor an` / `aus` | Monitor einrichten (Startmenü, Befehl `heypi-monitor`) / austragen |
+| `heypi-monitor` / `heypi-monitor zu` | Monitor öffnen / schließen (ohne sudo, auch per SSH) |
 | `sudo heypi lautstaerke [N]` | Lautstärke des Pi zeigen oder auf N % setzen, mit Dauer |
 | `sudo systemctl restart heypi-lautstaerke` | Lautstärke-Helfer neu starten (macht auch `heypi neustart`) |
 
@@ -138,9 +141,9 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | `/etc/systemd/system/heypi-lautstaerke.service` | Lautstärke-Helfer (läuft als Desktop-Benutzer, Steckdose `/run/heypi-lautstaerke/socket`) |
 | `/etc/nginx/sites-available/hey.pi.e-ip.eu` | nginx-Seite |
 | `/var/log/heypi/einrichtung.log` | Protokoll der Einrichtung |
-| `~/.config/autostart/heypi-monitor.desktop` | startet den Monitor beim Anmelden (`heypi monitor an`) |
+| `/usr/local/bin/heypi-monitor` | Befehl zum Öffnen und Schließen des Monitors |
 | `~/.config/heypi/monitor-adresse` | Adresse samt Monitor-Schlüssel für den Kiosk (nur für den Benutzer lesbar) |
-| `~/.local/share/applications/heypi-monitor.desktop` | Eintrag „HeyPi-Monitor“ im Startmenü (legt der Monitor beim ersten Start an) |
+| `~/.local/share/applications/heypi-monitor.desktop` | Eintrag „HeyPi-Monitor“ im Startmenü (legt `heypi monitor an` an) |
 | `~/.config/heypi-kiosk` | eigenes Chromium-Profil des Kiosks |
 
 ## Wenn es hakt
@@ -155,7 +158,7 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | Web-App lädt nicht | Heimnetz oder VPN? DNS-Rebind-Ausnahme (Schritt 5)? `heypi status` |
 | Monitor: „Kein Kalender eingetragen“ | `sudo heypi kalender` |
 | Monitor: „Kalender-Adresse gilt nicht mehr (HTTP 404)“ | Die Privatadresse wurde bei Google zurückgesetzt: neue kopieren, `sudo heypi kalender` |
-| Monitor: „Diesem Bildschirm fehlt der Schlüssel“ | `sudo heypi monitor an` und neu starten, oder den Monitor-Link aus `sudo heypi schluessel` öffnen |
+| Monitor: „Diesem Bildschirm fehlt der Schlüssel“ | `sudo heypi monitor an`, dann `heypi-monitor zu` und `heypi-monitor`, oder den Monitor-Link aus `sudo heypi schluessel` öffnen |
 | Abgelehnte Termine erscheinen nicht durchgestrichen | eigene Adresse in `/etc/heypi/heypi.env` als `HEYPI_KALENDER_ICH=…` eintragen, `sudo systemctl restart heypi` |
 | „Die Lautstärke des Pi kann ich gerade nicht ändern“ | `sudo heypi lautstaerke 30` zeigt Fehler und Dauer; Helfer neu starten: `sudo systemctl restart heypi-lautstaerke`; Protokoll: `journalctl -u heypi-lautstaerke` |
 | Musik zu leise, obwohl der Pi laut steht | in Music Assistant den Lautsprecher „1337-Pi“ auf 100 % (HeyPi macht das beim nächsten „spiel …“ oder „weiter“ selbst) |
