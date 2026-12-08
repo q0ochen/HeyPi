@@ -109,6 +109,42 @@ describe("Wochenansicht", () => {
     expect([view.firstHour, view.lastHour]).toEqual([5, 23]);
   });
 
+  it("stellt nur nebeneinander, was sich zeitlich überschneidet, und zeichnet nie in den nächsten Termin", () => {
+    const view = buildWeek(
+      MONDAY,
+      [
+        timed("Mails", "2026-12-08T13:30:00", "2026-12-08T13:45:00"),
+        timed("Konferenz", "2026-12-08T13:45:00", "2026-12-08T14:30:00"),
+        timed("Anruf", "2026-12-08T15:00:00", "2026-12-08T15:10:00"),
+        timed("Pause", "2026-12-08T15:20:00", "2026-12-08T16:00:00"),
+        timed("Erinnerung", "2026-12-08T17:00:00", "2026-12-08T17:00:00"),
+        timed("Training", "2026-12-08T17:00:00", "2026-12-08T18:00:00"),
+        timed("Notiz", "2026-12-08T19:00:00", "2026-12-08T19:05:00"),
+      ],
+      ZONE,
+      NOW,
+    );
+    const byTitle = Object.fromEntries(view.timed.map((block) => [block.entry.titel, block]));
+    // Grenzen sich berühren: nicht nebeneinander, und der kurze Termin endet am Beginn des nächsten.
+    expect([byTitle.Mails.lanes, byTitle.Konferenz.lanes]).toEqual([1, 1]);
+    expect(byTitle.Mails.drawEndMinute).toBe(13 * 60 + 45);
+    // Kurzer Termin wirkt länger, aber nur bis zum nächsten (15:20).
+    expect(byTitle.Anruf.drawEndMinute).toBe(15 * 60 + 20);
+    expect([byTitle.Anruf.lanes, byTitle.Pause.lanes]).toEqual([1, 1]);
+    // Ohne Dauer zur selben Zeit wie ein anderer: nebeneinander.
+    expect([byTitle.Erinnerung.lanes, byTitle.Training.lanes]).toEqual([2, 2]);
+    // Frei danach: 30 Minuten zum Lesen.
+    expect(byTitle.Notiz.drawEndMinute).toBe(19 * 60 + 30);
+    // Auf jedem Tag decken sich keine zwei gezeichneten Termine derselben Spalte.
+    for (const a of view.timed) {
+      for (const b of view.timed) {
+        if (a === b || a.column !== b.column || a.lane !== b.lane || a.lanes !== b.lanes) continue;
+        const apart = a.drawEndMinute <= b.startMinute || b.drawEndMinute <= a.startMinute;
+        expect(apart, `${a.entry.titel} / ${b.entry.titel}`).toBe(true);
+      }
+    }
+  });
+
   it("zeigt auf Wunsch den ganzen Tag (zum Scrollen am Monitor)", () => {
     const view = buildWeek(MONDAY, [timed("Konzert", "2026-12-12T20:00:00", "2026-12-12T22:15:00")], ZONE, NOW, { fullDay: true });
     expect([view.firstHour, view.lastHour]).toEqual([0, 24]);

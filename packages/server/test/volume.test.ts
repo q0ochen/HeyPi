@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { executeCommand } from "../src/handler";
 import { FakeMusic } from "../src/music/fake";
 import { createVolumeServer, parseVolume, VolumeControl, volumeArgument, type WpctlRunner } from "../src/volume/helper";
-import { FakeVolume, VolumeUnavailableError } from "../src/volume/port";
+import { FakeVolume, RememberedVolume, VolumeUnavailableError } from "../src/volume/port";
 import { SystemVolume } from "../src/volume/system";
 
 /** wpctl-Attrappe: merkt sich Lautstärke und Stummschaltung wie PipeWire. */
@@ -58,6 +58,27 @@ describe("Lautstärke im Handler", () => {
     const result = await executeCommand(parseCommand("lauter"), { music: new FakeMusic(), volume, onError: (error) => reported.push(error) });
     expect(result.antwort).toBe("Die Lautstärke des Pi kann ich gerade nicht ändern.");
     expect(reported).toHaveLength(1);
+  });
+});
+
+describe("Gemerkte Lautstärke für den Status", () => {
+  it("fragt höchstens einmal pro Minute nach, nimmt Gesetztes sofort und liest für Befehle frisch", async () => {
+    let now = 0;
+    const inner = new FakeVolume(40);
+    const volume = new RememberedVolume(inner, 60_000, () => now);
+    const [first, second] = await Promise.all([volume.recent(), volume.recent()]);
+    expect([first, second, inner.reads]).toEqual([40, 40, 1]);
+    now = 59_000;
+    expect(await volume.recent()).toBe(40);
+    expect(inner.reads).toBe(1);
+    await volume.set(55);
+    expect(await volume.recent()).toBe(55);
+    expect(inner.reads).toBe(1);
+    now = 120_000;
+    inner.level = 70;
+    expect(await volume.recent()).toBe(70);
+    expect(await volume.get()).toBe(70);
+    expect(inner.reads).toBe(3);
   });
 });
 

@@ -11,6 +11,7 @@ import { FakeMusic } from "./music/fake";
 import { MusicAssistantMusic } from "./music/musicAssistant";
 import type { MusicPort } from "./music/port";
 import { VERSION } from "./version";
+import { RememberedVolume } from "./volume/port";
 import { SystemVolume } from "./volume/system";
 
 /** systemd startet bei diesem Code nicht neu (RestartPreventExitStatus=78): Ohne richtige Einstellungen hilft kein Neustart. */
@@ -57,7 +58,7 @@ async function main(): Promise<void> {
     token: config.token,
     monitorToken: config.monitorToken,
     music: createMusic(config),
-    volume: config.volumeSocket === null ? undefined : new SystemVolume(config.volumeSocket),
+    volume: config.volumeSocket === null ? undefined : new RememberedVolume(new SystemVolume(config.volumeSocket)),
     calendar: createCalendar(config, () => logger),
     webDir: config.webDir,
     logger: { level: config.logLevel },

@@ -41,7 +41,8 @@ export class UnauthorizedError extends ApiError {
 
 export interface HeyPiApi {
   command(candidates: readonly string[]): Promise<CommandResponse>;
-  status(): Promise<StatusResponse>;
+  /** `volume: false`: ohne Lautstärke (der Monitor zeigt sie nicht; auf dem Pi spart das einen wpctl-Aufruf). */
+  status(options?: { readonly volume?: boolean }): Promise<StatusResponse>;
   /** Termine vom Tag `from` bis einschließlich `to`. */
   calendar(from: Day, to: Day): Promise<CalendarResponse>;
 }
@@ -82,7 +83,7 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kandidaten: candidates }),
       }),
-    status: () => request<StatusResponse>("/api/status", { method: "GET" }),
+    status: (options) => request<StatusResponse>(options?.volume === false ? "/api/status?lautstaerke=nein" : "/api/status", { method: "GET" }),
     calendar: (from, to) =>
       request<CalendarResponse>(`/api/kalender?von=${encodeURIComponent(from)}&bis=${encodeURIComponent(to)}`, { method: "GET" }),
   };

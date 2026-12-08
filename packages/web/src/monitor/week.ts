@@ -15,7 +15,7 @@ import { placeSideBySide, stackBars } from "./layout";
 /** Ohne frühere oder spätere Termine zeigt das Raster 7 bis 20 Uhr. */
 export const DEFAULT_FIRST_HOUR = 7;
 export const DEFAULT_LAST_HOUR = 20;
-/** Kurze Termine bekommen wenigstens so viel Platz, damit ihr Titel lesbar bleibt. */
+/** Kurze Termine dürfen bis zu so lang aussehen, damit ihr Titel lesbar bleibt – aber nie bis in den nächsten Termin. */
 const MIN_VISIBLE_MINUTES = 30;
 const DAY_MINUTES = 24 * 60;
 const DAY_MS = 86_400_000;
@@ -52,6 +52,11 @@ export interface TimedBlock {
   readonly continuesBefore: boolean;
   readonly continuesAfter: boolean;
   readonly past: boolean;
+  /**
+   * Bis hierhin wird gezeichnet: mindestens bis zum Ende, ein kurzer Termin bis zu MIN_VISIBLE_MINUTES lang –
+   * höchstens bis dort, wo an diesem Tag der nächste Termin beginnt. So decken sich nie zwei Termine.
+   */
+  readonly drawEndMinute: number;
 }
 
 export interface WeekView {
@@ -109,7 +114,7 @@ export function buildWeek(
   });
 
   const bars: { entry: CalendarEntry; first: number; last: number; past: boolean; firstDay: Day; lastDay: Day }[] = [];
-  const pieces: Omit<TimedBlock, "lane" | "lanes">[] = [];
+  const pieces: Omit<TimedBlock, "lane" | "lanes" | "drawEndMinute">[] = [];
 
   for (const entry of entries) {
     if (entry.ganztags) {
@@ -176,11 +181,14 @@ export function buildWeek(
       .filter((piece) => piece.column === column)
       .map((piece) => ({ ...piece, startMinute: Math.max(piece.startMinute, gridStart) }))
       .filter((piece) => piece.endMinute >= piece.startMinute);
-    const placed = placeSideBySide(ofDay, (piece) => ({
-      start: piece.startMinute,
-      end: Math.max(piece.endMinute, piece.startMinute + MIN_VISIBLE_MINUTES),
-    }));
-    for (const { item, lane, lanes } of placed) timed.push({ ...item, lane, lanes });
+    // Nebeneinander steht nur, was sich zeitlich überschneidet; ein Termin ohne Dauer zählt als eine Minute.
+    const placed = placeSideBySide(ofDay, (piece) => ({ start: piece.startMinute, end: Math.max(piece.endMinute, piece.startMinute + 1) }));
+    const starts = ofDay.map((piece) => piece.startMinute).sort((a, b) => a - b);
+    for (const { item, lane, lanes } of placed) {
+      const next = starts.find((start) => start > item.startMinute) ?? DAY_MINUTES;
+      const drawEndMinute = Math.max(item.endMinute, Math.min(item.startMinute + MIN_VISIBLE_MINUTES, next, DAY_MINUTES));
+      timed.push({ ...item, lane, lanes, drawEndMinute });
+    }
   }
 
   const todayColumn = daysBetween(monday, today);

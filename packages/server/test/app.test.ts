@@ -142,6 +142,14 @@ describe("Lautstärke des Pi", () => {
     expect(music.volume).toBe(30);
   });
 
+  it("fragt die Lautstärke nicht ab, wenn der Monitor ohne fragt", async () => {
+    const volume = new FakeVolume(25);
+    const server = await buildApp({ token: TOKEN, music: new FakeMusic(), volume, version: "9.9.9" });
+    const status = await server.inject({ method: "GET", url: "/api/status?lautstaerke=nein", headers: auth });
+    expect(status.json().musik).toMatchObject({ erreichbar: true, lautstaerke: null });
+    expect(volume.reads).toBe(0);
+  });
+
   it("zeigt keine Lautstärke, wenn der Helfer fehlt", async () => {
     const volume = new FakeVolume();
     volume.failure = new VolumeUnavailableError("aus");

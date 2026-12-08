@@ -28,7 +28,6 @@ const HOURS_BEFORE_NOW = 2;
 const TWO_LINES_EM = 2.6;
 /** Bis die Höhe gemessen ist: Unter dieser Dauer passt nur eine Zeile in den Termin. */
 const DEFAULT_SHORT_MINUTES = 50;
-const MIN_VISIBLE_MINUTES = 30;
 
 const NEXT_KEYS = new Set(["ArrowRight", "PageDown", "n", "j"]);
 const PREVIOUS_KEYS = new Set(["ArrowLeft", "PageUp", "p", "k"]);
@@ -280,16 +279,20 @@ function WeekGrid({ view, colors, allDayOpen, onToggleAllDay, scroll }: WeekGrid
                 {view.timed
                   .filter((block) => block.column === column)
                   .map((block) => {
-                    const visibleEnd = Math.max(block.endMinute, block.startMinute + MIN_VISIBLE_MINUTES);
+                    const visibleEnd = block.drawEndMinute;
                     // Oben angeschnitten: Zeit und Titel rücken an den sichtbaren Rand.
                     const top = scroll.topMinute;
                     const cut = top !== null && block.startMinute < top && visibleEnd > top ? top - block.startMinute : 0;
-                    const short = visibleEnd - block.startMinute - cut < scroll.shortMinutes;
+                    const shown = visibleEnd - block.startMinute - cut;
+                    const short = shown < scroll.shortMinutes;
+                    // Kaum eine Zeile hoch: kleinere Schrift, kein Innenabstand.
+                    const tiny = shown < scroll.shortMinutes / 2;
                     return (
                       <div
                         class={classes(
                           "termin",
                           short && "kurz",
+                          tiny && "winzig",
                           block.lanes > 1 && "schmal",
                           block.lanes > 2 && "sehr-schmal",
                           block.entry.abgesagt && "abgesagt",
@@ -298,10 +301,11 @@ function WeekGrid({ view, colors, allDayOpen, onToggleAllDay, scroll }: WeekGrid
                         key={`${block.entry.id}-${column}`}
                         title={describeEntry(block.entry, block.time)}
                         style={{
+                          // 2 px Luft nach unten und zur Seite: Aneinandergrenzende Termine bleiben getrennt.
                           top: `${position(block.startMinute)}%`,
-                          height: `${position(Math.min(visibleEnd, view.lastHour * 60)) - position(block.startMinute)}%`,
+                          height: `calc(${position(Math.min(visibleEnd, view.lastHour * 60)) - position(block.startMinute)}% - 2px)`,
                           left: `${(block.lane / block.lanes) * 100}%`,
-                          width: `${100 / block.lanes}%`,
+                          width: `calc(${100 / block.lanes}% - 2px)`,
                           ...(cut > 0 && scroll.pxPerMinute > 0 ? { paddingTop: `calc(0.12em + ${Math.round(cut * scroll.pxPerMinute)}px)` } : {}),
                           ...colorStyle(colors, block.entry),
                         }}
@@ -436,7 +440,7 @@ export function Monitor({
   const loadStatus = useCallback(async () => {
     if (api === null) return;
     try {
-      const next = await api.status();
+      const next = await api.status({ volume: false });
       setStatus(next);
       setStatusProblem(null);
       // Nach einem Update auf dem Pi die neue Seite laden.

@@ -173,15 +173,20 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       return { ...result, erkannt: text };
     });
 
-    api.get("/api/status", { config: { monitor: true } }, async (request): Promise<StatusResult> => {
-      // Läuft die Lautstärke über den Pi, zeigt der Status die Lautstärke des Pi.
-      const systemVolume =
-        options.volume === undefined
-          ? Promise.resolve(undefined)
-          : options.volume.get().catch((error: unknown) => {
-              request.log.debug({ err: error }, "Lautstärke des Pi nicht abrufbar");
-              return null;
-            });
+    api.get<{ Querystring: { lautstaerke?: string } }>("/api/status", { config: { monitor: true } }, async (request): Promise<StatusResult> => {
+      // Läuft die Lautstärke über den Pi, zeigt der Status die Lautstärke des Pi (höchstens eine Minute alt).
+      // Der Monitor zeigt keine Lautstärke und fragt mit ?lautstaerke=nein – dann wird auch nichts abgefragt.
+      const volume = options.volume;
+      let systemVolume: Promise<number | null | undefined> = Promise.resolve(undefined);
+      if (volume !== undefined) {
+        systemVolume =
+          request.query.lautstaerke === "nein"
+            ? Promise.resolve(null)
+            : (volume.recent?.() ?? volume.get()).catch((error: unknown) => {
+                request.log.debug({ err: error }, "Lautstärke des Pi nicht abrufbar");
+                return null;
+              });
+      }
       try {
         const status = await music.status();
         const level = await systemVolume;
