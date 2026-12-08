@@ -15,7 +15,44 @@ describe("Einstellungen", () => {
       webDir: "/opt/heypi/web/",
       fakeMusic: false,
       logLevel: "info",
+      monitorToken: null,
+      calendarLocations: [],
+      calendarSelf: [],
+      calendarRefreshMinutes: 10,
+      timeZone: "Europe/Berlin",
+      fakeCalendar: false,
     });
+  });
+
+  it("liest Kalender und Monitor-Schlüssel", () => {
+    const google = "https://calendar.google.com/calendar/ical/florian%40example.org/private-abc/basic.ics";
+    const config = loadConfig({
+      HEYPI_TOKEN: TOKEN,
+      HEYPI_MONITOR_TOKEN: "monitor-0123456789",
+      HEYPI_KALENDER_ICS: ` ${google}\n /var/lib/heypi/ferien.ics `,
+      HEYPI_KALENDER_ICH: "mailto:Florian@Example.org, zweite@example.org",
+      HEYPI_KALENDER_MINUTEN: "15",
+      HEYPI_ZEITZONE: "Europe/Vienna",
+      HEYPI_FAKE_KALENDER: "ja",
+    });
+    expect(config).toMatchObject({
+      monitorToken: "monitor-0123456789",
+      calendarLocations: [google, "/var/lib/heypi/ferien.ics"],
+      calendarSelf: ["florian@example.org", "zweite@example.org"],
+      calendarRefreshMinutes: 15,
+      timeZone: "Europe/Vienna",
+      fakeCalendar: true,
+    });
+  });
+
+  it("nennt eine ungültige Kalender-Adresse nur mit ihrer Nummer", () => {
+    const env = { HEYPI_TOKEN: TOKEN, HEYPI_KALENDER_ICS: "https://example.org/a.ics geheim-private-xyz" };
+    expect(() => loadConfig(env)).toThrow("HEYPI_KALENDER_ICS: Eintrag 2 ist weder eine https-Adresse noch ein absoluter Dateipfad.");
+    try {
+      loadConfig(env);
+    } catch (error) {
+      expect(String(error)).not.toContain("geheim");
+    }
   });
 
   it("liest alles aus der Umgebung", () => {
@@ -49,6 +86,11 @@ describe("Einstellungen", () => {
     [{ HEYPI_TOKEN: TOKEN, HEYPI_PORT: "80000" }, "HEYPI_PORT"],
     [{ HEYPI_TOKEN: TOKEN, MA_URL: "ftp://pi" }, "MA_URL"],
     [{ HEYPI_TOKEN: TOKEN, HEYPI_LOG_LEVEL: "laut" }, "HEYPI_LOG_LEVEL"],
+    [{ HEYPI_TOKEN: TOKEN, HEYPI_MONITOR_TOKEN: "kurz" }, "HEYPI_MONITOR_TOKEN ist kürzer"],
+    [{ HEYPI_TOKEN: TOKEN, HEYPI_MONITOR_TOKEN: TOKEN }, "HEYPI_MONITOR_TOKEN muss sich"],
+    [{ HEYPI_TOKEN: TOKEN, HEYPI_KALENDER_MINUTEN: "0" }, "HEYPI_KALENDER_MINUTEN"],
+    [{ HEYPI_TOKEN: TOKEN, HEYPI_ZEITZONE: "Mitteleuropa" }, "HEYPI_ZEITZONE"],
+    [{ HEYPI_TOKEN: TOKEN, HEYPI_KALENDER_ICH: "florian" }, "HEYPI_KALENDER_ICH"],
   ])("lehnt Unbrauchbares ab: %o", (env, message) => {
     expect(() => loadConfig(env)).toThrow(ConfigError);
     expect(() => loadConfig(env)).toThrow(message);

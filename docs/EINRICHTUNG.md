@@ -66,6 +66,30 @@ Den angezeigten Link einmal auf jedem Gerät öffnen (Laptop, iPhone); die Web-A
 
 Anleitung: [SIRI-KURZBEFEHL.md](SIRI-KURZBEFEHL.md). Die Zeile für den Header kopiert die Web-App auf dem iPhone (unten „Schlüssel für Siri kopieren“); `sudo heypi schluessel` zeigt sie auch.
 
+## 8. Monitor mit Wochenkalender (ab 0.2.0)
+
+Der Bildschirm am Pi zeigt die Woche aus dem Google-Kalender und darunter, was gerade läuft.
+
+1. HeyPi aktualisieren: `sudo heypi update`
+2. Am Computer im Google Kalender: Einstellungen (Zahnrad) → links unter „Einstellungen für meine Kalender“ den Kalender wählen → „Kalender integrieren“ → **Privatadresse im iCal-Format** kopieren. Die Adresse ist ein Geheimnis: Wer sie hat, sieht alle Termine.
+3. Auf dem Pi eintragen – die Eingabe bleibt unsichtbar, Enter ohne Adresse beendet:
+
+   ```sh
+   sudo heypi kalender
+   ```
+
+   Weitere Kalender nacheinander eingeben; der erste bestimmt Farbe und Vorrang bei doppelten Terminen. Den Schnippikeller-Kalender nicht eintragen. Am Ende zeigt der Befehl, wie viele Termine ankommen und ob abgelehnte Termine erkannt werden (sie erscheinen durchgestrichen).
+4. Vollbild beim Anmelden einschalten und neu starten:
+
+   ```sh
+   sudo heypi monitor an
+   sudo reboot
+   ```
+
+Bedienung: Pfeiltasten (oder Bild↑/↓, n/p, j/k) blättern wochenweise, `t` oder Pos1 springt zu heute, ein Klick an den linken oder rechten Rand blättert ebenfalls. Nach 10 Minuten ohne Eingabe zeigt der Monitor wieder die aktuelle Woche. Der Mauszeiger verschwindet nach 3 Sekunden. Beenden: Alt+F4; dauerhaft aus: `sudo heypi monitor aus`.
+
+Auf einem anderen Bildschirm: den Monitor-Link aus `sudo heypi schluessel` öffnen. Der Monitor-Schlüssel darf nur lesen, aber keine Musik steuern.
+
 ## Im Betrieb
 
 | Befehl | Wofür |
@@ -77,6 +101,9 @@ Anleitung: [SIRI-KURZBEFEHL.md](SIRI-KURZBEFEHL.md). Die Zeile für den Header k
 | `sudo heypi smart-fades-aus` | Smart Fades wieder abschalten, falls Music Assistant es eingeschaltet hat |
 | `sudo heypi neustart` | alles neu starten |
 | `sudo heypi neuer-schluessel` | neuer Zugangsschlüssel (Kurzbefehl und Browser brauchen ihn dann neu) |
+| `sudo heypi neuer-schluessel monitor` | neuer Monitor-Schlüssel (der Kiosk am Pi nimmt ihn beim nächsten Start) |
+| `sudo heypi kalender` | Kalender-Adressen neu eintragen (`kalender pruefen` zeigt, was ankommt; `kalender aus` trägt aus) |
+| `sudo heypi monitor an` / `aus` | Monitor beim Anmelden im Vollbild starten / nicht mehr starten |
 
 Regelmäßig: alle 180 Tage Apple Music in Music Assistant neu anmelden, einmal im Jahr `sudo heypi ma-schluessel`.
 
@@ -93,6 +120,9 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | `/etc/systemd/user/heypi-squeezelite.service` | squeezelite als Benutzerdienst |
 | `/etc/nginx/sites-available/hey.pi.e-ip.eu` | nginx-Seite |
 | `/var/log/heypi/einrichtung.log` | Protokoll der Einrichtung |
+| `~/.config/autostart/heypi-monitor.desktop` | startet den Monitor beim Anmelden (`heypi monitor an`) |
+| `~/.config/heypi/monitor-adresse` | Adresse samt Monitor-Schlüssel für den Kiosk (nur für den Benutzer lesbar) |
+| `~/.config/heypi-kiosk` | eigenes Chromium-Profil des Kiosks |
 
 ## Wenn es hakt
 
@@ -104,3 +134,7 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | „Dazu habe ich nichts gefunden …“ | Apple Music in Music Assistant neu anmelden; Sender brauchen den Anbieter Radio Browser |
 | kein Ton, obwohl „spielt“ | Lautstärke am Monitor; Ausgabegerät im Desktop (Lautsprecher-Symbol) auf die Klinke stellen |
 | Web-App lädt nicht | Heimnetz oder VPN? DNS-Rebind-Ausnahme (Schritt 5)? `heypi status` |
+| Monitor: „Kein Kalender eingetragen“ | `sudo heypi kalender` |
+| Monitor: „Kalender-Adresse gilt nicht mehr (HTTP 404)“ | Die Privatadresse wurde bei Google zurückgesetzt: neue kopieren, `sudo heypi kalender` |
+| Monitor: „Diesem Bildschirm fehlt der Schlüssel“ | `sudo heypi monitor an` und neu starten, oder den Monitor-Link aus `sudo heypi schluessel` öffnen |
+| Abgelehnte Termine erscheinen nicht durchgestrichen | eigene Adresse in `/etc/heypi/heypi.env` als `HEYPI_KALENDER_ICH=…` eintragen, `sudo systemctl restart heypi` |

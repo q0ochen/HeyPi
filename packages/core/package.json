@@ -1,8 +1,8 @@
 {
   "name": "@heypi/core",
   "private": true,
-  "version": "0.1.3",
-  "description": "HeyPi-Kern: versteht deutsche Sprachbefehle und bewertet Suchtreffer. Ohne Ein- und Ausgabe.",
+  "version": "0.2.0",
+  "description": "HeyPi-Kern: versteht deutsche Sprachbefehle, bewertet Suchtreffer und rechnet mit Kalendertagen und Zeitzonen. Ohne Ein- und Ausgabe.",
   "license": "CC0-1.0",
   "type": "module",
   "main": "src/index.ts",

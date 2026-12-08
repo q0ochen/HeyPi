@@ -39,7 +39,7 @@ jobs:
         run: npm ci
 
       - name: Shell-Skripte prüfen (shellcheck)
-        run: shellcheck -s bash deploy/install.sh deploy/heypi packages/web/scripts/icons.sh
+        run: shellcheck -s bash deploy/install.sh deploy/heypi deploy/heypi-kiosk packages/web/scripts/icons.sh
 
       - name: npm run check
         run: npm run check

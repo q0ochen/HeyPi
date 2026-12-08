@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
+import { FakeCalendar } from "../src/calendar/fake";
+import { NO_CALENDAR_HINT } from "../src/calendar/port";
 import { FakeMusic } from "../src/music/fake";
 import { MusicUnavailableError } from "../src/music/port";
 
@@ -126,6 +128,67 @@ describe("Schnittstelle", () => {
   });
 });
 
+describe("Kalender und Monitor-Schlüssel", () => {
+  const MONITOR = "monitor-zugang-0123456789";
+  const monitorAuth = { authorization: `Bearer ${MONITOR}` };
+
+  async function calendarApp(withCalendar = true) {
+    return buildApp({
+      token: TOKEN,
+      monitorToken: MONITOR,
+      music: new FakeMusic(),
+      calendar: withCalendar ? new FakeCalendar("Europe/Berlin") : undefined,
+      version: "9.9.9",
+    });
+  }
+
+  it("liefert die Termine einer Woche, auch mit dem Monitor-Schlüssel", async () => {
+    const server = await calendarApp();
+    for (const headers of [auth, monitorAuth]) {
+      const response = await server.inject({ method: "GET", url: "/api/kalender?von=2026-12-07&bis=2026-12-13", headers });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      expect(body).toMatchObject({ erreichbar: true, zeitzone: "Europe/Berlin" });
+      expect(body.termine.map((entry: { titel: string }) => entry.titel)).toContain("Teamsitzung · KW 50");
+      expect(body.termine.map((entry: { titel: string }) => entry.titel)).not.toContain("Teamsitzung · KW 51");
+    }
+  });
+
+  it("lässt den Monitor-Schlüssel nur lesen", async () => {
+    const server = await calendarApp();
+    expect((await server.inject({ method: "GET", url: "/api/status", headers: monitorAuth })).statusCode).toBe(200);
+    const command = await server.inject({ method: "POST", url: "/api/befehl", headers: monitorAuth, payload: { text: "Pause" } });
+    expect(command.statusCode).toBe(403);
+    expect(command.json()).toMatchObject({ verstanden: false, antwort: "Dieser Schlüssel gehört zum Monitor und darf nur lesen." });
+    const wrong = await server.inject({ method: "GET", url: "/api/kalender?von=2026-12-07&bis=2026-12-13", headers: { authorization: "Bearer falsch" } });
+    expect(wrong.statusCode).toBe(401);
+  });
+
+  it.each([
+    ["ohne bis", "von=2026-12-07"],
+    ["mit falschem Datum", "von=2026-12-07&bis=2026-12-32"],
+    ["rückwärts", "von=2026-12-13&bis=2026-12-07"],
+    ["über sechs Wochen", "von=2026-12-01&bis=2027-01-12"],
+    ["mit Text", "von=heute&bis=morgen"],
+  ])("lehnt Bereiche %s ab", async (_name, query) => {
+    const server = await calendarApp();
+    const response = await server.inject({ method: "GET", url: `/api/kalender?${query}`, headers: auth });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it("nimmt genau sechs Wochen an", async () => {
+    const server = await calendarApp();
+    const response = await server.inject({ method: "GET", url: "/api/kalender?von=2026-12-07&bis=2027-01-17", headers: auth });
+    expect(response.statusCode).toBe(200);
+  });
+
+  it("sagt ohne eingetragenen Kalender, wie man ihn einträgt", async () => {
+    const server = await calendarApp(false);
+    const response = await server.inject({ method: "GET", url: "/api/kalender?von=2026-12-07&bis=2026-12-13", headers: auth });
+    expect(response.json()).toEqual({ erreichbar: false, stand: null, zeitzone: "Europe/Berlin", kalender: [], termine: [], fehler: NO_CALENDAR_HINT });
+  });
+});
+
 describe("Web-App", () => {
   let webDir: string;
 
@@ -133,6 +196,7 @@ describe("Web-App", () => {
     webDir = mkdtempSync(join(tmpdir(), "heypi-web-"));
     mkdirSync(join(webDir, "assets"));
     writeFileSync(join(webDir, "index.html"), "<!doctype html><title>HeyPi</title>");
+    writeFileSync(join(webDir, "monitor.html"), "<!doctype html><title>HeyPi · Monitor</title>");
     writeFileSync(join(webDir, "assets", "index-abc123.js"), "console.log('HeyPi');");
   });
 
@@ -145,6 +209,15 @@ describe("Web-App", () => {
     expect(response.body).toContain("<title>HeyPi</title>");
     expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
     expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(response.headers["cache-control"]).toBe("no-cache");
+  });
+
+  it("liefert die Monitor-Seite unter /monitor", async () => {
+    const server = await app(new FakeMusic(), webDir);
+    const response = await server.inject({ method: "GET", url: "/monitor" });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("<title>HeyPi · Monitor</title>");
+    expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
     expect(response.headers["cache-control"]).toBe("no-cache");
   });
 

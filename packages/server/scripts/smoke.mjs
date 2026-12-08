@@ -1,12 +1,43 @@
-// Rauchtest: startet den gebündelten Server mit Musik-Attrappe und prüft die wichtigsten Wege.
+// Rauchtest: startet den gebündelten Server mit Musik-Attrappe und einer echten iCal-Datei und prüft die wichtigsten Wege.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const bundle = fileURLToPath(new URL("../dist/heypi-server.mjs", import.meta.url));
 const webDir = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 const token = "rauchtest-zugang-0123456789";
+const monitorToken = "rauchtest-monitor-0123456789";
+
+// Eine kleine Kalenderdatei: wöchentliche Serie mit Zeitzone und eine eigene Absage – prüft ical.js im Bündel.
+const calendarDir = mkdtempSync(join(tmpdir(), "heypi-rauchtest-"));
+const calendarFile = join(calendarDir, "kalender.ics");
+writeFileSync(
+  calendarFile,
+  [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "X-WR-CALNAME:Rauchtest",
+    "BEGIN:VEVENT",
+    "UID:serie@rauchtest",
+    "SUMMARY:Wochentermin",
+    "DTSTART;TZID=Europe/Berlin:20261207T100000",
+    "DTEND;TZID=Europe/Berlin:20261207T110000",
+    "RRULE:FREQ=WEEKLY",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:absage@rauchtest",
+    "SUMMARY:Abgesagt",
+    "DTSTART:20261209T170000Z",
+    "DTEND:20261209T180000Z",
+    "ATTENDEE;PARTSTAT=DECLINED:mailto:rauch@example.org",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n"),
+);
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -42,7 +73,17 @@ if (!existsSync(bundle)) throw new Error(`${bundle} fehlt – zuerst npm run bui
 const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
 const child = spawn(process.execPath, [bundle], {
-  env: { ...process.env, HEYPI_TOKEN: token, HEYPI_PORT: String(port), HEYPI_FAKE_MUSIC: "1", HEYPI_WEB_DIR: webDir, HEYPI_LOG_LEVEL: "warn" },
+  env: {
+    ...process.env,
+    HEYPI_TOKEN: token,
+    HEYPI_MONITOR_TOKEN: monitorToken,
+    HEYPI_PORT: String(port),
+    HEYPI_FAKE_MUSIC: "1",
+    HEYPI_KALENDER_ICS: calendarFile,
+    HEYPI_KALENDER_ICH: "rauch@example.org",
+    HEYPI_WEB_DIR: webDir,
+    HEYPI_LOG_LEVEL: "warn",
+  },
   stdio: ["ignore", "inherit", "inherit"],
 });
 
@@ -62,13 +103,27 @@ try {
   const status = await (await fetch(`${base}/api/status`, { headers: auth })).json();
   check(status.musik.zustand === "playing" && status.musik.titel === "Don't Know Why", `Status: ${status.musik.titel} von ${status.musik.kuenstler}`);
 
+  const monitor = { Authorization: `Bearer ${monitorToken}` };
+  const calendar = await (await fetch(`${base}/api/kalender?von=2026-12-14&bis=2026-12-20`, { headers: monitor })).json();
+  check(
+    calendar.erreichbar === true && calendar.termine.some((entry) => entry.titel === "Wochentermin" && entry.beginn === "2026-12-14T09:00:00.000Z"),
+    `Kalender (ical.js im Bündel): ${calendar.termine.length} Termin in KW 51 aus „${calendar.kalender[0]?.name}“`,
+  );
+  const declined = await (await fetch(`${base}/api/kalender?von=2026-12-07&bis=2026-12-13`, { headers: monitor })).json();
+  check(declined.termine.some((entry) => entry.titel === "Abgesagt" && entry.abgesagt === true), "eigene Absage erkannt");
+  const forbidden = await fetch(`${base}/api/befehl`, { method: "POST", headers: { ...monitor, "Content-Type": "application/json" }, body: JSON.stringify({ text: "Pause" }) });
+  check(forbidden.status === 403, "Monitor-Schlüssel darf nicht steuern: 403");
+
   if (existsSync(webDir)) {
     const page = await fetch(`${base}/`);
     const html = await page.text();
     check(page.ok && html.includes("<title>HeyPi</title>"), "Web-App wird ausgeliefert");
     check((page.headers.get("content-security-policy") ?? "").includes("default-src 'self'"), "Web-App mit Content-Security-Policy");
+    const monitorPage = await fetch(`${base}/monitor`);
+    check(monitorPage.ok && (await monitorPage.text()).includes("<title>HeyPi · Monitor</title>"), "Monitor-Seite wird ausgeliefert");
   }
   console.log("Rauchtest bestanden.");
 } finally {
   child.kill("SIGTERM");
+  rmSync(calendarDir, { recursive: true, force: true });
 }

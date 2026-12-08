@@ -1,3 +1,5 @@
+import type { CalendarResponse, Day } from "@heypi/core";
+
 /** Antwort von `POST /api/befehl`. */
 export interface CommandResponse {
   readonly verstanden: boolean;
@@ -40,6 +42,8 @@ export class UnauthorizedError extends ApiError {
 export interface HeyPiApi {
   command(candidates: readonly string[]): Promise<CommandResponse>;
   status(): Promise<StatusResponse>;
+  /** Termine vom Tag `from` bis einschließlich `to`. */
+  calendar(from: Day, to: Day): Promise<CalendarResponse>;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -66,6 +70,7 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
     const body = (await response.json().catch(() => null)) as { antwort?: unknown } | null;
     const message = typeof body?.antwort === "string" ? body.antwort : `HeyPi meldet Fehler ${response.status}.`;
     if (response.status === 401) throw new UnauthorizedError(401, "Der Zugangsschlüssel stimmt nicht. Bitte gib ihn neu ein.");
+    if (response.status === 403) throw new UnauthorizedError(403, message);
     if (!response.ok || body === null) throw new ApiError(response.status, response.ok ? OFFLINE : message);
     return body as T;
   }
@@ -78,6 +83,8 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
         body: JSON.stringify({ kandidaten: candidates }),
       }),
     status: () => request<StatusResponse>("/api/status", { method: "GET" }),
+    calendar: (from, to) =>
+      request<CalendarResponse>(`/api/kalender?von=${encodeURIComponent(from)}&bis=${encodeURIComponent(to)}`, { method: "GET" }),
   };
 }
 

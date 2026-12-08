@@ -41,7 +41,10 @@ const sections = packages.map((dir) => {
   const meta = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   const licenseFile = readdirSync(dir).find((name) => /^(licen[cs]e|copying)(\.|$)/i.test(name));
   const text = licenseFile ? readFileSync(join(dir, licenseFile), "utf8").trim() : `Lizenz laut package.json: ${meta.license ?? "unbekannt"}`;
-  return `${meta.name} ${meta.version} (${meta.license ?? "?"})\n${"-".repeat(60)}\n${text}\n`;
+  // Woher der Quelltext stammt (die MPL-2.0 von ical.js verlangt diesen Hinweis); eingebündelt ist er unverändert.
+  const repository = typeof meta.repository === "string" ? meta.repository : meta.repository?.url;
+  const source = repository ? `Quelltext (unverändert eingebündelt): ${repository.replace(/^git\+/, "")}\n` : "";
+  return `${meta.name} ${meta.version} (${meta.license ?? "?"})\n${source}${"-".repeat(60)}\n${text}\n`;
 });
 writeFileSync(
   join(distDir, "THIRD-PARTY-LICENSES.txt"),

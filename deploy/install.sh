@@ -332,15 +332,24 @@ ensure_env() {
 # HeyPi – Einstellungen. Nach Änderungen: sudo systemctl restart heypi
 # Zugangsschlüssel für Web-App und Siri-Kurzbefehl (anzeigen: sudo heypi schluessel)
 HEYPI_TOKEN=$(new_token)
+# Nur-Lese-Schlüssel für den Monitor (Kalender und Status)
+HEYPI_MONITOR_TOKEN=$(new_token)
 HEYPI_PORT=8930
 HEYPI_LOG_LEVEL=info
 # Music Assistant; MA_TOKEN trägt „sudo heypi ma-schluessel“ ein
 MA_URL=$MA_URL
 MA_TOKEN=
 MA_PLAYER=$PLAYER_NAME
+# Kalender für den Monitor – geheim, eintragen mit „sudo heypi kalender“
+HEYPI_KALENDER_ICS=
 EOF
     mv "$ENV_FILE.neu" "$ENV_FILE"
     ok "Einstellungen angelegt, neuer Zugangsschlüssel: $ENV_FILE"
+  fi
+  # Seit 0.2.0: eigener Nur-Lese-Schlüssel für den Monitor.
+  if [[ -z $(env_get HEYPI_MONITOR_TOKEN) ]]; then
+    printf '# Nur-Lese-Schlüssel für den Monitor (Kalender und Status)\nHEYPI_MONITOR_TOKEN=%s\n' "$(new_token)" >> "$ENV_FILE"
+    ok "Monitor-Schlüssel angelegt"
   fi
   chown root:heypi "$ENV_FILE"
   chmod 0640 "$ENV_FILE"
@@ -517,6 +526,7 @@ summary() {
     printf '  Danach: sudo heypi schluessel – Zugangsschlüssel und Link für Web-App und Kurzbefehl.\n'
   else
     printf '  Stand: sudo heypi status · Schlüssel: sudo heypi schluessel\n'
+    printf '  Monitor: sudo heypi kalender (Google-Kalender eintragen) · sudo heypi monitor an (Vollbild am Pi)\n'
   fi
   ((WARNINGS)) && printf '\n%s Hinweis(e) oben beachten.\n' "$WARNINGS"
   printf 'Protokoll: %s/einrichtung.log\n' "$LOG_DIR"

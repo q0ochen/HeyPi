@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -7,6 +8,13 @@ export default defineConfig({
   build: {
     target: ["es2022", "safari16.4"],
     assetsInlineLimit: 0,
+    // Zwei Einstiege: die Web-App und die Monitor-Seite für den Bildschirm am Pi (lädt nur, was sie braucht).
+    rolldownOptions: {
+      input: {
+        index: fileURLToPath(new URL("index.html", import.meta.url)),
+        monitor: fileURLToPath(new URL("monitor.html", import.meta.url)),
+      },
+    },
   },
   // Beim Entwickeln läuft der Server mit Attrappe daneben: npm run dev:server.
   server: {

@@ -2,8 +2,11 @@
 # heypi – HeyPi auf dem Pi verwalten. Liegt nach der Einrichtung unter /usr/local/sbin/heypi.
 #
 #   heypi status                 Stand von HeyPi, Music Assistant, squeezelite und nginx
-#   sudo heypi schluessel        Zugangsschlüssel und Link für Web-App und Siri-Kurzbefehl zeigen
-#   sudo heypi neuer-schluessel  neuen Zugangsschlüssel erzeugen (alte Kurzbefehle und Browser müssen neu)
+#   sudo heypi schluessel        Zugangsschlüssel und Links für Web-App, Siri-Kurzbefehl und Monitor zeigen
+#   sudo heypi neuer-schluessel [monitor]  neuen Zugangsschlüssel (oder Monitor-Schlüssel) erzeugen
+#   sudo heypi kalender          Google-Kalender für den Monitor eintragen (fragt die geheime iCal-Adresse)
+#   sudo heypi kalender pruefen  zeigen, was der Monitor aus dem Kalender bekommt (aus: Kalender austragen)
+#   sudo heypi monitor an|aus    Monitor-Seite beim Anmelden im Vollbild zeigen (Chromium-Kiosk)
 #   sudo heypi ma-schluessel     HeyPi bei Music Assistant anmelden (fragt Benutzername und Passwort)
 #   sudo heypi smart-fades-aus   die rechenhungrigen KI-Überblendungen von Music Assistant abschalten
 #   sudo heypi update [VERSION]  neueste (oder angegebene) HeyPi-Fassung von GitHub einspielen
@@ -88,6 +91,19 @@ json_get() {
 }
 
 port() { local value; value="$(env_get HEYPI_PORT)"; echo "${value:-8930}"; }
+
+new_token() { head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'; }
+
+# Wartet, bis HeyPi nach einem Neustart wieder antwortet.
+wait_for_heypi() {
+  for ((i = 0; i < 30; i++)); do
+    curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$(port)/api/gesund" 2> /dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+user_home() { getent passwd "$1" | cut -d: -f6; }
 ma_url() { local value; value="$(env_get MA_URL)"; echo "${value:-http://127.0.0.1:8095}"; }
 
 unit_state() { systemctl is-active "$1" 2>/dev/null || true; }
@@ -137,6 +153,11 @@ cmd_status() {
   else
     bad "$(json_get musik fehler <<< "$body" || echo 'Music Assistant nicht erreichbar')"
   fi
+  local calendars home
+  calendars="$(env_get HEYPI_KALENDER_ICS | wc -w)"
+  ((calendars > 0)) && ok "Kalender: $calendars eingetragen (prüfen: sudo heypi kalender pruefen)" || info "Kein Kalender für den Monitor: sudo heypi kalender"
+  home="$(user_home "$user")"
+  [[ -f $home/.config/autostart/heypi-monitor.desktop ]] && ok "Monitor startet beim Anmelden von $user" || info "Monitor startet nicht von selbst: sudo heypi monitor an"
 }
 
 cmd_schluessel() {
@@ -147,16 +168,165 @@ cmd_schluessel() {
   printf 'Zugangsschlüssel:\n  %s\n\n' "$token"
   printf 'Web-App (einmal je Gerät öffnen, der Schlüssel wird gemerkt):\n  https://%s/#token=%s\n\n' "$SERVER_NAME" "$token"
   printf 'Siri-Kurzbefehl, Header „Authorization“:\n  Bearer %s\n' "$token"
+  local monitor
+  monitor="$(env_get HEYPI_MONITOR_TOKEN)"
+  if [[ -n $monitor ]]; then
+    printf '\nMonitor (nur lesen) für einen anderen Bildschirm:\n  https://%s/monitor#token=%s\n' "$SERVER_NAME" "$monitor"
+  fi
 }
 
 cmd_neuer_schluessel() {
   need_root neuer-schluessel
-  local token
-  token="$(head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
-  env_set HEYPI_TOKEN "$token"
+  if [[ ${1:-} == monitor ]]; then
+    env_set HEYPI_MONITOR_TOKEN "$(new_token)"
+    systemctl restart heypi.service
+    ok "Neuer Monitor-Schlüssel aktiv"
+    # Den Kiosk auf dem Pi gleich mitnehmen, falls er eingeschaltet ist.
+    local user home
+    user="$(desktop_user)"
+    home="$(user_home "$user")"
+    if [[ -f $home/.config/heypi/monitor-adresse ]]; then
+      write_monitor_address "$user"
+      info "Der Kiosk am Pi nimmt ihn beim nächsten Start (sudo reboot)"
+    fi
+    cmd_schluessel
+    return
+  fi
+  env_set HEYPI_TOKEN "$(new_token)"
   systemctl restart heypi.service
   ok "Neuer Zugangsschlüssel aktiv – Kurzbefehl und Browser brauchen ihn neu"
   cmd_schluessel
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Kalender und Monitor
+
+# Fasst die Antwort von /api/kalender zusammen – ohne Adressen, die sind geheim.
+calendar_summary() {
+  # shellcheck disable=SC2016 # JavaScript-Vorlagen, keine Shell-Variablen
+  node -e '
+    let input = "";
+    process.stdin.on("data", (chunk) => (input += chunk)).on("end", () => {
+      let data;
+      try { data = JSON.parse(input); } catch { console.log("  ✗ HeyPi antwortet nicht wie erwartet"); process.exit(1); }
+      if (!data.erreichbar) { console.log(`  ✗ ${data.fehler ?? "Kein Kalender erreichbar"}`); process.exit(1); }
+      data.kalender.forEach((calendar, index) => {
+        const count = data.termine.filter((entry) => entry.kalender === index).length;
+        console.log(`  ✓ ${calendar.name}: ${count} ${count === 1 ? "Termin" : "Termine"} in den nächsten sechs Wochen`);
+      });
+      const declined = data.termine.filter((entry) => entry.abgesagt).length;
+      console.log(declined > 0
+        ? `  ✓ ${declined === 1 ? "1 abgelehnter Termin erkannt – er erscheint" : `${declined} abgelehnte Termine erkannt – sie erscheinen`} durchgestrichen`
+        : "  · Keine abgelehnten Termine in den nächsten sechs Wochen (falls doch welche da sind: HEYPI_KALENDER_ICH setzen)");
+      if (data.fehler) console.log(`  ✗ ${data.fehler}`);
+    });
+  '
+}
+
+calendar_check() {
+  local token monday until body
+  wait_for_heypi || fail "HeyPi antwortet nicht – sudo heypi protokoll"
+  token="$(env_get HEYPI_TOKEN)"
+  monday="$(date -d "-$(($(date +%u) - 1)) days" +%F)"
+  until="$(date -d "$monday +41 days" +%F)"
+  body="$(curl -fsS --max-time 90 -H "Authorization: Bearer $token" "http://127.0.0.1:$(port)/api/kalender?von=$monday&bis=$until" 2> /dev/null || true)"
+  [[ -n $body ]] || fail "HeyPi liefert keine Termine – sudo heypi protokoll"
+  calendar_summary <<< "$body"
+}
+
+cmd_kalender() {
+  need_root kalender
+  case "${1:-eintragen}" in
+    pruefen)
+      calendar_check
+      return
+      ;;
+    aus)
+      env_set HEYPI_KALENDER_ICS ""
+      systemctl restart heypi.service
+      ok "Kalender ausgetragen"
+      return
+      ;;
+    eintragen) ;;
+    *) fail "sudo heypi kalender [eintragen|pruefen|aus]" ;;
+  esac
+  printf 'Google Kalender am Computer: Einstellungen → links den Kalender wählen → „Kalender integrieren“\n'
+  printf '→ „Privatadresse im iCal-Format“ kopieren. Mehrere Kalender nacheinander; die Reihenfolge bestimmt Farbe und Vorrang.\n'
+  printf 'Die Adresse ist geheim: Sie erscheint hier nicht und steht nur in %s.\n\n' "$ENV_FILE"
+  local entries=() entry host
+  while :; do
+    read -rsp "  Adresse $((${#entries[@]} + 1)) (Enter = fertig): " entry
+    printf '\n'
+    entry="${entry//[[:space:]]/}"
+    [[ -z $entry ]] && break
+    if [[ ! $entry =~ ^(https|webcal):// && ! $entry =~ ^/ ]]; then
+      bad "Das ist keine https-Adresse – bitte noch einmal"
+      continue
+    fi
+    entries+=("$entry")
+    # Von einer Adresse nur den Rechner zeigen; Dateien auf dem Pi sind kein Geheimnis.
+    if [[ $entry == /* ]]; then
+      ok "Kalender ${#entries[@]}: $entry übernommen"
+    else
+      host="$(sed -E 's#^([a-z]+://[^/]+).*#\1#' <<< "$entry")"
+      ok "Kalender ${#entries[@]}: $host/… übernommen"
+    fi
+  done
+  ((${#entries[@]} > 0)) || fail "Keine Adresse eingegeben – nichts geändert"
+  env_set HEYPI_KALENDER_ICS "${entries[*]}"
+  systemctl restart heypi.service
+  ok "Gespeichert, HeyPi startet neu"
+  calendar_check
+}
+
+write_monitor_address() {
+  local user=$1 home token
+  home="$(user_home "$user")"
+  token="$(env_get HEYPI_MONITOR_TOKEN)"
+  sudo -u "$user" mkdir -p "$home/.config/heypi"
+  chmod 0700 "$home/.config/heypi"
+  # Nur für den Benutzer lesbar: Darin steht der Monitor-Schlüssel.
+  printf 'http://127.0.0.1:%s/monitor#token=%s\n' "$(port)" "$token" | sudo -u "$user" sh -c 'umask 077; cat > "$1"' sh "$home/.config/heypi/monitor-adresse"
+}
+
+cmd_monitor() {
+  need_root monitor
+  local user home autostart
+  user="$(desktop_user)"
+  home="$(user_home "$user")"
+  [[ -n $home && -d $home ]] || fail "Benutzer $user nicht gefunden"
+  autostart="$home/.config/autostart/heypi-monitor.desktop"
+  case "${1:-status}" in
+    an)
+      command -v chromium > /dev/null || command -v chromium-browser > /dev/null || fail "Chromium fehlt: sudo apt install chromium"
+      if [[ -z $(env_get HEYPI_MONITOR_TOKEN) ]]; then
+        env_set HEYPI_MONITOR_TOKEN "$(new_token)"
+        systemctl restart heypi.service
+        ok "Monitor-Schlüssel angelegt"
+      fi
+      write_monitor_address "$user"
+      sudo -u "$user" mkdir -p "$home/.config/autostart"
+      printf '%s\n' \
+        '[Desktop Entry]' \
+        'Type=Application' \
+        'Name=HeyPi-Monitor' \
+        'Comment=Wochenkalender und laufende Musik im Vollbild' \
+        "Exec=$INSTALL_ROOT/current/deploy/heypi-kiosk" \
+        'NoDisplay=true' \
+        'X-GNOME-Autostart-enabled=true' | sudo -u "$user" tee "$autostart" > /dev/null
+      ok "Der Monitor startet beim Anmelden von $user im Vollbild"
+      info "Gleich sehen: sudo reboot · Beenden im Betrieb: Alt+F4 · Blättern: Pfeiltasten, t = heute"
+      [[ -n $(env_get HEYPI_KALENDER_ICS) ]] || info "Noch kein Kalender eingetragen: sudo heypi kalender"
+      ;;
+    aus)
+      rm -f "$autostart" "$home/.config/heypi/monitor-adresse"
+      ok "Der Monitor startet nicht mehr von selbst (ein laufender schließt sich mit Alt+F4)"
+      ;;
+    status)
+      [[ -f $autostart ]] && ok "Der Monitor startet beim Anmelden von $user" || info "Der Monitor startet nicht von selbst: sudo heypi monitor an"
+      ;;
+    *) fail "sudo heypi monitor [an|aus|status]" ;;
+  esac
 }
 
 ma_api() {
@@ -326,7 +496,9 @@ cmd_protokoll() {
 case "${1:-hilfe}" in
   status) cmd_status ;;
   schluessel) cmd_schluessel ;;
-  neuer-schluessel) cmd_neuer_schluessel ;;
+  neuer-schluessel) cmd_neuer_schluessel "${2:-}" ;;
+  kalender) cmd_kalender "${2:-eintragen}" ;;
+  monitor) cmd_monitor "${2:-status}" ;;
   ma-schluessel) cmd_ma_schluessel ;;
   smart-fades-aus) cmd_smart_fades_aus ;;
   update) cmd_update "${2:-}" ;;

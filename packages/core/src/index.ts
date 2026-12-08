@@ -11,3 +11,21 @@ export { koelnerPhonetik } from "./text/koelnerPhonetik";
 export { jaro, jaroWinkler, PhoneticTextSimilarity } from "./text/similarity";
 export type { TextSimilarity } from "./text/similarity";
 export { findNumber, parseNumberWord } from "./text/numbers";
+export {
+  addDays,
+  dayParts,
+  daysBetween,
+  isDay,
+  isoWeek,
+  makeDay,
+  mondayOf,
+  MONTHS_DE,
+  weekday,
+  WEEKDAYS_SHORT_DE,
+  weekTitle,
+} from "./calendar/dates";
+export type { Day } from "./calendar/dates";
+export { dayAt, isTimeZone, startOfDay, wallClock, zonedToEpoch } from "./calendar/zone";
+export type { WallClock } from "./calendar/zone";
+export { MAX_CALENDAR_DAYS } from "./calendar/types";
+export type { CalendarEntry, CalendarInfo, CalendarResponse } from "./calendar/types";

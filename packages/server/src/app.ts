@@ -2,14 +2,26 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import fastifyStatic from "@fastify/static";
-import { answers, listArtists, understand } from "@heypi/core";
+import { addDays, answers, daysBetween, isDay, listArtists, MAX_CALENDAR_DAYS, understand, type CalendarResponse } from "@heypi/core";
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
+import { NoCalendar, type CalendarPort } from "./calendar/port";
 import { errorAnswer, executeCommand, type CommandResult } from "./handler";
 import type { MusicPort, PlaybackState } from "./music/port";
 
+declare module "fastify" {
+  interface FastifyContextConfig {
+    /** Diese Route darf auch der Nur-Lese-Schlüssel des Monitors aufrufen. */
+    readOnly?: boolean;
+  }
+}
+
 export interface AppOptions {
   readonly token: string;
+  /** Nur-Lese-Schlüssel für den Monitor (Kalender und Status). */
+  readonly monitorToken?: string | null;
   readonly music: MusicPort;
+  /** Ohne Angabe: kein Kalender eingetragen. */
+  readonly calendar?: CalendarPort;
   /** Ordner mit der gebauten Web-App; ohne `index.html` darin gibt es nur die Schnittstelle. */
   readonly webDir?: string | null;
   readonly logger?: FastifyServerOptions["logger"];
@@ -33,6 +45,11 @@ interface CommandBody {
   readonly kandidaten?: readonly string[];
 }
 
+interface CalendarQuery {
+  readonly von: string;
+  readonly bis: string;
+}
+
 const MAX_TEXT_LENGTH = 500;
 const MAX_CANDIDATES = 10;
 
@@ -42,6 +59,17 @@ const commandSchema = {
     properties: {
       text: { type: "string", maxLength: MAX_TEXT_LENGTH },
       kandidaten: { type: "array", maxItems: MAX_CANDIDATES, items: { type: "string", maxLength: MAX_TEXT_LENGTH } },
+    },
+  },
+} as const;
+
+const calendarSchema = {
+  querystring: {
+    type: "object",
+    required: ["von", "bis"],
+    properties: {
+      von: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      bis: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
     },
   },
 } as const;
@@ -82,7 +110,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     trustProxy: "127.0.0.1",
   });
   const expectedToken = digest(options.token);
+  const monitorToken = options.monitorToken ?? null;
+  const expectedMonitorToken = monitorToken === null ? null : digest(monitorToken);
   const music = options.music;
+  const calendar = options.calendar ?? new NoCalendar("Europe/Berlin");
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("X-Content-Type-Options", "nosniff");
@@ -113,10 +144,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(async (api) => {
     api.addHook("onRequest", async (request: FastifyRequest, reply: FastifyReply) => {
       const match = /^Bearer\s+(\S+)\s*$/i.exec(request.headers.authorization ?? "");
-      if (match === null || !timingSafeEqual(digest(match[1]), expectedToken)) {
-        reply.header("WWW-Authenticate", 'Bearer realm="HeyPi"');
-        return failure(reply, 401, answers.unauthorized, "Zugangsschlüssel fehlt oder stimmt nicht.");
+      const given = match === null ? null : digest(match[1]);
+      if (given !== null && timingSafeEqual(given, expectedToken)) return;
+      if (given !== null && expectedMonitorToken !== null && timingSafeEqual(given, expectedMonitorToken)) {
+        if (request.method === "GET" && request.routeOptions.config.readOnly === true) return;
+        return failure(reply, 403, answers.readOnlyKey, "Der Monitor-Schlüssel darf nur Kalender und Status lesen.");
       }
+      reply.header("WWW-Authenticate", 'Bearer realm="HeyPi"');
+      return failure(reply, 401, answers.unauthorized, "Zugangsschlüssel fehlt oder stimmt nicht.");
     });
 
     api.post<{ Body: CommandBody }>("/api/befehl", { schema: commandSchema }, async (request) => {
@@ -133,7 +168,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       return { ...result, erkannt: text };
     });
 
-    api.get("/api/status", async (request): Promise<StatusResult> => {
+    api.get("/api/status", { config: { readOnly: true } }, async (request): Promise<StatusResult> => {
       try {
         const status = await music.status();
         const artists = status.nowPlaying === null ? "" : listArtists(status.nowPlaying.artists);
@@ -155,6 +190,22 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         };
       }
     });
+
+    // Termine für den Monitor; `bis` ist der letzte Tag (einschließlich).
+    api.get<{ Querystring: CalendarQuery }>(
+      "/api/kalender",
+      { schema: calendarSchema, config: { readOnly: true } },
+      async (request, reply): Promise<CalendarResponse | FastifyReply> => {
+        const { von, bis } = request.query;
+        if (!isDay(von) || !isDay(bis) || daysBetween(von, bis) < 0) {
+          return failure(reply, 400, answers.badRequest, "von und bis sind Tage (JJJJ-MM-TT), bis nicht vor von.");
+        }
+        if (daysBetween(von, bis) + 1 > MAX_CALENDAR_DAYS) {
+          return failure(reply, 400, answers.badRequest, `Höchstens ${MAX_CALENDAR_DAYS} Tage auf einmal.`);
+        }
+        return calendar.events(von, addDays(bis, 1));
+      },
+    );
   });
 
   const webDir = options.webDir ?? null;
@@ -169,6 +220,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         reply.header("Cache-Control", /[\\/]assets[\\/]/.test(path) ? "public, max-age=31536000, immutable" : "no-cache");
       },
     });
+    // Die Monitor-Seite hat einen eigenen Einstieg, damit der Kiosk nur das Nötige lädt.
+    if (existsSync(join(webDir, "monitor.html"))) {
+      app.get("/monitor", (_request, reply) => reply.sendFile("monitor.html"));
+    }
   }
 
   return app;

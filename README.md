@@ -2,7 +2,9 @@
 
 Sprachsteuerung für den Raspberry Pi: „Hey Pi, spiel Musik von Norah Jones“ – und die Lautsprecher am Pi spielen. Bedienung über einen Siri-Kurzbefehl oder eine Web-App mit großem Mikrofon-Knopf. Die Spracherkennung läuft auf dem iPhone bzw. im Browser; der Pi bekommt nur Text, versteht ihn mit festen deutschen Satzmustern und steuert [Music Assistant](https://www.music-assistant.io/). Keine Cloud, keine Kosten.
 
-> Stand: Version 0.1 – Musik per Text und Sprache, Web-App, Einrichtungsskript für den Pi. Getestet gegen Music Assistant 2.10.15 mit squeezelite.
+Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft.
+
+> Stand: Version 0.2 – Musik per Text und Sprache, Web-App, Monitor mit Wochenkalender, Einrichtungsskript für den Pi. Getestet gegen Music Assistant 2.10.15 mit squeezelite.
 
 ## Was HeyPi versteht
 
@@ -26,14 +28,16 @@ Sprachsteuerung für den Raspberry Pi: „Hey Pi, spiel Musik von Norah Jones“
 ```
 iPhone (Siri-Kurzbefehl) ─┐
 Browser (Web-App)  ───────┼─ HTTPS ─► nginx ─► HeyPi (Node) ─► Music Assistant ─► squeezelite ─► Monitor-Lautsprecher
-später Claude (MCP) ──────┘                                    (Apple Music, Radio)
+später Claude (MCP) ──────┘                         │          (Apple Music, Radio)
+Kiosk-Chromium am Pi (/monitor) ── http://127.0.0.1 ─┤
+                                                    └──► Google Kalender (Privatadresse im iCal-Format)
 ```
 
 | Paket | Inhalt |
 |---|---|
-| `packages/core` | Satzmuster, unscharfer Abgleich, Antwortsätze – ohne Ein- und Ausgabe |
-| `packages/server` | Schnittstelle (Fastify), Adapter für Music Assistant, Attrappe |
-| `packages/web` | Web-App (Vite + Preact) |
+| `packages/core` | Satzmuster, unscharfer Abgleich, Antwortsätze, Kalendertage und Zeitzonen – ohne Ein- und Ausgabe |
+| `packages/server` | Schnittstelle (Fastify), Adapter für Music Assistant und iCal-Kalender (ical.js), Attrappen |
+| `packages/web` | Web-App und Monitor-Seite (Vite + Preact) |
 
 ## Schnittstelle
 
@@ -52,6 +56,16 @@ Content-Type: application/json
 
 Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrscheinlichste zuerst). `GET /api/status` meldet Musik, Lautstärke und ob Music Assistant erreichbar ist.
 
+`GET /api/kalender?von=2026-12-07&bis=2026-12-13` liefert die Termine der Tage (höchstens sechs Wochen, `bis` einschließlich): Wiederholungen aufgeklappt, abgesagte Termine weggelassen, eigene Absagen als `"abgesagt": true`, doppelte Termine aus mehreren Kalendern nur einmal.
+
+```json
+{ "erreichbar": true, "stand": "2026-12-08T15:20:00.000Z", "zeitzone": "Europe/Berlin",
+  "kalender": [{ "name": "Florian", "farbe": "#3b5bdb" }],
+  "termine": [{ "id": "…", "titel": "Elternabend", "beginn": "2026-12-10T17:00:00.000Z", "ende": "2026-12-10T18:30:00.000Z", "ganztags": false, "abgesagt": true, "kalender": 0 }] }
+```
+
+Ganztägiges steht als Tag mit ausschließendem Ende (`"beginn": "2026-12-09", "ende": "2026-12-12"`). Der Monitor-Schlüssel (`HEYPI_MONITOR_TOKEN`) darf nur `/api/kalender` und `/api/status` lesen.
+
 ## Einstellungen
 
 Der Server liest seine Einstellungen aus der Umgebung (auf dem Pi aus `/etc/heypi/heypi.env`):
@@ -64,6 +78,11 @@ Der Server liest seine Einstellungen aus der Umgebung (auf dem Pi aus `/etc/heyp
 | `MA_TOKEN` | – | langlebiger Zugangsschlüssel aus Music Assistant (Einstellungen → Profil) |
 | `MA_PLAYER` | `1337-Pi` | Name des Lautsprechers in Music Assistant |
 | `HEYPI_LOG_LEVEL` | `info` | `debug` zeigt mehr im Journal |
+| `HEYPI_MONITOR_TOKEN` | – | Nur-Lese-Schlüssel für den Monitor (≥ 16 Zeichen, anders als `HEYPI_TOKEN`) |
+| `HEYPI_KALENDER_ICS` | – | Kalender: Googles „Privatadresse im iCal-Format“ oder absolute Dateipfade, mehrere durch Leerzeichen getrennt; die Reihenfolge bestimmt Farbe und Vorrang. **Geheim** – erscheint in keinem Protokoll |
+| `HEYPI_KALENDER_ICH` | aus der Kalender-Adresse | eigene E-Mail-Adressen, um eigene Absagen zu erkennen |
+| `HEYPI_KALENDER_MINUTEN` | `10` | so lange gilt ein Abruf der Kalender |
+| `HEYPI_ZEITZONE` | `Europe/Berlin` | Tagesgrenzen und Zeiten ohne Zone |
 
 ## Entwickeln
 
@@ -74,7 +93,7 @@ npm ci
 npm run check        # Typen, Lint, Tests, Bau, Rauchtest, Browsertests
 ```
 
-Server mit Musik-Attrappe und Web-App starten:
+Server mit Musik- und Kalender-Attrappe und Web-App starten (Monitor unter `/monitor`):
 
 ```sh
 cp packages/server/.env.example packages/server/.env
@@ -86,7 +105,7 @@ Wird auf GitHub ein Release veröffentlicht (Tag `v<Version>`), baut GitHub Acti
 
 ## Auf dem Pi einrichten
 
-Kurz: Release laden, Prüfsumme prüfen, `sudo bash heypi-<Version>/deploy/install.sh`. Das Skript richtet HeyPi, Music Assistant (Podman-Container), squeezelite und nginx ein und lässt sich gefahrlos wiederholen. Danach verwaltet der Befehl `heypi` alles (`status`, `schluessel`, `ma-schluessel`, `update` …). Schritt für Schritt: [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md).
+Kurz: Release laden, Prüfsumme prüfen, `sudo bash heypi-<Version>/deploy/install.sh`. Das Skript richtet HeyPi, Music Assistant (Podman-Container), squeezelite und nginx ein und lässt sich gefahrlos wiederholen. Danach verwaltet der Befehl `heypi` alles (`status`, `schluessel`, `ma-schluessel`, `kalender`, `monitor an`, `update` …). Schritt für Schritt: [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md).
 
 ## Siri-Kurzbefehl
 
@@ -94,4 +113,4 @@ Anleitung: [docs/SIRI-KURZBEFEHL.md](docs/SIRI-KURZBEFEHL.md).
 
 ## Lizenz
 
-[CC0 1.0](LICENSE) – gemeinfrei. Teile der Sprachlogik und der Spracheingabe stammen aus [Drink With Me](https://github.com/q0ochen/DrinkWithMe) (ebenfalls CC0). Die Lizenzen der eingebündelten Pakete liegen jedem Release bei (`THIRD-PARTY-LICENSES.txt`).
+[CC0 1.0](LICENSE) – gemeinfrei. Teile der Sprachlogik und der Spracheingabe stammen aus [Drink With Me](https://github.com/q0ochen/DrinkWithMe) (ebenfalls CC0). Die Lizenzen der eingebündelten Pakete liegen jedem Release bei (`THIRD-PARTY-LICENSES.txt`); darunter [ical.js](https://github.com/kewisch/ical.js) unter der MPL-2.0, unverändert eingebündelt.

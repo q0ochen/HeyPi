@@ -1,4 +1,6 @@
 import { resolve } from "node:path";
+import { isTimeZone } from "@heypi/core";
+import { isValidLocation } from "./calendar/load";
 
 /** Einstellungen aus der Umgebung (auf dem Pi aus /etc/heypi/heypi.env). */
 export interface Config {
@@ -15,6 +17,18 @@ export interface Config {
   /** Musik-Attrappe statt Music Assistant (Entwicklung, Tests). */
   readonly fakeMusic: boolean;
   readonly logLevel: string;
+  /** Nur-Lese-Schlüssel für den Monitor: darf Kalender und Status lesen, sonst nichts. */
+  readonly monitorToken: string | null;
+  /** Googles „Privatadressen im iCal-Format“ oder Dateien; geheim, nie protokollieren. */
+  readonly calendarLocations: readonly string[];
+  /** Eigene Adressen für „abgelehnt“, falls die Ableitung aus der Kalender-Adresse nicht reicht. */
+  readonly calendarSelf: readonly string[];
+  /** So lange gilt ein Abruf der Kalender. */
+  readonly calendarRefreshMinutes: number;
+  /** Zeitzone für Tagesgrenzen und Zeiten ohne Zone. */
+  readonly timeZone: string;
+  /** Kalender-Attrappe (Entwicklung, Tests). */
+  readonly fakeCalendar: boolean;
 }
 
 export class ConfigError extends Error {
@@ -27,6 +41,33 @@ const LOG_LEVELS = new Set(["fatal", "error", "warn", "info", "debug", "trace", 
 function text(value: string | undefined): string | null {
   const trimmed = value?.trim() ?? "";
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function flag(value: string | undefined): boolean {
+  return ["1", "true", "ja"].includes((text(value) ?? "").toLowerCase());
+}
+
+function list(value: string | undefined, separator: RegExp): string[] {
+  return (text(value) ?? "").split(separator).filter((item) => item.length > 0);
+}
+
+/** Die Adressen sind Geheimnisse: Fehlermeldungen nennen nur ihre Nummer. */
+function calendarLocations(value: string | undefined): string[] {
+  const locations = list(value, /\s+/);
+  locations.forEach((location, index) => {
+    if (!isValidLocation(location)) {
+      throw new ConfigError(`HEYPI_KALENDER_ICS: Eintrag ${index + 1} ist weder eine https-Adresse noch ein absoluter Dateipfad.`);
+    }
+  });
+  return locations;
+}
+
+function calendarSelf(value: string | undefined): string[] {
+  return list(value, /[\s,;]+/).map((address) => {
+    const cleaned = address.toLowerCase().replace(/^mailto:/, "");
+    if (!/^[^@\s]+@[^@\s]+$/.test(cleaned)) throw new ConfigError(`HEYPI_KALENDER_ICH: „${address}“ ist keine E-Mail-Adresse.`);
+    return cleaned;
+  });
 }
 
 export function loadConfig(env: Readonly<Record<string, string | undefined>>, defaultWebDir: string | null = null): Config {
@@ -44,6 +85,18 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
   const logLevel = text(env.HEYPI_LOG_LEVEL) ?? "info";
   if (!LOG_LEVELS.has(logLevel)) throw new ConfigError(`HEYPI_LOG_LEVEL kennt „${logLevel}“ nicht.`);
   const webDir = text(env.HEYPI_WEB_DIR);
+  const monitorToken = text(env.HEYPI_MONITOR_TOKEN);
+  if (monitorToken !== null && monitorToken.length < MIN_TOKEN_LENGTH) {
+    throw new ConfigError(`HEYPI_MONITOR_TOKEN ist kürzer als ${MIN_TOKEN_LENGTH} Zeichen.`);
+  }
+  if (monitorToken === token) throw new ConfigError("HEYPI_MONITOR_TOKEN muss sich von HEYPI_TOKEN unterscheiden.");
+  const minutesText = text(env.HEYPI_KALENDER_MINUTEN) ?? "10";
+  const minutes = Number(minutesText);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+    throw new ConfigError(`HEYPI_KALENDER_MINUTEN ist keine Zahl von 1 bis 1440: ${minutesText}`);
+  }
+  const timeZone = text(env.HEYPI_ZEITZONE) ?? "Europe/Berlin";
+  if (!isTimeZone(timeZone)) throw new ConfigError(`HEYPI_ZEITZONE kennt „${timeZone}“ nicht (Beispiel: Europe/Berlin).`);
   return {
     host: text(env.HEYPI_HOST) ?? "127.0.0.1",
     port,
@@ -53,7 +106,13 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
     playerName: text(env.MA_PLAYER) ?? "1337-Pi",
     // @fastify/static verlangt einen absoluten Pfad; relative Angaben gelten ab dem Arbeitsordner.
     webDir: webDir === null ? defaultWebDir : resolve(webDir),
-    fakeMusic: ["1", "true", "ja"].includes((text(env.HEYPI_FAKE_MUSIC) ?? "").toLowerCase()),
+    fakeMusic: flag(env.HEYPI_FAKE_MUSIC),
     logLevel,
+    monitorToken,
+    calendarLocations: calendarLocations(env.HEYPI_KALENDER_ICS),
+    calendarSelf: calendarSelf(env.HEYPI_KALENDER_ICH),
+    calendarRefreshMinutes: minutes,
+    timeZone,
+    fakeCalendar: flag(env.HEYPI_FAKE_KALENDER),
   };
 }

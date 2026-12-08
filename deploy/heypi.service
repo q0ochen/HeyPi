@@ -16,9 +16,10 @@ RestartSec=5
 # 78: Einstellungen unbrauchbar – ein Neustart hilft dann nicht.
 RestartPreventExitStatus=78
 
-# Wenig Last für das geschlossene Gehäuse.
+# Wenig Last für das geschlossene Gehäuse. Der Speicher reicht auch für große Google-Kalender
+# (die Datei wird alle 10 Minuten neu gelesen, solange der Monitor läuft).
 CPUQuota=50%
-MemoryMax=256M
+MemoryMax=512M
 
 # Abschotten: HeyPi liest nur sein Programm und spricht nur über das Netz.
 NoNewPrivileges=yes

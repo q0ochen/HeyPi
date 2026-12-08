@@ -1,6 +1,11 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { FastifyBaseLogger } from "fastify";
 import { buildApp } from "./app";
+import { FakeCalendar } from "./calendar/fake";
+import { IcalCalendar } from "./calendar/ical";
+import { createLoader } from "./calendar/load";
+import { NoCalendar, type CalendarPort } from "./calendar/port";
 import { ConfigError, loadConfig, type Config } from "./config";
 import { FakeMusic } from "./music/fake";
 import { MusicAssistantMusic } from "./music/musicAssistant";
@@ -21,6 +26,20 @@ function createMusic(config: Config): MusicPort {
   return new MusicAssistantMusic({ url: config.musicAssistantUrl, token: config.musicAssistantToken, playerName: config.playerName });
 }
 
+function createCalendar(config: Config, log: () => FastifyBaseLogger | null): CalendarPort {
+  if (config.fakeCalendar) return new FakeCalendar(config.timeZone);
+  if (config.calendarLocations.length === 0) return new NoCalendar(config.timeZone);
+  return new IcalCalendar({
+    locations: config.calendarLocations,
+    self: config.calendarSelf,
+    zone: config.timeZone,
+    refreshMinutes: config.calendarRefreshMinutes,
+    load: createLoader(),
+    // Nur die Nummer des Kalenders, nie seine Adresse: Die ist ein Geheimnis.
+    onError: (calendar, message) => log()?.warn({ kalender: calendar, fehler: message }, "Kalender nicht abrufbar"),
+  });
+}
+
 async function main(): Promise<void> {
   let config: Config;
   try {
@@ -32,7 +51,17 @@ async function main(): Promise<void> {
     }
     throw error;
   }
-  const app = await buildApp({ token: config.token, music: createMusic(config), webDir: config.webDir, logger: { level: config.logLevel }, version: VERSION });
+  let logger: FastifyBaseLogger | null = null;
+  const app = await buildApp({
+    token: config.token,
+    monitorToken: config.monitorToken,
+    music: createMusic(config),
+    calendar: createCalendar(config, () => logger),
+    webDir: config.webDir,
+    logger: { level: config.logLevel },
+    version: VERSION,
+  });
+  logger = app.log;
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => {
       app.log.info(`${signal}: HeyPi beendet sich.`);
@@ -41,7 +70,14 @@ async function main(): Promise<void> {
   }
   await app.listen({ host: config.host, port: config.port });
   app.log.info(
-    { version: VERSION, musik: config.fakeMusic ? "Attrappe" : config.musicAssistantUrl, lautsprecher: config.playerName, webApp: config.webDir ?? "aus" },
+    {
+      version: VERSION,
+      musik: config.fakeMusic ? "Attrappe" : config.musicAssistantUrl,
+      lautsprecher: config.playerName,
+      webApp: config.webDir ?? "aus",
+      kalender: config.fakeCalendar ? "Attrappe" : config.calendarLocations.length,
+      monitorSchluessel: config.monitorToken !== null,
+    },
     "HeyPi läuft",
   );
   if (!config.fakeMusic && config.musicAssistantToken === null) app.log.warn("MA_TOKEN fehlt: Music Assistant verlangt einen Zugangsschlüssel.");

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# heypi-kiosk – zeigt die Monitor-Seite im Vollbild (Chromium im Kiosk-Modus).
+# Läuft als Benutzer der Arbeitsfläche, gestartet über ~/.config/autostart/heypi-monitor.desktop.
+# Ein- und ausschalten: sudo heypi monitor an | aus. Beenden im laufenden Betrieb: Alt+F4.
+set -Eeuo pipefail
+
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+ADDRESS_FILE="$CONFIG_HOME/heypi/monitor-adresse"
+# Eigenes Profil: läuft neben einem normal geöffneten Chromium und merkt sich nur den Monitor-Schlüssel.
+PROFILE="$CONFIG_HOME/heypi-kiosk"
+
+say() { printf 'heypi-kiosk: %s\n' "$*" >&2; }
+
+[[ -r $ADDRESS_FILE ]] || {
+  say "$ADDRESS_FILE fehlt – sudo heypi monitor an"
+  exit 1
+}
+url="$(head -n 1 "$ADDRESS_FILE")"
+health="${url%%/monitor*}/api/gesund"
+
+browser=""
+for candidate in chromium chromium-browser; do
+  if command -v "$candidate" > /dev/null; then
+    browser="$candidate"
+    break
+  fi
+done
+[[ -n $browser ]] || {
+  say "Chromium fehlt – sudo apt install chromium"
+  exit 1
+}
+
+# Erst starten, wenn HeyPi antwortet: Eine Fehlerseite lädt Chromium nicht von selbst neu. Höchstens 10 Minuten.
+for ((i = 0; i < 300; i++)); do
+  curl -fsS -o /dev/null --max-time 2 "$health" 2> /dev/null && break
+  sleep 2
+done
+
+# Nach einem Stromausfall nicht „Seiten wiederherstellen?“ fragen.
+prefs="$PROFILE/Default/Preferences"
+if [[ -f $prefs ]]; then
+  sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$prefs" || true
+fi
+
+exec "$browser" \
+  --kiosk \
+  --noerrdialogs \
+  --disable-infobars \
+  --no-first-run \
+  --password-store=basic \
+  --check-for-update-interval=31536000 \
+  --disable-features=Translate \
+  --user-data-dir="$PROFILE" \
+  "$url"
