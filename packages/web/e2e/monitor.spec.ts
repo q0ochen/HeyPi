@@ -174,6 +174,51 @@ test("schließt das Fenster über den Knopf oben rechts", async ({ page }) => {
   await expect(page.locator(".musik")).toHaveText("Schließen geht hier nicht – Alt+F4 schließt das Fenster.");
 });
 
+test("zeigt alle Angaben eines Termins nach einem Klick", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto(`/monitor#token=${E2E_MONITOR_TOKEN}`);
+  await page.locator(".termin", { hasText: "Elternabend · KW 50" }).click();
+  const details = page.getByRole("dialog");
+  await expect(details.locator("h2")).toHaveText("Elternabend · KW 50");
+  for (const text of [
+    "Donnerstag, 10. Dezember 2026 · 18:00–19:30 Uhr",
+    "Aula",
+    "Abgelehnt · Teil einer Serie",
+    "https://example.org/elternabend",
+    "Schulleitung",
+    "Florian – abgesagt",
+    "Frau Müller – zugesagt",
+    "• Wahl der Elternsprecher",
+  ]) {
+    await expect(details).toContainText(text);
+  }
+  // Solange die Details offen sind, blättern die Tasten nicht; Escape schließt.
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".kopf h1")).toHaveText(CURRENT);
+  await page.keyboard.press("Escape");
+  await expect(details).toHaveCount(0);
+  // Klick daneben schließt ebenfalls – und blättert nicht, auch am Rand.
+  await page.locator(".termin", { hasText: "Teamsitzung · KW 50" }).click();
+  await expect(details.locator("h2")).toHaveText("Teamsitzung · KW 50");
+  await expect(details).toContainText("Montag, 7. Dezember 2026 · 9:00–10:00 Uhr");
+  await page.mouse.click(10, 450);
+  await expect(details).toHaveCount(0);
+  await expect(page.locator(".kopf h1")).toHaveText(CURRENT);
+  expect(errors).toEqual([]);
+});
+
+test("lädt den Kalender auf Knopfdruck oder mit der Taste r neu", async ({ page }) => {
+  const fresh: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/kalender") && request.url().includes("neu=ja")) fresh.push(request.url());
+  });
+  await page.goto(`/monitor#token=${E2E_MONITOR_TOKEN}`);
+  await page.getByRole("button", { name: "↻ Aktualisieren" }).click();
+  await expect(page.locator(".musik")).toContainText("Kalender aktualisiert");
+  await page.keyboard.press("r");
+  await expect.poll(() => fresh.length).toBe(2);
+});
+
 test("braucht einen Schlüssel", async ({ page }) => {
   await page.goto("/monitor");
   await expect(page.getByText("Diesem Bildschirm fehlt der Schlüssel.")).toBeVisible();

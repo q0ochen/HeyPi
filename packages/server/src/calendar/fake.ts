@@ -22,6 +22,8 @@ interface Pattern {
   readonly declined?: boolean;
   /** Steht auch in diesen Kalendern (`weitere`). */
   readonly also?: readonly number[];
+  /** Für die Detailansicht. */
+  readonly details?: Pick<CalendarEntry, "beschreibung" | "link" | "organisator" | "teilnehmer" | "serie">;
 }
 
 /** Jede Woche dasselbe: überlappende Termine, ein mehrtägiger ganztägiger, ein abgelehnter, einer in beiden Kalendern. */
@@ -30,7 +32,25 @@ const WEEK: readonly Pattern[] = [
   { weekday: 0, title: "Teamsitzung", from: "09:00", to: "10:00", calendar: 0, also: [1] },
   { weekday: 1, title: "Physik 10b", from: "13:15", to: "14:45", calendar: 1 },
   { weekday: 2, title: "Klassenfahrt", days: 3, calendar: 1 },
-  { weekday: 3, title: "Elternabend", from: "18:00", to: "19:30", calendar: 0, declined: true },
+  {
+    weekday: 3,
+    title: "Elternabend",
+    from: "18:00",
+    to: "19:30",
+    calendar: 0,
+    declined: true,
+    place: "Aula",
+    details: {
+      beschreibung: "Tagesordnung:\n• Klassenfahrt\n• Wahl der Elternsprecher",
+      link: "https://example.org/elternabend",
+      organisator: "Schulleitung",
+      teilnehmer: [
+        { name: "Florian", antwort: "nein" },
+        { name: "Frau Müller", antwort: "ja" },
+      ],
+      serie: true,
+    },
+  },
   { weekday: 4, title: "Training", from: "16:00", to: "17:30", calendar: 0, place: "Halle" },
   { weekday: 5, title: "Wochenmarkt", from: "10:00", to: "11:00", calendar: 0 },
 ];
@@ -62,6 +82,7 @@ export class FakeCalendar implements CalendarPort {
           abgesagt: pattern.declined === true,
           kalender: pattern.calendar,
           ...(pattern.also === undefined ? {} : { weitere: pattern.also }),
+          ...pattern.details,
         };
         const lastDay = allDay ? addDays(day, (pattern.days ?? 1) - 1) : day;
         if (lastDay >= from && day < until) termine.push(entry);

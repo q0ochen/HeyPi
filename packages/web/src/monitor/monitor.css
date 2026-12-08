@@ -42,18 +42,52 @@ body {
   cursor: none;
 }
 
-/* Kopf: Woche links, Uhr rechts */
+/* Kopf: Woche links, Aktualisieren in der Mitte, Uhr rechts */
 .kopf {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 2em;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1.5em;
 }
 
 .kopf h1 {
   margin: 0;
+  overflow: hidden;
   font-size: 1.7em;
   font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kopf .rechts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1em;
+  min-width: 0;
+}
+
+.aktualisieren {
+  padding: 0.25em 0.9em;
+  border: 1px solid var(--kante);
+  border-radius: 0.4em;
+  background: #1b1f2a;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9em;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.aktualisieren:hover,
+.aktualisieren:focus-visible {
+  border-color: var(--heute);
+  outline: none;
+}
+
+.aktualisieren:disabled {
+  color: var(--leise);
+  cursor: default;
 }
 
 .abstand {
@@ -63,15 +97,18 @@ body {
 
 .kopf .hinweis {
   flex: 1;
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
   color: var(--warnung);
   font-size: 0.9em;
   text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .uhr {
-  /* Uhr und Schließen-Knopf rechts beisammen */
-  margin: 0 0 0 auto;
+  margin: 0;
   font-size: 2.1em;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -79,8 +116,6 @@ body {
 
 /* Schließen: oben rechts, unauffällig – schließt im Kiosk am Pi das ganze Fenster */
 .schliessen {
-  align-self: center;
-  margin-left: -1em;
   padding: 0 0.3em;
   border: 1px solid transparent;
   border-radius: 0.3em;
@@ -337,6 +372,11 @@ body {
   background: rgba(0, 0, 0, 0.2);
 }
 
+.termin,
+.balken {
+  cursor: pointer;
+}
+
 .termin {
   position: absolute;
   box-sizing: border-box;
@@ -535,6 +575,99 @@ body {
 
 .zeiger .rand {
   opacity: 0.18;
+}
+
+/* Details eines Termins: über allem, ohne Animation */
+.details-hintergrund {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 7, 10, 0.6);
+}
+
+.details {
+  position: relative;
+  box-sizing: border-box;
+  width: min(46em, 90vw);
+  max-height: 85vh;
+  overflow-y: auto;
+  padding: 1em 1.5em 1.2em;
+  border: 1px solid var(--kante);
+  border-left: 0.45em solid;
+  border-radius: 0.5em;
+  background: #151923;
+  font-size: 1.05em;
+  cursor: auto;
+}
+
+.details h2 {
+  margin: 0 2em 0.6em 0;
+  font-size: 1.45em;
+  line-height: 1.25;
+}
+
+.details h2.abgesagt {
+  color: #8a90a2;
+  text-decoration: line-through;
+}
+
+.details dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.35em 1em;
+  margin: 0;
+}
+
+.details dt {
+  color: var(--leise);
+}
+
+.details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.details ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.details .link {
+  color: var(--heute);
+  user-select: all;
+}
+
+.details .beschreibung {
+  margin: 0.9em 0 0;
+  padding-top: 0.8em;
+  border-top: 1px solid var(--kante);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.details-zu {
+  position: absolute;
+  top: 0.4em;
+  right: 0.5em;
+  padding: 0 0.3em;
+  border: 1px solid transparent;
+  border-radius: 0.3em;
+  background: none;
+  color: var(--leise);
+  font: inherit;
+  font-size: 1.6em;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.details-zu:hover,
+.details-zu:focus-visible {
+  border-color: var(--kante);
+  color: var(--text);
+  outline: none;
 }
 
 .meldung {

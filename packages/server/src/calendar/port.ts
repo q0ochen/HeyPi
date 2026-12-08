@@ -1,9 +1,14 @@
 import type { CalendarResponse, Day } from "@heypi/core";
 
+export interface CalendarRequestOptions {
+  /** Jetzt neu laden statt den gemerkten Stand nehmen („Aktualisieren“ am Monitor). */
+  readonly fresh?: boolean;
+}
+
 /** Woher die Termine für den Monitor kommen. */
 export interface CalendarPort {
   /** Termine, die die Tage von `from` bis ausschließlich `until` berühren (Tage in der Zeitzone des Kalenders). */
-  events(from: Day, until: Day): Promise<CalendarResponse>;
+  events(from: Day, until: Day, options?: CalendarRequestOptions): Promise<CalendarResponse>;
 }
 
 /**

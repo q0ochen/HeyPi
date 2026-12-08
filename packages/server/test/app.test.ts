@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
 import { FakeCalendar } from "../src/calendar/fake";
-import { NO_CALENDAR_HINT } from "../src/calendar/port";
+import { NO_CALENDAR_HINT, type CalendarPort } from "../src/calendar/port";
 import { FakeMusic } from "../src/music/fake";
 import { MusicUnavailableError } from "../src/music/port";
 import { FakeVolume, VolumeUnavailableError } from "../src/volume/port";
@@ -156,6 +156,24 @@ describe("Lautstärke des Pi", () => {
     const server = await buildApp({ token: TOKEN, music: new FakeMusic(), volume, version: "9.9.9" });
     const status = await server.inject({ method: "GET", url: "/api/status", headers: auth });
     expect(status.json().musik).toMatchObject({ erreichbar: true, lautstaerke: null });
+  });
+});
+
+describe("Kalender neu laden", () => {
+  it("reicht ?neu=ja als sofortiges Neuladen an den Kalender weiter", async () => {
+    const seen: (boolean | undefined)[] = [];
+    const calendar: CalendarPort = {
+      events: async (_from, _until, options) => {
+        seen.push(options?.fresh);
+        return { erreichbar: true, stand: null, zeitzone: "Europe/Berlin", kalender: [], termine: [] };
+      },
+    };
+    const server = await buildApp({ token: TOKEN, music: new FakeMusic(), calendar, version: "9.9.9" });
+    await server.inject({ method: "GET", url: "/api/kalender?von=2026-12-07&bis=2026-12-13", headers: auth });
+    await server.inject({ method: "GET", url: "/api/kalender?von=2026-12-07&bis=2026-12-13&neu=ja", headers: auth });
+    const wrong = await server.inject({ method: "GET", url: "/api/kalender?von=2026-12-07&bis=2026-12-13&neu=bitte", headers: auth });
+    expect(seen).toEqual([false, true]);
+    expect(wrong.statusCode).toBe(400);
   });
 });
 

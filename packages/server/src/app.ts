@@ -51,6 +51,8 @@ interface CommandBody {
 interface CalendarQuery {
   readonly von: string;
   readonly bis: string;
+  /** „ja“: jetzt neu von Google laden („Aktualisieren“ am Monitor). */
+  readonly neu?: string;
 }
 
 const MAX_TEXT_LENGTH = 500;
@@ -73,6 +75,7 @@ const calendarSchema = {
     properties: {
       von: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
       bis: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      neu: { type: "string", enum: ["ja"] },
     },
   },
 } as const;
@@ -222,7 +225,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         if (daysBetween(von, bis) + 1 > MAX_CALENDAR_DAYS) {
           return failure(reply, 400, answers.badRequest, `Höchstens ${MAX_CALENDAR_DAYS} Tage auf einmal.`);
         }
-        return calendar.events(von, addDays(bis, 1));
+        return calendar.events(von, addDays(bis, 1), { fresh: request.query.neu === "ja" });
       },
     );
   });

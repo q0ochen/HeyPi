@@ -3,19 +3,23 @@ import {
   addDays,
   dayAt,
   isTimeZone,
+  MAX_ATTENDEES,
+  MAX_DESCRIPTION,
   startOfDay,
   zonedToEpoch,
+  type CalendarAttendee,
   type CalendarEntry,
   type CalendarResponse,
   type Day,
 } from "@heypi/core";
 import ICAL from "ical.js";
 import { CalendarLoadError, type CalendarLoader } from "./load";
-import { CALENDAR_COLORS, type CalendarPort } from "./port";
+import { CALENDAR_COLORS, type CalendarPort, type CalendarRequestOptions } from "./port";
 
 type IcalComponent = InstanceType<typeof ICAL.Component>;
 type IcalEvent = InstanceType<typeof ICAL.Event>;
 type IcalTime = InstanceType<typeof ICAL.Time>;
+type IcalProperty = InstanceType<typeof ICAL.Property>;
 
 const MS_PER_DAY = 86_400_000;
 /** Spielraum für Näherungen: Zeitzonen liegen höchstens 14 Stunden neben UTC. */
@@ -55,6 +59,12 @@ export interface Occurrence {
   readonly start: number;
   readonly end: number;
   readonly declined: boolean;
+  /** Für die Detailansicht am Monitor. */
+  readonly description: string | null;
+  readonly url: string | null;
+  readonly organizer: string | null;
+  readonly attendees: readonly CalendarAttendee[];
+  readonly recurring: boolean;
 }
 
 export interface ExpandOptions {
@@ -92,6 +102,67 @@ function toEpoch(time: IcalTime, tzidHint: string | null, zone: string): number 
   return zonedToEpoch(wall, tzidHint !== null && isTimeZone(tzidHint) ? tzidHint : zone);
 }
 
+const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+/**
+ * Googles Beschreibungen enthalten oft HTML. Der Monitor zeigt nur Text: Zeilenumbrüche bleiben, Listen werden zu
+ * „• “, alle Tags fallen weg, Entitäten werden zu Zeichen. Nie als HTML ausgeben.
+ */
+export function plainText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  let text = value
+    .replace(/\r\n?/g, "\n")
+    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+    .replace(/<\s*br\s*\/?>/gi, "\n")
+    .replace(/<\s*li[^>]*>/gi, "\n• ")
+    .replace(/<\s*\/\s*(p|div|ul|ol|h[1-6]|tr)\s*>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code: string) => {
+      if (code[0] === "#") {
+        const point = code[1] === "x" || code[1] === "X" ? Number.parseInt(code.slice(2), 16) : Number.parseInt(code.slice(1), 10);
+        return Number.isFinite(point) && point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : match;
+      }
+      return ENTITIES[code.toLowerCase()] ?? match;
+    })
+    .replace(/[ \t\f\v\u00a0]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (text.length === 0) return null;
+  if (text.length > MAX_DESCRIPTION) text = `${text.slice(0, MAX_DESCRIPTION - 1).trimEnd()}…`;
+  return text;
+}
+
+function addressOf(value: unknown): string {
+  return String(value ?? "")
+    .trim()
+    .replace(/^mailto:/i, "");
+}
+
+function personOf(property: IcalProperty | null | undefined): string | null {
+  if (property === null || property === undefined) return null;
+  const name = clean(property.getParameter("cn"));
+  return name || addressOf(property.getFirstValue()) || null;
+}
+
+const ANSWERS: Readonly<Record<string, CalendarAttendee["antwort"]>> = { ACCEPTED: "ja", DECLINED: "nein", TENTATIVE: "vielleicht" };
+
+function attendeesOf(event: IcalEvent): CalendarAttendee[] {
+  return event.attendees.slice(0, MAX_ATTENDEES).flatMap((attendee) => {
+    const name = personOf(attendee);
+    if (name === null) return [];
+    return [{ name, antwort: ANSWERS[String(attendee.getParameter("partstat") ?? "").toUpperCase()] ?? "offen" }];
+  });
+}
+
+/** URL des Termins, sonst die Videokonferenz von Google. */
+function linkOf(event: IcalEvent): string | null {
+  for (const name of ["url", "x-google-conference"]) {
+    const value = clean(event.component.getFirstPropertyValue(name));
+    if (/^https?:\/\//i.test(value)) return value;
+  }
+  return null;
+}
+
 function isDeclined(event: IcalEvent, self: ReadonlySet<string>): boolean {
   if (self.size === 0) return false;
   return event.attendees.some((attendee) => {
@@ -110,6 +181,9 @@ function describe(
   end: IcalTime | null,
   hints: { readonly start: string | null; readonly end: string | null },
   options: ExpandOptions,
+  recurring: boolean,
+  /** Beim Einlesen zählen nur die Zeiten; Details erst für den angefragten Bereich. */
+  withDetails = true,
 ): Occurrence | null {
   // Abgesagte Termine und abgesagte Vorkommen zeigt Google nicht – wir auch nicht.
   if (String(item.component.getFirstPropertyValue("status") ?? "").toUpperCase() === "CANCELLED") return null;
@@ -117,7 +191,12 @@ function describe(
     uid,
     title: clean(item.summary) || UNTITLED,
     location: clean(item.location) || null,
-    declined: isDeclined(item, options.self),
+    declined: withDetails && isDeclined(item, options.self),
+    description: withDetails ? plainText(item.description) : null,
+    url: withDetails ? linkOf(item) : null,
+    organizer: withDetails ? personOf(item.component.getFirstProperty("organizer")) : null,
+    attendees: withDetails ? attendeesOf(item) : [],
+    recurring,
   };
   if (start.isDate) {
     const startDay = start.toString();
@@ -150,7 +229,7 @@ function singleHints(event: IcalEvent): { start: string | null; end: string | nu
 function* occurrencesOf(series: Series, range: Range, options: ExpandOptions): Generator<Occurrence> {
   const { event, uid } = series;
   if (!series.recurring) {
-    const single = describe(uid, event, event.startDate, event.endDate, singleHints(event), options);
+    const single = describe(uid, event, event.startDate, event.endDate, singleHints(event), options, false);
     if (single !== null && overlaps(single, range)) yield single;
     return;
   }
@@ -176,14 +255,14 @@ function* occurrencesOf(series: Series, range: Range, options: ExpandOptions): G
     const details = event.getOccurrenceDetails(next);
     const occurrence =
       details.item === event
-        ? describe(uid, event, details.startDate, details.endDate, hints, options)
-        : describe(uid, details.item, details.startDate, details.endDate, singleHints(details.item), options);
+        ? describe(uid, event, details.startDate, details.endDate, hints, options, true)
+        : describe(uid, details.item, details.startDate, details.endDate, singleHints(details.item), options, true);
     if (occurrence !== null && overlaps(occurrence, range)) yield occurrence;
   }
   // Geänderte Vorkommen, deren ursprüngliche Zeit außerhalb lag, die aber in den Bereich verschoben wurden.
   for (const [key, exception] of Object.entries(exceptions)) {
     if (seen.has(key)) continue;
-    const occurrence = describe(uid, exception, exception.startDate, exception.endDate, singleHints(exception), options);
+    const occurrence = describe(uid, exception, exception.startDate, exception.endDate, singleHints(exception), options, true);
     if (occurrence !== null && overlaps(occurrence, range)) yield occurrence;
   }
 }
@@ -255,7 +334,7 @@ export function parseCalendar(text: string, zone: string, keepAfter: Day | null 
       }
       return;
     }
-    const occurrence = describe(uid, event, event.startDate, event.endDate, singleHints(event), { zone, self: new Set() });
+    const occurrence = describe(uid, event, event.startDate, event.endDate, singleHints(event), { zone, self: new Set() }, false, false);
     if (occurrence !== null) series.push({ uid, event, recurring, start: occurrence.start, end: occurrence.end });
   };
   for (const [uid, group] of groups) {
@@ -312,6 +391,11 @@ export function toEntries(perCalendar: readonly (readonly Occurrence[])[]): Cale
           ganztags: occurrence.allDay,
           abgesagt: occurrence.declined,
           kalender: calendar,
+          ...(occurrence.description === null ? {} : { beschreibung: occurrence.description }),
+          ...(occurrence.url === null ? {} : { link: occurrence.url }),
+          ...(occurrence.organizer === null ? {} : { organisator: occurrence.organizer }),
+          ...(occurrence.attendees.length === 0 ? {} : { teilnehmer: occurrence.attendees }),
+          ...(occurrence.recurring ? { serie: true } : {}),
         },
         more: [],
       });
@@ -360,6 +444,9 @@ interface Feed {
 
 /** Nach einem Fehler früher wieder versuchen als nach einem Erfolg. */
 const RETRY_MS = 60_000;
+/** Höchstens so viel (und höchstens 5 % der Wartezeit) darf eine Anfrage zu früh kommen und trotzdem neu laden. */
+const DUE_SLACK_MS = 30_000;
+const FORCED_GAP_MS = 30_000;
 /** Aufgeklappte Bereiche bis zum nächsten Abruf merken (der Monitor fragt alle 5 Minuten dieselbe Woche). */
 const CACHE_SIZE = 12;
 
@@ -370,6 +457,8 @@ export class IcalCalendar implements CalendarPort {
   private readonly now: () => number;
   private refreshing: Promise<void> | null = null;
   private nextRefresh = 0;
+  private dueSlack = 0;
+  private lastStart: number | null = null;
   private readonly cache = new Map<string, CalendarResponse>();
 
   constructor(private readonly options: IcalCalendarOptions) {
@@ -385,8 +474,8 @@ export class IcalCalendar implements CalendarPort {
     this.now = options.now ?? Date.now;
   }
 
-  async events(from: Day, until: Day): Promise<CalendarResponse> {
-    await this.refreshIfDue();
+  async events(from: Day, until: Day, options: CalendarRequestOptions = {}): Promise<CalendarResponse> {
+    await (options.fresh === true ? this.refreshNow() : this.refreshIfDue());
     const key = `${from}|${until}`;
     const cached = this.cache.get(key);
     if (cached !== undefined) return cached;
@@ -398,7 +487,19 @@ export class IcalCalendar implements CalendarPort {
 
   private refreshIfDue(): Promise<void> {
     if (this.refreshing !== null) return this.refreshing;
-    if (this.now() < this.nextRefresh) return Promise.resolve();
+    // Etwas Spielraum: Der Monitor fragt alle 5 Minuten und käme sonst oft Sekunden zu früh (dann erst nach 15 Minuten).
+    if (this.now() < this.nextRefresh - this.dueSlack) return Promise.resolve();
+    return this.startRefresh();
+  }
+
+  /** „Aktualisieren“ am Monitor: sofort neu laden – aber höchstens alle 30 Sekunden, Google zuliebe. */
+  private refreshNow(): Promise<void> {
+    if (this.refreshing !== null) return this.refreshing;
+    if (this.lastStart !== null && this.now() - this.lastStart < FORCED_GAP_MS) return Promise.resolve();
+    return this.startRefresh();
+  }
+
+  private startRefresh(): Promise<void> {
     this.refreshing = this.refresh().finally(() => {
       this.refreshing = null;
     });
@@ -407,6 +508,9 @@ export class IcalCalendar implements CalendarPort {
 
   private async refresh(): Promise<void> {
     const refreshMs = this.options.refreshMinutes * 60_000;
+    // Die Wartezeit zählt ab dem Beginn des Abrufs, nicht ab seinem Ende.
+    const started = this.now();
+    this.lastStart = started;
     let failed = false;
     try {
       const results = await Promise.allSettled(this.feeds.map((feed) => this.options.load(feed.location)));
@@ -435,7 +539,9 @@ export class IcalCalendar implements CalendarPort {
       failed = true;
     }
     this.cache.clear();
-    this.nextRefresh = this.now() + (failed ? Math.min(RETRY_MS, refreshMs) : refreshMs);
+    const wait = failed ? Math.min(RETRY_MS, refreshMs) : refreshMs;
+    this.nextRefresh = started + wait;
+    this.dueSlack = Math.min(DUE_SLACK_MS, wait * 0.05);
   }
 
   private build(from: Day, until: Day): CalendarResponse {

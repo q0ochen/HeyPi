@@ -92,6 +92,8 @@ Bedienung:
 - **Wochen:** Pfeil links/rechts (oder Bild↑/↓, n/p, j/k) blättern, `t` oder Pos1 springt zu heute und jetzt, ein Klick an den linken oder rechten Rand blättert ebenfalls.
 - **Ganztägiges** ist zugeklappt: Klick auf „▸ … ganztägige Termine“ oder Taste `g`.
 - **Legende** oben: ein Klick blendet einen Kalender aus oder wieder ein; der Monitor merkt sich das. „Alle zeigen“ holt alle zurück.
+- **Termin anklicken:** zeigt alles, was der Termin enthält (Zeit, Ort, Kalender, Beschreibung, Link, Teilnehmer). Schließen mit ×, Esc oder Klick daneben.
+- **Aktualisieren** (Knopf oben in der Mitte oder Taste `r`): Der Pi holt die Kalender sofort neu von Google. Sonst lädt er sie alle 10 Minuten; wie schnell Google eine Änderung in der Privatadresse liefert, bestimmt Google.
 - Nach 10 Minuten ohne Eingabe: aktuelle Woche, Stunden nach der Uhr, Ganztägiges zu. Der Mauszeiger verschwindet nach 3 Sekunden.
 - **Schließen:** × oben rechts (oder Alt+F4). Wieder öffnen: Startmenü → Zubehör → **HeyPi-Monitor**. Dauerhaft aus: `sudo heypi monitor aus`.
 

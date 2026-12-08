@@ -27,5 +27,5 @@ export {
 export type { Day } from "./calendar/dates";
 export { dayAt, isTimeZone, startOfDay, wallClock, zonedToEpoch } from "./calendar/zone";
 export type { WallClock } from "./calendar/zone";
-export { MAX_CALENDAR_DAYS } from "./calendar/types";
-export type { CalendarEntry, CalendarInfo, CalendarResponse } from "./calendar/types";
+export { MAX_ATTENDEES, MAX_CALENDAR_DAYS, MAX_DESCRIPTION } from "./calendar/types";
+export type { CalendarAttendee, CalendarEntry, CalendarInfo, CalendarResponse } from "./calendar/types";

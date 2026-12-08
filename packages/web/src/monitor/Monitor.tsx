@@ -3,6 +3,7 @@ import type { RefObject } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, createApi, UnauthorizedError, type HeyPiApi, type StatusResponse } from "../api";
 import { calendarKeys, hiddenIndices, loadHidden, saveHidden, visibleEntries } from "./legend";
+import { attendeeText, whenText } from "./details";
 import { buildWeek, clockText, type WeekView } from "./week";
 
 export interface MonitorProps {
@@ -36,6 +37,8 @@ const TODAY_KEYS = new Set(["t", "Home"]);
 const SCROLL_KEYS: Readonly<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1 };
 /** g: ganztägige Termine auf- und zuklappen. */
 const ALL_DAY_KEY = "g";
+/** r: Kalender jetzt neu von Google laden. */
+const REFRESH_KEY = "r";
 /** Enter oder / springt ins Feld für den Musikwunsch. */
 const WISH_KEYS = new Set(["Enter", "/"]);
 /** So lange steht die Antwort auf einen Befehl in der Fußzeile. */
@@ -201,9 +204,11 @@ interface WeekGridProps {
   readonly allDayOpen: boolean;
   readonly onToggleAllDay: () => void;
   readonly scroll: HourScroll;
+  /** Klick auf einen Termin: alle Angaben zeigen. */
+  readonly onOpen: (entry: CalendarEntry) => void;
 }
 
-function WeekGrid({ view, colors, allDayOpen, onToggleAllDay, scroll }: WeekGridProps) {
+function WeekGrid({ view, colors, allDayOpen, onToggleAllDay, scroll, onOpen }: WeekGridProps) {
   const span = view.lastHour - view.firstHour;
   const position = (minute: number) => ((minute - view.firstHour * 60) / (span * 60)) * 100;
   const hours = Array.from({ length: span + 1 }, (_, index) => view.firstHour + index);
@@ -245,6 +250,7 @@ function WeekGrid({ view, colors, allDayOpen, onToggleAllDay, scroll }: WeekGrid
                 class={classes("balken", bar.entry.abgesagt && "abgesagt", bar.past && "vorbei", bar.continuesBefore && "davor", bar.continuesAfter && "danach")}
                 key={bar.entry.id}
                 title={describeEntry(bar.entry, null)}
+                onClick={() => onOpen(bar.entry)}
                 style={{ gridColumn: `${bar.first + 1} / ${bar.last + 2}`, gridRow: String(bar.row + 1), ...colorStyle(colors, bar.entry) }}
               >
                 {bar.entry.titel}
@@ -300,6 +306,7 @@ function WeekGrid({ view, colors, allDayOpen, onToggleAllDay, scroll }: WeekGrid
                         )}
                         key={`${block.entry.id}-${column}`}
                         title={describeEntry(block.entry, block.time)}
+                        onClick={() => onOpen(block.entry)}
                         style={{
                           // 2 px Luft nach unten und zur Seite: Aneinandergrenzende Termine bleiben getrennt.
                           top: `${position(block.startMinute)}%`,
@@ -320,6 +327,91 @@ function WeekGrid({ view, colors, allDayOpen, onToggleAllDay, scroll }: WeekGrid
             ))}
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+interface DetailsProps {
+  readonly entry: CalendarEntry;
+  readonly calendars: readonly CalendarInfo[];
+  readonly zone: string;
+  readonly onClose: () => void;
+}
+
+/** Alle Angaben eines Termins; schließt mit ×, Escape oder Klick daneben. Links nur als Text: Der Kiosk bleibt hier. */
+function EntryDetails({ entry, calendars, zone, onClose }: DetailsProps) {
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => closeButton.current?.focus(), []);
+  const calendar = calendars[entry.kalender];
+  const others = (entry.weitere ?? []).map((index) => calendars[index]?.name).filter((name): name is string => name !== undefined);
+  const status = [entry.abgesagt && "Abgelehnt", entry.serie === true && "Teil einer Serie"].filter(Boolean).join(" · ");
+  return (
+    <div class="details-hintergrund" onClick={onClose}>
+      <div
+        class="details"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="details-titel"
+        style={{ borderLeftColor: calendar?.farbe ?? "#3b5bdb" }}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <button ref={closeButton} type="button" class="details-zu" aria-label="Details schließen" title="Schließen (Esc)" onClick={onClose}>
+          ×
+        </button>
+        <h2 id="details-titel" class={classes(entry.abgesagt && "abgesagt")}>
+          {entry.titel}
+        </h2>
+        <dl>
+          <dt>Wann</dt>
+          <dd>{whenText(entry, zone)}</dd>
+          {entry.ort !== undefined && (
+            <>
+              <dt>Wo</dt>
+              <dd>{entry.ort}</dd>
+            </>
+          )}
+          {calendar !== undefined && (
+            <>
+              <dt>Kalender</dt>
+              <dd>
+                {calendar.name}
+                {others.length > 0 && <span class="leise"> · auch in {others.join(", ")}</span>}
+              </dd>
+            </>
+          )}
+          {status !== "" && (
+            <>
+              <dt>Status</dt>
+              <dd>{status}</dd>
+            </>
+          )}
+          {entry.link !== undefined && (
+            <>
+              <dt>Link</dt>
+              <dd class="link">{entry.link}</dd>
+            </>
+          )}
+          {entry.organisator !== undefined && (
+            <>
+              <dt>Eingeladen von</dt>
+              <dd>{entry.organisator}</dd>
+            </>
+          )}
+          {entry.teilnehmer !== undefined && entry.teilnehmer.length > 0 && (
+            <>
+              <dt>Teilnehmer</dt>
+              <dd>
+                <ul>
+                  {entry.teilnehmer.map((person) => (
+                    <li key={person.name}>{attendeeText(person)}</li>
+                  ))}
+                </ul>
+              </dd>
+            </>
+          )}
+        </dl>
+        {entry.beschreibung !== undefined && <p class="beschreibung">{entry.beschreibung}</p>}
       </div>
     </div>
   );
@@ -390,6 +482,9 @@ export function Monitor({
   // Ganztägiges erst auf Wunsch; nach 10 Minuten ohne Eingabe wieder zu.
   const [allDayOpen, setAllDayOpen] = useState(false);
   const [scrollReset, setScrollReset] = useState(0);
+  const [details, setDetails] = useState<CalendarEntry | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshBusy = useRef(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const answerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wishField = useRef<HTMLInputElement>(null);
@@ -415,17 +510,19 @@ export function Monitor({
   }, []);
 
   const loadCalendar = useCallback(
-    async (week: Day) => {
-      if (api === null) return;
+    async (week: Day, fresh = false): Promise<CalendarResponse | null> => {
+      if (api === null) return null;
       try {
-        const data = await api.calendar(week, addDays(week, 6));
-        if (shownMonday.current !== week) return;
+        const data = await api.calendar(week, addDays(week, 6), { fresh });
+        if (shownMonday.current !== week) return data;
         setCalendar({ monday: week, data });
         setCalendarProblem(null);
         if (data.zeitzone !== zone) setZone(data.zeitzone);
+        return data;
       } catch (error) {
         if (error instanceof UnauthorizedError) setAccessProblem(error.message);
         else setCalendarProblem(error instanceof ApiError ? error.message : "Kalender gerade nicht abrufbar.");
+        return null;
       }
     },
     [api, zone],
@@ -492,9 +589,36 @@ export function Monitor({
     idleTimer.current = setTimeout(() => {
       setOffset(0);
       setAllDayOpen(false);
+      setDetails(null);
       setScrollReset((count) => count + 1);
     }, IDLE_RETURN_MS);
   }, []);
+
+  /** „Aktualisieren“ (Knopf oben, Taste r): Der Pi lädt die Kalender sofort neu von Google. */
+  const refreshCalendar = useCallback(async () => {
+    if (refreshBusy.current) return;
+    refreshBusy.current = true;
+    setRefreshing(true);
+    noteInput();
+    const data = await loadCalendar(shownMonday.current, true);
+    refreshBusy.current = false;
+    setRefreshing(false);
+    if (data === null) {
+      showAnswer("Kalender gerade nicht abrufbar.", false);
+      return;
+    }
+    const stand = data.stand === null ? null : wallClock(Date.parse(data.stand), data.zeitzone);
+    const text = stand === null ? "Kalender aktualisiert." : `Kalender aktualisiert – Stand ${clockText(stand.hour, stand.minute)}.`;
+    showAnswer(data.fehler === undefined ? text : `${text} ${data.fehler}`, data.fehler === undefined);
+  }, [loadCalendar, noteInput, showAnswer]);
+
+  const openDetails = useCallback(
+    (entry: CalendarEntry) => {
+      setDetails(entry);
+      noteInput();
+    },
+    [noteInput],
+  );
 
   const navigate = useCallback(
     (change: number | "heute") => {
@@ -513,6 +637,14 @@ export function Monitor({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
+      // Offene Details: Escape schließt, sonst bleibt alles stehen.
+      if (details !== null) {
+        if (event.key === "Escape") {
+          setDetails(null);
+          event.preventDefault();
+        }
+        return;
+      }
       const target = event.target instanceof HTMLElement ? event.target : null;
       // Im Textfeld tippt man; Knöpfe bedienen Leertaste und Enter selbst.
       if (target?.closest("input, textarea")) {
@@ -526,6 +658,7 @@ export function Monitor({
       else if (TODAY_KEYS.has(event.key)) navigate("heute");
       else if (scrollHours !== undefined) scrollByHours.current(scrollHours);
       else if (event.key === ALL_DAY_KEY) toggleAllDay();
+      else if (event.key === REFRESH_KEY) void refreshCalendar();
       else if (event.key === " ") togglePause();
       else if (WISH_KEYS.has(event.key)) wishField.current?.focus();
       else return;
@@ -533,7 +666,7 @@ export function Monitor({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, togglePause, toggleAllDay]);
+  }, [navigate, togglePause, toggleAllDay, refreshCalendar, details]);
 
   // Der Mauszeiger verschwindet nach 3 Sekunden ohne Bewegung.
   useEffect(() => {
@@ -606,6 +739,9 @@ export function Monitor({
     calendarHint = `Kalender${stand === null ? "" : ` von ${clockText(stand.hour, stand.minute)}`} – ${current.fehler}`;
   }
 
+  const standWall = current?.stand == null ? null : wallClock(Date.parse(current.stand), zone);
+  const standText = standWall === null ? "" : clockText(standWall.hour, standWall.minute);
+
   // Schließen klappt nur, wenn die Seite allein im Fenster steht (Kiosk am Pi); sonst ein Hinweis.
   const closeWindow = () => {
     close();
@@ -626,7 +762,7 @@ export function Monitor({
     <main
       class={classes("monitor", cursor ? "zeiger" : "ohne-zeiger")}
       onClick={(event) => {
-        if (event.target instanceof HTMLElement && event.target.closest("button, input, form, a")) return;
+        if (event.target instanceof HTMLElement && event.target.closest("button, input, form, a, .termin, .balken, .details-hintergrund")) return;
         const area = scroll.ref.current;
         if (event.target === area && area !== null && event.offsetX >= area.clientWidth) return;
         if (event.clientX < window.innerWidth * EDGE_FRACTION) navigate(-1);
@@ -634,22 +770,40 @@ export function Monitor({
       }}
     >
       <header class="kopf">
-        <h1>
+        <h1 title={offset === 0 ? view.title : `${view.title} · ${offsetLabel(offset)}`}>
           {view.title}
           {offset !== 0 && <span class="abstand"> · {offsetLabel(offset)}</span>}
         </h1>
-        {calendarHint !== "" && <p class="hinweis">{calendarHint}</p>}
-        <p class="uhr">{clockText(wall.hour, wall.minute)}</p>
-        <button type="button" class="schliessen" aria-label="Monitor schließen" title="Monitor schließen (Alt+F4)" onClick={closeWindow}>
-          ×
+        <button
+          type="button"
+          class="aktualisieren"
+          disabled={refreshing}
+          title={`Kalender jetzt neu von Google laden (Taste r)${standText === "" ? "" : ` – Stand ${standText}`}`}
+          onClick={() => void refreshCalendar()}
+        >
+          {refreshing ? "Lädt …" : "↻ Aktualisieren"}
         </button>
+        <div class="rechts">
+          {calendarHint !== "" && <p class="hinweis">{calendarHint}</p>}
+          <p class="uhr">{clockText(wall.hour, wall.minute)}</p>
+          <button type="button" class="schliessen" aria-label="Monitor schließen" title="Monitor schließen (Alt+F4)" onClick={closeWindow}>
+            ×
+          </button>
+        </div>
       </header>
 
       <section class="kachel kalender" aria-label="Kalender">
         {(calendars.length > 1 || hidden.size > 0) && (
           <Legend calendars={calendars} keys={keys} hidden={hidden} onToggle={toggleCalendar} onShowAll={showAllCalendars} />
         )}
-        <WeekGrid view={view} colors={current?.kalender ?? []} allDayOpen={allDayOpen} onToggleAllDay={toggleAllDay} scroll={scroll} />
+        <WeekGrid
+          view={view}
+          colors={current?.kalender ?? []}
+          allDayOpen={allDayOpen}
+          onToggleAllDay={toggleAllDay}
+          scroll={scroll}
+          onOpen={openDetails}
+        />
         {current !== null && !current.erreichbar && <p class="leer">{current.fehler ?? "Keine Termine verfügbar."}</p>}
         {current?.erreichbar === true && calendars.length > 0 && hidden.size === calendars.length && (
           <p class="leer">Alle Kalender sind ausgeblendet.</p>
@@ -684,6 +838,8 @@ export function Monitor({
           </button>
         </div>
       </footer>
+
+      {details !== null && <EntryDetails entry={details} calendars={calendars} zone={zone} onClose={() => setDetails(null)} />}
 
       <div class="rand links" aria-hidden="true">
         ‹

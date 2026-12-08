@@ -71,6 +71,8 @@ describe("visibleEntries", () => {
       ["Stunden", 2],
       ["Treffen", 2],
     ]);
+    // Der ursprüngliche Kalender steht danach unter „weitere“ (für die Detailansicht).
+    expect(shown.find((item) => item.titel === "Treffen")?.weitere).toEqual([0, 1]);
     expect(visibleEntries(entries, new Set([0, 2])).map((item) => [item.titel, item.kalender])).toEqual([
       ["Geburtstag", 1],
       ["Treffen", 1],

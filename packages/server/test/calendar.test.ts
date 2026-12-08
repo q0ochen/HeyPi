@@ -338,9 +338,84 @@ describe("Kalender aus mehreren Dateien", () => {
         abgesagt: true,
         kalender: 0,
         weitere: [1],
+        teilnehmer: [{ name: "florian@example.org", antwort: "nein" }],
       },
     ]);
     expect(response.fehler).toBeUndefined();
+  });
+
+  it("lädt alle 10 Minuten neu – gezählt ab Beginn des Abrufs, auch wenn der Monitor Sekunden zu früh fragt", async () => {
+    let now = 0;
+    let loads = 0;
+    const subject = calendar(
+      async (location) => {
+        loads += 1;
+        now += 3_000; // Abruf dauert 3 Sekunden
+        return location === GOOGLE ? main : second;
+      },
+      () => now,
+    );
+    await subject.events("2026-12-07", "2026-12-14");
+    expect(loads).toBe(2);
+    // Der Monitor fragt alle 5 Minuten: nach 10 Minuten (ab seiner ersten Frage) wird neu geladen, nicht erst nach 15.
+    now = 5 * 60_000;
+    await subject.events("2026-12-07", "2026-12-14");
+    expect(loads).toBe(2);
+    now = 10 * 60_000 - 50;
+    await subject.events("2026-12-07", "2026-12-14");
+    expect(loads).toBe(4);
+  });
+
+  it("lädt auf Wunsch sofort neu, aber höchstens alle 30 Sekunden", async () => {
+    let now = 0;
+    let loads = 0;
+    const subject = calendar(
+      async (location) => {
+        loads += 1;
+        return location === GOOGLE ? main : second;
+      },
+      () => now,
+    );
+    await subject.events("2026-12-07", "2026-12-14");
+    now += 20_000;
+    await subject.events("2026-12-07", "2026-12-14", { fresh: true });
+    expect(loads).toBe(2);
+    now += 15_000;
+    await subject.events("2026-12-07", "2026-12-14", { fresh: true });
+    expect(loads).toBe(4);
+  });
+
+  it("liefert Beschreibung (ohne HTML), Link, Einladende, Teilnehmer und Serie für die Detailansicht", async () => {
+    const detailed = ics(
+      "Details",
+      vevent(
+        "UID:details@example.org",
+        "SUMMARY:Fachkonferenz",
+        "DTSTART;TZID=Europe/Berlin:20261209T140000",
+        "DTEND;TZID=Europe/Berlin:20261209T153000",
+        "DESCRIPTION:<b>Tagesordnung</b><br>1. Noten &amp; Zeugnisse<ul><li>Physik</li><li>Mathe</li></ul><script>alert(1)</script>Ende",
+        "URL:https://example.org/konferenz",
+        "ORGANIZER;CN=Schulleitung:mailto:leitung@example.org",
+        "ATTENDEE;CN=Florian;PARTSTAT=ACCEPTED:mailto:florian@example.org",
+        "ATTENDEE;PARTSTAT=TENTATIVE:mailto:kollegin@example.org",
+        "ATTENDEE;CN=Herr Schmidt;PARTSTAT=NEEDS-ACTION:mailto:schmidt@example.org",
+        "RRULE:FREQ=WEEKLY;COUNT=3",
+      ),
+    );
+    const response = await calendar(async () => detailed, () => 0, ["/kalender/details.ics"]).events("2026-12-07", "2026-12-14");
+    expect(response.termine).toHaveLength(1);
+    expect(response.termine[0]).toMatchObject({
+      titel: "Fachkonferenz",
+      beschreibung: "Tagesordnung\n1. Noten & Zeugnisse\n• Physik\n• Mathe\nEnde",
+      link: "https://example.org/konferenz",
+      organisator: "Schulleitung",
+      teilnehmer: [
+        { name: "Florian", antwort: "ja" },
+        { name: "kollegin@example.org", antwort: "vielleicht" },
+        { name: "Herr Schmidt", antwort: "offen" },
+      ],
+      serie: true,
+    });
   });
 
   it("holt nur bei Bedarf und nie zweimal gleichzeitig", async () => {

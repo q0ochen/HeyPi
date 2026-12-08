@@ -49,7 +49,9 @@ export function visibleEntries(entries: readonly CalendarEntry[], hidden: Readon
       continue;
     }
     const other = entry.weitere?.find((index) => !hidden.has(index));
-    if (other !== undefined) result.push({ ...entry, kalender: other });
+    if (other !== undefined) {
+      result.push({ ...entry, kalender: other, weitere: [entry.kalender, ...(entry.weitere ?? []).filter((index) => index !== other)] });
+    }
   }
   return result;
 }
