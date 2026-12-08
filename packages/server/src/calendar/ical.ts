@@ -288,26 +288,36 @@ function entryKey(occurrence: Occurrence): string {
   return `${occurrence.uid}|${occurrence.allDay ? occurrence.startDay : occurrence.start}`;
 }
 
-/** Zusammenführen: gleicher Termin (UID) mit gleichem Beginn nur einmal, der zuerst eingetragene Kalender gewinnt. */
+/**
+ * Zusammenführen: gleicher Termin (UID) mit gleichem Beginn nur einmal, der zuerst eingetragene Kalender gewinnt.
+ * Die anderen Kalender stehen in `weitere`, damit der Termin sichtbar bleibt, wenn nur der erste ausgeblendet ist.
+ */
 export function toEntries(perCalendar: readonly (readonly Occurrence[])[]): CalendarEntry[] {
-  const entries = new Map<string, CalendarEntry>();
+  const entries = new Map<string, { readonly entry: CalendarEntry; readonly more: number[] }>();
   perCalendar.forEach((occurrences, calendar) => {
     for (const occurrence of occurrences) {
       const key = entryKey(occurrence);
-      if (entries.has(key)) continue;
+      const known = entries.get(key);
+      if (known !== undefined) {
+        if (known.entry.kalender !== calendar && !known.more.includes(calendar)) known.more.push(calendar);
+        continue;
+      }
       entries.set(key, {
-        id: createHash("sha256").update(key).digest("base64url").slice(0, 16),
-        titel: occurrence.title,
-        ...(occurrence.location === null ? {} : { ort: occurrence.location }),
-        beginn: occurrence.allDay ? (occurrence.startDay as Day) : new Date(occurrence.start).toISOString(),
-        ende: occurrence.allDay ? (occurrence.endDay as Day) : new Date(occurrence.end).toISOString(),
-        ganztags: occurrence.allDay,
-        abgesagt: occurrence.declined,
-        kalender: calendar,
+        entry: {
+          id: createHash("sha256").update(key).digest("base64url").slice(0, 16),
+          titel: occurrence.title,
+          ...(occurrence.location === null ? {} : { ort: occurrence.location }),
+          beginn: occurrence.allDay ? (occurrence.startDay as Day) : new Date(occurrence.start).toISOString(),
+          ende: occurrence.allDay ? (occurrence.endDay as Day) : new Date(occurrence.end).toISOString(),
+          ganztags: occurrence.allDay,
+          abgesagt: occurrence.declined,
+          kalender: calendar,
+        },
+        more: [],
       });
     }
   });
-  return [...entries.values()].sort(
+  return [...entries.values()].map(({ entry, more }) => (more.length === 0 ? entry : { ...entry, weitere: more })).sort(
     (a, b) => Number(b.ganztags) - Number(a.ganztags) || a.beginn.localeCompare(b.beginn) || a.titel.localeCompare(b.titel, "de"),
   );
 }

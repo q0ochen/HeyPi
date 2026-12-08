@@ -109,6 +109,12 @@ describe("Wochenansicht", () => {
     expect([view.firstHour, view.lastHour]).toEqual([5, 23]);
   });
 
+  it("zeigt auf Wunsch den ganzen Tag (zum Scrollen am Monitor)", () => {
+    const view = buildWeek(MONDAY, [timed("Konzert", "2026-12-12T20:00:00", "2026-12-12T22:15:00")], ZONE, NOW, { fullDay: true });
+    expect([view.firstHour, view.lastHour]).toEqual([0, 24]);
+    expect(view.timed[0]).toMatchObject({ startMinute: 20 * 60, endMinute: 22 * 60 + 15 });
+  });
+
   it("teilt Termine über Mitternacht auf zwei Tage", () => {
     const view = buildWeek(MONDAY, [timed("Nachtfahrt", "2026-12-11T22:00:00", "2026-12-12T02:00:00")], ZONE, NOW);
     expect(view.timed.map((block) => [block.column, block.startMinute, block.endMinute, block.continuesBefore, block.continuesAfter])).toEqual([

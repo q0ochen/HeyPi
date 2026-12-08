@@ -23,6 +23,11 @@ export interface CalendarEntry {
   readonly abgesagt: boolean;
   /** Index in `kalender`. */
   readonly kalender: number;
+  /**
+   * Weitere Kalender (Indizes), in denen derselbe Termin steht; fehlt, wenn es keine gibt.
+   * Ist `kalender` ausgeblendet, zeigt der Monitor den Termin im ersten sichtbaren davon.
+   */
+  readonly weitere?: readonly number[];
 }
 
 export interface CalendarResponse {

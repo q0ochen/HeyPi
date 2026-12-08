@@ -35,7 +35,6 @@ test("zeigt die Woche mit Terminen, Uhr und laufender Musik", async ({ page, req
   await expect(page.locator(".termin", { hasText: "Mathe 9a · KW 50" })).toBeVisible();
   await expect(page.locator(".termin", { hasText: "Teamsitzung · KW 50" })).toBeVisible();
   await expect(page.locator(".termin.abgesagt")).toContainText("Elternabend · KW 50");
-  await expect(page.locator(".balken")).toHaveText("Klassenfahrt · KW 50");
   await expect(page.locator(".jetzt")).toHaveCount(1);
   await expect(page.locator(".musik")).toHaveText("Läuft gerade: Bohemian Rhapsody – Queen");
   expect(errors).toEqual([]);
@@ -73,6 +72,106 @@ test("blendet den Mauszeiger nach drei Sekunden aus", async ({ page }) => {
   await expect(monitor).toHaveClass(/(^| )zeiger( |$)/);
   await page.clock.fastForward(3_100);
   await expect(monitor).toHaveClass(/ohne-zeiger/);
+});
+
+test("klappt ganztägige Termine erst auf Wunsch auf", async ({ page }) => {
+  await page.goto(`/monitor#token=${E2E_MONITOR_TOKEN}`);
+  const closed = page.locator(".ganztags-zu");
+  const bars = page.locator(".balken");
+  await expect(closed).toHaveText("▸ 1 ganztägiger Termin");
+  await expect(bars).toHaveCount(0);
+  await closed.click();
+  await expect(bars).toHaveText("Klassenfahrt · KW 50");
+  await page.getByRole("button", { name: "Ganztägige Termine ausblenden" }).click();
+  await expect(bars).toHaveCount(0);
+  await page.keyboard.press("g");
+  await expect(bars).toHaveCount(1);
+  // Nach 10 Minuten ohne Eingabe wieder zu.
+  await page.clock.fastForward("10:01");
+  await expect(bars).toHaveCount(0);
+  await expect(closed).toBeVisible();
+});
+
+test("zeigt acht Stunden, die Uhrzeit bestimmt das Fenster, scrollen geht", async ({ page }) => {
+  await page.goto(`/monitor#token=${E2E_MONITOR_TOKEN}`);
+  const area = page.locator(".verlauf");
+  await expect(page.locator(".termin").first()).toBeAttached();
+  // Ganzer Tag (24 Stunden), davon 8 sichtbar.
+  expect(await area.evaluate((element) => element.scrollHeight / element.clientHeight)).toBeCloseTo(3, 1);
+  const topHour = () => area.evaluate((element) => (element.scrollTop / element.scrollHeight) * 24);
+  // 16:25 Uhr: oben 14:25 Uhr – 2 Stunden zurück, 6 voraus; die Jetzt-Linie steht bei einem Viertel.
+  await expect.poll(topHour).toBeCloseTo(14 + 25 / 60, 1);
+  const box = await area.boundingBox();
+  const now = await page.locator(".jetzt").boundingBox();
+  expect(box).not.toBeNull();
+  expect(now).not.toBeNull();
+  if (box !== null && now !== null) expect((now.y - box.y) / box.height).toBeCloseTo(0.25, 1);
+
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(topHour).toBeCloseTo(13 + 25 / 60, 1);
+  await page.mouse.move(800, 500);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(topHour).not.toBeCloseTo(13 + 25 / 60, 1);
+  // Nach 10 Minuten ohne Eingabe wieder nach der Uhrzeit (jetzt 16:35 Uhr).
+  await page.clock.fastForward("10:01");
+  await expect.poll(topHour).toBeCloseTo(14 + 35 / 60, 1);
+});
+
+test("blendet Kalender über die Legende aus und merkt sich das", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto(`/monitor#token=${E2E_MONITOR_TOKEN}`);
+  await page.keyboard.press("g");
+  const legend = page.getByRole("group", { name: "Kalender ein- und ausblenden" });
+  const own = legend.getByRole("button", { name: "Florian", exact: true });
+  const school = legend.getByRole("button", { name: "Schule", exact: true });
+  const showAll = legend.getByRole("button", { name: "Alle zeigen" });
+  const team = page.locator(".termin", { hasText: "Teamsitzung · KW 50" });
+  await expect(own).toHaveAttribute("aria-pressed", "true");
+  await expect(showAll).toHaveCount(0);
+  await expect(team).toHaveCSS("background-color", "rgb(59, 91, 219)");
+
+  // Schule aus: Unterricht und Klassenfahrt verschwinden, die Teamsitzung bleibt.
+  await school.click();
+  await expect(school).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".termin", { hasText: "Mathe 9a" })).toHaveCount(0);
+  await expect(page.locator(".balken")).toHaveCount(0);
+  await expect(team).toBeVisible();
+
+  // Florian aus, Schule wieder an: Die Teamsitzung steht auch im Kalender Schule und bleibt – in dessen Farbe.
+  await own.click();
+  await school.click();
+  await expect(page.locator(".termin", { hasText: "Training" })).toHaveCount(0);
+  await expect(page.locator(".termin", { hasText: "Mathe 9a · KW 50" })).toBeVisible();
+  await expect(team).toHaveCSS("background-color", "rgb(11, 114, 133)");
+
+  // Beide aus; die Auswahl übersteht das Neuladen.
+  await school.click();
+  await expect(page.locator(".leer")).toHaveText("Alle Kalender sind ausgeblendet.");
+  await page.reload();
+  await expect(page.locator(".leer")).toHaveText("Alle Kalender sind ausgeblendet.");
+  await expect(own).toHaveAttribute("aria-pressed", "false");
+
+  await showAll.click();
+  await expect(team).toHaveCSS("background-color", "rgb(59, 91, 219)");
+  await expect(page.locator(".termin", { hasText: "Mathe 9a · KW 50" })).toBeVisible();
+  await expect(showAll).toHaveCount(0);
+  await expect(page.locator(".leer")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("schließt das Fenster über den Knopf oben rechts", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.close = () => {
+      document.documentElement.dataset.geschlossen = "ja";
+    };
+  });
+  await page.goto(`/monitor#token=${E2E_MONITOR_TOKEN}`);
+  await page.getByRole("button", { name: "Monitor schließen" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-geschlossen", "ja");
+  await expect(page.locator(".kopf h1")).toHaveText(CURRENT);
+  // Bleibt das Fenster offen (normales Browserfenster), kommt ein Hinweis.
+  await page.clock.fastForward(600);
+  await expect(page.locator(".musik")).toHaveText("Schließen geht hier nicht – Alt+F4 schließt das Fenster.");
 });
 
 test("braucht einen Schlüssel", async ({ page }) => {

@@ -1,6 +1,8 @@
 import { addDays, dayAt, mondayOf, wallClock, type CalendarEntry, type CalendarInfo, type CalendarResponse, type Day } from "@heypi/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { RefObject } from "preact";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, createApi, UnauthorizedError, type HeyPiApi, type StatusResponse } from "../api";
+import { calendarKeys, hiddenIndices, loadHidden, saveHidden, visibleEntries } from "./legend";
 import { buildWeek, clockText, type WeekView } from "./week";
 
 export interface MonitorProps {
@@ -8,6 +10,8 @@ export interface MonitorProps {
   readonly createApi?: (token: string) => HeyPiApi;
   /** Lädt die Seite neu, wenn auf dem Pi eine neue Fassung läuft. */
   readonly reload?: () => void;
+  /** Schließt das Fenster; im Kiosk am Pi endet damit Chromium. */
+  readonly close?: () => void;
 }
 
 const CALENDAR_REFRESH_MS = 5 * 60_000;
@@ -16,17 +20,30 @@ const IDLE_RETURN_MS = 10 * 60_000;
 const CURSOR_HIDE_MS = 3_000;
 /** Ein Klick in die äußeren 8 % links oder rechts blättert. */
 const EDGE_FRACTION = 0.08;
-/** Unter dieser Dauer passt nur eine Zeile in den Termin. */
-const SHORT_MINUTES = 50;
+/** So viele Stunden zeigt das Raster auf einmal; darin scrollt man. */
+const VISIBLE_HOURS = 8;
+/** Ohne eigenes Scrollen steht jetzt so viele Stunden unter dem oberen Rand: 2 Stunden zurück, 6 voraus. */
+const HOURS_BEFORE_NOW = 2;
+/** Zwei Zeilen (Zeit, Titel) brauchen etwa so viel Höhe (in der Schriftgröße des Monitors). */
+const TWO_LINES_EM = 2.6;
+/** Bis die Höhe gemessen ist: Unter dieser Dauer passt nur eine Zeile in den Termin. */
+const DEFAULT_SHORT_MINUTES = 50;
 const MIN_VISIBLE_MINUTES = 30;
 
 const NEXT_KEYS = new Set(["ArrowRight", "PageDown", "n", "j"]);
 const PREVIOUS_KEYS = new Set(["ArrowLeft", "PageUp", "p", "k"]);
 const TODAY_KEYS = new Set(["t", "Home"]);
+/** Pfeil hoch/runter: eine Stunde scrollen. */
+const SCROLL_KEYS: Readonly<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1 };
+/** g: ganztägige Termine auf- und zuklappen. */
+const ALL_DAY_KEY = "g";
 /** Enter oder / springt ins Feld für den Musikwunsch. */
 const WISH_KEYS = new Set(["Enter", "/"]);
 /** So lange steht die Antwort auf einen Befehl in der Fußzeile. */
 const ANSWER_MS = 8_000;
+/** Ist das Fenster danach noch da, ging Schließen nicht (normales Browserfenster). */
+const CLOSE_CHECK_MS = 500;
+const NO_CALENDARS: readonly CalendarInfo[] = [];
 
 function classes(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(" ");
@@ -60,14 +77,142 @@ function musicLine(status: StatusResponse | null, problem: string | null): { tex
   return { text: "", quiet: false };
 }
 
-function WeekGrid({ view, colors }: { readonly view: WeekView; readonly colors: readonly CalendarInfo[] }) {
-  const span = (view.lastHour - view.firstHour) * 60;
-  const position = (minute: number) => ((minute - view.firstHour * 60) / span) * 100;
-  const hours = Array.from({ length: view.lastHour - view.firstHour + 1 }, (_, index) => view.firstHour + index);
+interface HourScroll {
+  readonly ref: RefObject<HTMLDivElement>;
+  readonly weekRef: RefObject<HTMLDivElement>;
+  readonly onScroll: () => void;
+  /** Mausrad oder Leiste: Was danach scrollt, hat der Mensch gescrollt. */
+  readonly onWheel: () => void;
+  readonly onPointerDown: () => void;
+  /** Um so viele Stunden weiter (positiv) oder zurück scrollen. */
+  readonly byHours: (hours: number) => void;
+  /** Kürzere Termine bekommen nur eine Zeile (Zeit und Titel nebeneinander). */
+  readonly shortMinutes: number;
+  /** Oberer Rand des sichtbaren Fensters in Minuten seit Mitternacht (null: noch nicht gemessen). */
+  readonly topMinute: number | null;
+  readonly pxPerMinute: number;
+}
+
+/**
+ * Stundenraster zum Scrollen: Sichtbar sind VISIBLE_HOURS Stunden. Ohne eigenes Scrollen bestimmt die Uhrzeit das
+ * Fenster (oben steht `startHour`, es wandert mit). Wer selbst scrollt, behält seine Stunde, bis `resetKey` wechselt.
+ */
+function useHourScroll(firstHour: number, lastHour: number, startHour: number, resetKey: number, onUserScroll: () => void): HourScroll {
+  const ref = useRef<HTMLDivElement>(null);
+  const weekRef = useRef<HTMLDivElement>(null);
+  const userHour = useRef<number | null>(null);
+  // Nur Scrollen kurz nach Mausrad, Leiste oder Pfeiltaste zählt als eigenes Scrollen – nicht das Nachführen nach
+  // der Uhrzeit oder Anpassungen des Browsers.
+  const gestureUntil = useRef(0);
+  const dragging = useRef(false);
+  const [shortMinutes, setShortMinutes] = useState(DEFAULT_SHORT_MINUTES);
+  const [pxPerMinute, setPxPerMinute] = useState(0);
+  const [topMinute, setTopMinute] = useState<number | null>(null);
+  const span = Math.max(1, lastHour - firstHour);
+  const range = useRef({ firstHour, span, startHour });
+  range.current = { firstHour, span, startHour };
+
+  /** Merkt sich, welche Minute oben steht – angeschnittene Termine rücken ihre Schrift ins Sichtbare. */
+  const measureTop = useCallback(() => {
+    const element = ref.current;
+    if (element === null || element.scrollHeight === 0) return;
+    const { firstHour: first, span: hours } = range.current;
+    const minute = Math.round((first + (element.scrollTop / element.scrollHeight) * hours) * 60);
+    setTopMinute((before) => (before === minute ? before : minute));
+  }, []);
+
+  const apply = useCallback(() => {
+    const element = ref.current;
+    if (element === null) return;
+    const { firstHour: first, span: hours, startHour: start } = range.current;
+    const latest = Math.max(first, first + hours - VISIBLE_HOURS);
+    const hour = Math.min(Math.max(userHour.current ?? start, first), latest);
+    const top = Math.round(((hour - first) / hours) * element.scrollHeight);
+    if (Math.abs(element.scrollTop - top) > 1) element.scrollTop = top;
+    measureTop();
+  }, [measureTop]);
+
+  const markGesture = useCallback((ms = 1_500) => {
+    gestureUntil.current = Date.now() + ms;
+  }, []);
+
+  useEffect(() => {
+    const onUp = () => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      markGesture(500);
+    };
+    window.addEventListener("pointerup", onUp);
+    return () => window.removeEventListener("pointerup", onUp);
+  }, [markGesture]);
+
+  useLayoutEffect(() => {
+    userHour.current = null;
+  }, [resetKey]);
+  useLayoutEffect(apply, [apply, firstHour, lastHour, startHour, resetKey]);
+
+  // Bei neuer Größe (Fenster, Ganztägiges auf- oder zugeklappt) bleibt dieselbe Stunde oben. Dazu: Breite der
+  // Scrollleiste für die Spalten darüber und ab wann ein Termin nur noch eine Zeile hat.
+  useEffect(() => {
+    const element = ref.current;
+    if (element === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      apply();
+      weekRef.current?.style.setProperty("--leiste", `${element.offsetWidth - element.clientWidth}px`);
+      const perMinute = element.clientHeight / (VISIBLE_HOURS * 60);
+      const fontPx = Number.parseFloat(getComputedStyle(element).fontSize) || 16;
+      setPxPerMinute(perMinute);
+      if (perMinute > 0) setShortMinutes(Math.ceil((TWO_LINES_EM * fontPx) / perMinute));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [apply]);
+
+  const onScroll = useCallback(() => {
+    const element = ref.current;
+    if (element === null) return;
+    measureTop();
+    if (!dragging.current && Date.now() > gestureUntil.current) return;
+    const { firstHour: first, span: hours } = range.current;
+    userHour.current = first + (element.scrollTop / element.scrollHeight) * hours;
+    onUserScroll();
+  }, [measureTop, onUserScroll]);
+
+  const onWheel = useCallback(() => markGesture(), [markGesture]);
+  const onPointerDown = useCallback(() => {
+    dragging.current = true;
+  }, []);
+
+  const byHours = useCallback(
+    (hours: number) => {
+      const element = ref.current;
+      if (element === null) return;
+      markGesture();
+      element.scrollBy({ top: (hours / range.current.span) * element.scrollHeight });
+    },
+    [markGesture],
+  );
+
+  return { ref, weekRef, onScroll, onWheel, onPointerDown, byHours, shortMinutes, topMinute, pxPerMinute };
+}
+
+interface WeekGridProps {
+  readonly view: WeekView;
+  readonly colors: readonly CalendarInfo[];
+  readonly allDayOpen: boolean;
+  readonly onToggleAllDay: () => void;
+  readonly scroll: HourScroll;
+}
+
+function WeekGrid({ view, colors, allDayOpen, onToggleAllDay, scroll }: WeekGridProps) {
+  const span = view.lastHour - view.firstHour;
+  const position = (minute: number) => ((minute - view.firstHour * 60) / (span * 60)) * 100;
+  const hours = Array.from({ length: span + 1 }, (_, index) => view.firstHour + index);
   const showNow = view.now !== null && view.now.minute >= view.firstHour * 60 && view.now.minute <= view.lastHour * 60;
+  const allDayCount = view.allDay.length;
 
   return (
-    <div class="woche">
+    <div class="woche" ref={scroll.weekRef}>
       <div class="ecke" />
       {view.days.map((day) => (
         <div class={classes("tag", day.today && "heute", day.past && "vergangen")} key={day.day}>
@@ -75,75 +220,155 @@ function WeekGrid({ view, colors }: { readonly view: WeekView; readonly colors: 
         </div>
       ))}
 
-      <div class="ganztags-achse" />
-      <div class="ganztags">
-        {view.allDay.map((bar) => (
-          <div
-            class={classes("balken", bar.entry.abgesagt && "abgesagt", bar.past && "vorbei", bar.continuesBefore && "davor", bar.continuesAfter && "danach")}
-            key={bar.entry.id}
-            title={describeEntry(bar.entry, null)}
-            style={{ gridColumn: `${bar.first + 1} / ${bar.last + 2}`, gridRow: String(bar.row + 1), ...colorStyle(colors, bar.entry) }}
-          >
-            {bar.entry.titel}
+      {allDayCount > 0 && !allDayOpen ? (
+        <button type="button" class="ganztags-zu" aria-expanded="false" title="Ganztägige Termine zeigen (Taste g)" onClick={onToggleAllDay}>
+          ▸ {allDayCount === 1 ? "1 ganztägiger Termin" : `${allDayCount} ganztägige Termine`}
+        </button>
+      ) : (
+        <>
+          <div class="ganztags-achse">
+            {allDayCount > 0 && (
+              <button
+                type="button"
+                class="ganztags-auf"
+                aria-expanded="true"
+                aria-label="Ganztägige Termine ausblenden"
+                title="Ganztägige Termine ausblenden (Taste g)"
+                onClick={onToggleAllDay}
+              >
+                ▾
+              </button>
+            )}
           </div>
-        ))}
-      </div>
+          <div class="ganztags">
+            {view.allDay.map((bar) => (
+              <div
+                class={classes("balken", bar.entry.abgesagt && "abgesagt", bar.past && "vorbei", bar.continuesBefore && "davor", bar.continuesAfter && "danach")}
+                key={bar.entry.id}
+                title={describeEntry(bar.entry, null)}
+                style={{ gridColumn: `${bar.first + 1} / ${bar.last + 2}`, gridRow: String(bar.row + 1), ...colorStyle(colors, bar.entry) }}
+              >
+                {bar.entry.titel}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
-      <div class="achse" aria-hidden="true">
-        {hours.slice(0, -1).map((hour) => (
-          <span class="stunde" key={hour} style={{ top: `${position(hour * 60)}%` }}>
-            {hour}:00
-          </span>
-        ))}
-      </div>
-      <div class="raster">
-        {hours.map((hour) => (
-          <div class="linie" key={hour} style={{ top: `${position(hour * 60)}%` }} />
-        ))}
-        {view.days.map((day, column) => (
-          <div
-            class={classes("spalte", day.today && "heute", day.past && "vergangen")}
-            key={day.day}
-            style={{ left: `${(column / 7) * 100}%`, width: `${100 / 7}%` }}
-          >
-            {view.timed
-              .filter((block) => block.column === column)
-              .map((block) => {
-                const visibleEnd = Math.max(block.endMinute, block.startMinute + MIN_VISIBLE_MINUTES);
-                const short = block.endMinute - block.startMinute < SHORT_MINUTES;
-                return (
-                  <div
-                    class={classes(
-                      "termin",
-                      short && "kurz",
-                      block.lanes > 1 && "schmal",
-                      block.entry.abgesagt && "abgesagt",
-                      block.past && "vorbei",
-                    )}
-                    key={`${block.entry.id}-${column}`}
-                    title={describeEntry(block.entry, block.time)}
-                    style={{
-                      top: `${position(block.startMinute)}%`,
-                      height: `${position(Math.min(visibleEnd, view.lastHour * 60)) - position(block.startMinute)}%`,
-                      left: `${(block.lane / block.lanes) * 100}%`,
-                      width: `${100 / block.lanes}%`,
-                      ...colorStyle(colors, block.entry),
-                    }}
-                  >
-                    <span class="zeit">{block.time}</span> <span class="titel">{block.entry.titel}</span>
-                    {!short && block.entry.ort !== undefined && <span class="ort">{block.entry.ort}</span>}
-                  </div>
-                );
-              })}
-            {showNow && view.now?.column === column && <div class="jetzt" style={{ top: `${position(view.now.minute)}%` }} />}
+      <div class="verlauf" ref={scroll.ref} onScroll={scroll.onScroll} onWheel={scroll.onWheel} onPointerDown={scroll.onPointerDown}>
+        <div class="verlauf-inhalt" style={{ height: `${Math.max(1, span / VISIBLE_HOURS) * 100}%` }}>
+          <div class="achse" aria-hidden="true">
+            {hours.slice(0, -1).map((hour) => (
+              <span class="stunde" key={hour} style={{ top: `${position(hour * 60)}%` }}>
+                {hour}:00
+              </span>
+            ))}
           </div>
-        ))}
+          <div class="raster">
+            {hours.map((hour) => (
+              <div class="linie" key={hour} style={{ top: `${position(hour * 60)}%` }} />
+            ))}
+            {hours.slice(0, -1).map((hour) => (
+              <div class="linie halb" key={`${hour}-30`} style={{ top: `${position(hour * 60 + 30)}%` }} />
+            ))}
+            {view.days.map((day, column) => (
+              <div
+                class={classes("spalte", day.today && "heute", day.past && "vergangen")}
+                key={day.day}
+                style={{ left: `${(column / 7) * 100}%`, width: `${100 / 7}%` }}
+              >
+                {view.timed
+                  .filter((block) => block.column === column)
+                  .map((block) => {
+                    const visibleEnd = Math.max(block.endMinute, block.startMinute + MIN_VISIBLE_MINUTES);
+                    // Oben angeschnitten: Zeit und Titel rücken an den sichtbaren Rand.
+                    const top = scroll.topMinute;
+                    const cut = top !== null && block.startMinute < top && visibleEnd > top ? top - block.startMinute : 0;
+                    const short = visibleEnd - block.startMinute - cut < scroll.shortMinutes;
+                    return (
+                      <div
+                        class={classes(
+                          "termin",
+                          short && "kurz",
+                          block.lanes > 1 && "schmal",
+                          block.lanes > 2 && "sehr-schmal",
+                          block.entry.abgesagt && "abgesagt",
+                          block.past && "vorbei",
+                        )}
+                        key={`${block.entry.id}-${column}`}
+                        title={describeEntry(block.entry, block.time)}
+                        style={{
+                          top: `${position(block.startMinute)}%`,
+                          height: `${position(Math.min(visibleEnd, view.lastHour * 60)) - position(block.startMinute)}%`,
+                          left: `${(block.lane / block.lanes) * 100}%`,
+                          width: `${100 / block.lanes}%`,
+                          ...(cut > 0 && scroll.pxPerMinute > 0 ? { paddingTop: `calc(0.12em + ${Math.round(cut * scroll.pxPerMinute)}px)` } : {}),
+                          ...colorStyle(colors, block.entry),
+                        }}
+                      >
+                        <span class="zeit">{block.time}</span> <span class="titel">{block.entry.titel}</span>
+                        {!short && block.entry.ort !== undefined && <span class="ort">{block.entry.ort}</span>}
+                      </div>
+                    );
+                  })}
+                {showNow && view.now?.column === column && <div class="jetzt" style={{ top: `${position(view.now.minute)}%` }} />}
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
 }
 
-export function Monitor({ token, createApi: makeApi = createApi, reload = () => location.reload() }: MonitorProps) {
+interface LegendProps {
+  readonly calendars: readonly CalendarInfo[];
+  readonly keys: readonly string[];
+  readonly hidden: ReadonlySet<number>;
+  readonly onToggle: (key: string) => void;
+  readonly onShowAll: () => void;
+}
+
+/** Legende: Farbe und Name je Kalender; ein Klick blendet den Kalender aus oder wieder ein. */
+function Legend({ calendars, keys, hidden, onToggle, onShowAll }: LegendProps) {
+  return (
+    <div class="legende" role="group" aria-label="Kalender ein- und ausblenden">
+      {calendars.map((info, index) => {
+        const off = hidden.has(index);
+        const key = keys[index] ?? info.name;
+        return (
+          <button
+            type="button"
+            class={classes("eintrag", off && "aus")}
+            key={key}
+            aria-pressed={off ? "false" : "true"}
+            title={off ? `${info.name} einblenden` : `${info.name} ausblenden`}
+            onClick={() => onToggle(key)}
+          >
+            <span
+              class="farbe"
+              aria-hidden="true"
+              style={off ? { borderColor: info.farbe } : { backgroundColor: info.farbe, borderColor: info.farbe }}
+            />
+            {info.name}
+          </button>
+        );
+      })}
+      {hidden.size > 0 && (
+        <button type="button" class="alle" onClick={onShowAll}>
+          Alle zeigen
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function Monitor({
+  token,
+  createApi: makeApi = createApi,
+  reload = () => location.reload(),
+  close = () => window.close(),
+}: MonitorProps) {
   const api = useMemo(() => (token === null ? null : makeApi(token)), [token, makeApi]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Berlin");
@@ -157,9 +382,14 @@ export function Monitor({ token, createApi: makeApi = createApi, reload = () => 
   const [wish, setWish] = useState("");
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<{ readonly text: string; readonly ok: boolean } | null>(null);
+  const [hiddenKeys, setHiddenKeys] = useState<ReadonlySet<string>>(() => loadHidden());
+  // Ganztägiges erst auf Wunsch; nach 10 Minuten ohne Eingabe wieder zu.
+  const [allDayOpen, setAllDayOpen] = useState(false);
+  const [scrollReset, setScrollReset] = useState(0);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const answerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wishField = useRef<HTMLInputElement>(null);
+  const scrollByHours = useRef<(hours: number) => void>(() => undefined);
   const firstVersion = useRef<string | null>(null);
 
   const today = dayAt(nowMs, zone);
@@ -252,12 +482,29 @@ export function Monitor({ token, createApi: makeApi = createApi, reload = () => 
   const playing = status?.musik.zustand === "playing";
   const togglePause = useCallback(() => void sendCommand([playing ? "Pause" : "weiter"]), [playing, sendCommand]);
 
-  const navigate = useCallback((change: number | "heute") => {
-    setOffset((current) => (change === "heute" ? 0 : current + change));
+  /** Nach 10 Minuten ohne Eingabe: aktuelle Woche, Ganztägiges zu, Raster wieder nach der Uhrzeit. */
+  const noteInput = useCallback(() => {
     if (idleTimer.current !== null) clearTimeout(idleTimer.current);
-    // Nach 10 Minuten ohne Eingabe wieder die aktuelle Woche.
-    idleTimer.current = setTimeout(() => setOffset(0), IDLE_RETURN_MS);
+    idleTimer.current = setTimeout(() => {
+      setOffset(0);
+      setAllDayOpen(false);
+      setScrollReset((count) => count + 1);
+    }, IDLE_RETURN_MS);
   }, []);
+
+  const navigate = useCallback(
+    (change: number | "heute") => {
+      setOffset((current) => (change === "heute" ? 0 : current + change));
+      if (change === "heute") setScrollReset((count) => count + 1);
+      noteInput();
+    },
+    [noteInput],
+  );
+
+  const toggleAllDay = useCallback(() => {
+    setAllDayOpen((open) => !open);
+    noteInput();
+  }, [noteInput]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -269,9 +516,12 @@ export function Monitor({ token, createApi: makeApi = createApi, reload = () => 
         return;
       }
       if (target?.closest("button") && (event.key === " " || event.key === "Enter")) return;
+      const scrollHours = SCROLL_KEYS[event.key];
       if (NEXT_KEYS.has(event.key)) navigate(1);
       else if (PREVIOUS_KEYS.has(event.key)) navigate(-1);
       else if (TODAY_KEYS.has(event.key)) navigate("heute");
+      else if (scrollHours !== undefined) scrollByHours.current(scrollHours);
+      else if (event.key === ALL_DAY_KEY) toggleAllDay();
       else if (event.key === " ") togglePause();
       else if (WISH_KEYS.has(event.key)) wishField.current?.focus();
       else return;
@@ -279,7 +529,7 @@ export function Monitor({ token, createApi: makeApi = createApi, reload = () => 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, togglePause]);
+  }, [navigate, togglePause, toggleAllDay]);
 
   // Der Mauszeiger verschwindet nach 3 Sekunden ohne Bewegung.
   useEffect(() => {
@@ -304,8 +554,31 @@ export function Monitor({ token, createApi: makeApi = createApi, reload = () => 
     [],
   );
 
+  useEffect(() => saveHidden(hiddenKeys), [hiddenKeys]);
+
+  const toggleCalendar = useCallback((key: string) => {
+    setHiddenKeys((before) => {
+      const next = new Set(before);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }, []);
+  const showAllCalendars = useCallback(() => setHiddenKeys(new Set()), []);
+
   const current = calendar !== null && calendar.monday === monday ? calendar.data : null;
-  const view = useMemo(() => buildWeek(monday, current?.termine ?? [], zone, nowMs), [monday, current, zone, nowMs]);
+  // Die Legende bleibt beim Blättern stehen: Kalender aus dem letzten Abruf.
+  const calendars = calendar?.data.kalender ?? NO_CALENDARS;
+  const keys = useMemo(() => calendarKeys(calendars), [calendars]);
+  const hidden = useMemo(() => hiddenIndices(keys, hiddenKeys), [keys, hiddenKeys]);
+  const view = useMemo(
+    () => buildWeek(monday, visibleEntries(current?.termine ?? [], hidden), zone, nowMs, { fullDay: true }),
+    [monday, current, hidden, zone, nowMs],
+  );
+  // Die Uhrzeit bestimmt das Fenster: 2 Stunden zurück, 6 voraus – in jeder Woche dieselbe Tageszeit.
+  const nowWall = wallClock(nowMs, zone);
+  const startHour = nowWall.hour + nowWall.minute / 60 - HOURS_BEFORE_NOW;
+  const scroll = useHourScroll(view.firstHour, view.lastHour, startHour, scrollReset, noteInput);
+  scrollByHours.current = scroll.byHours;
 
   if (token === null || accessProblem !== null) {
     return (
@@ -329,6 +602,12 @@ export function Monitor({ token, createApi: makeApi = createApi, reload = () => 
     calendarHint = `Kalender${stand === null ? "" : ` von ${clockText(stand.hour, stand.minute)}`} – ${current.fehler}`;
   }
 
+  // Schließen klappt nur, wenn die Seite allein im Fenster steht (Kiosk am Pi); sonst ein Hinweis.
+  const closeWindow = () => {
+    close();
+    setTimeout(() => showAnswer("Schließen geht hier nicht – Alt+F4 schließt das Fenster.", false), CLOSE_CHECK_MS);
+  };
+
   const onWish = (event: Event) => {
     event.preventDefault();
     const text = wish.trim();
@@ -344,6 +623,8 @@ export function Monitor({ token, createApi: makeApi = createApi, reload = () => 
       class={classes("monitor", cursor ? "zeiger" : "ohne-zeiger")}
       onClick={(event) => {
         if (event.target instanceof HTMLElement && event.target.closest("button, input, form, a")) return;
+        const area = scroll.ref.current;
+        if (event.target === area && area !== null && event.offsetX >= area.clientWidth) return;
         if (event.clientX < window.innerWidth * EDGE_FRACTION) navigate(-1);
         else if (event.clientX > window.innerWidth * (1 - EDGE_FRACTION)) navigate(1);
       }}
@@ -355,11 +636,20 @@ export function Monitor({ token, createApi: makeApi = createApi, reload = () => 
         </h1>
         {calendarHint !== "" && <p class="hinweis">{calendarHint}</p>}
         <p class="uhr">{clockText(wall.hour, wall.minute)}</p>
+        <button type="button" class="schliessen" aria-label="Monitor schließen" title="Monitor schließen (Alt+F4)" onClick={closeWindow}>
+          ×
+        </button>
       </header>
 
       <section class="kachel kalender" aria-label="Kalender">
-        <WeekGrid view={view} colors={current?.kalender ?? []} />
+        {(calendars.length > 1 || hidden.size > 0) && (
+          <Legend calendars={calendars} keys={keys} hidden={hidden} onToggle={toggleCalendar} onShowAll={showAllCalendars} />
+        )}
+        <WeekGrid view={view} colors={current?.kalender ?? []} allDayOpen={allDayOpen} onToggleAllDay={toggleAllDay} scroll={scroll} />
         {current !== null && !current.erreichbar && <p class="leer">{current.fehler ?? "Keine Termine verfügbar."}</p>}
+        {current?.erreichbar === true && calendars.length > 0 && hidden.size === calendars.length && (
+          <p class="leer">Alle Kalender sind ausgeblendet.</p>
+        )}
       </section>
 
       <footer class="kachel fuss">

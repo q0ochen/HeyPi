@@ -53,16 +53,15 @@ export class VolumeControl {
     return state;
   }
 
-  /** Setzt die Lautstärke (höchstens 100 %) und hebt eine Stummschaltung auf; nacheinander, nie gleichzeitig. */
+  /**
+   * Setzt die Lautstärke (höchstens 100 %) und hebt eine Stummschaltung auf. Beide wpctl-Aufrufe laufen gleichzeitig,
+   * ohne Nachlesen – jeder Aufruf kostet auf dem Pi spürbar Zeit. Mehrere Änderungen laufen nacheinander, nie gleichzeitig.
+   */
   set(percent: number): Promise<VolumeState> {
+    const argument = volumeArgument(percent);
     const run = this.queue.then(async () => {
-      await this.wpctl(["set-volume", "-l", "1.0", SINK, volumeArgument(percent)]);
-      const state = await this.read();
-      if (state.stumm) {
-        await this.wpctl(["set-mute", SINK, "0"]);
-        return { ...state, stumm: false };
-      }
-      return state;
+      await Promise.all([this.wpctl(["set-volume", "-l", "1.0", SINK, argument]), this.wpctl(["set-mute", SINK, "0"])]);
+      return { prozent: Math.round(Number(argument) * 100), stumm: false };
     });
     this.queue = run.catch(() => undefined);
     return run;
@@ -93,7 +92,7 @@ function readBody(request: IncomingMessage): Promise<string> {
   });
 }
 
-export function createVolumeServer(control: VolumeControl): Server {
+export function createVolumeServer(control: VolumeControl, onError: (message: string) => void = () => undefined): Server {
   return createServer(async (request, response) => {
     if (request.url !== "/lautstaerke") return send(response, 404, { fehler: "Nicht gefunden." });
     try {
@@ -113,7 +112,9 @@ export function createVolumeServer(control: VolumeControl): Server {
       response.setHeader("Allow", "GET, PUT");
       return send(response, 405, { fehler: "Nur GET und PUT." });
     } catch (error) {
-      return send(response, 503, { fehler: `PipeWire antwortet nicht: ${error instanceof Error ? error.message : String(error)}` });
+      const message = `PipeWire antwortet nicht: ${error instanceof Error ? error.message : String(error)}`;
+      onError(message);
+      return send(response, 503, { fehler: message });
     }
   });
 }
@@ -123,7 +124,7 @@ export function main(argv: readonly string[]): void {
   const socket = argv[2] ?? process.env.HEYPI_LAUTSTAERKE_SOCKET ?? "/run/heypi-lautstaerke/socket";
   // Eine liegengebliebene Steckdose vom letzten Lauf blockiert sonst den Start.
   if (existsSync(socket)) unlinkSync(socket);
-  const server = createVolumeServer(new VolumeControl(systemWpctl()));
+  const server = createVolumeServer(new VolumeControl(systemWpctl()), (message) => console.error(message));
   server.listen(socket, () => console.log(`heypi-lautstaerke lauscht auf ${socket}`));
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => server.close(() => process.exit(0)));

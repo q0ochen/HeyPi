@@ -7,6 +7,7 @@
 #   sudo heypi kalender          Google-Kalender für den Monitor eintragen (fragt die geheime iCal-Adresse)
 #   sudo heypi kalender pruefen  zeigen, was der Monitor aus dem Kalender bekommt (aus: Kalender austragen)
 #   sudo heypi monitor an|aus    Monitor-Seite beim Anmelden im Vollbild zeigen (Chromium-Kiosk)
+#   sudo heypi lautstaerke [N]   Lautstärke des Pi zeigen oder auf N % setzen (mit Dauer, zum Prüfen)
 #   sudo heypi ma-schluessel     HeyPi bei Music Assistant anmelden (fragt Benutzername und Passwort)
 #   sudo heypi smart-fades-aus   die rechenhungrigen KI-Überblendungen von Music Assistant abschalten
 #   sudo heypi update [VERSION]  neueste (oder angegebene) HeyPi-Fassung von GitHub einspielen
@@ -301,11 +302,13 @@ write_monitor_address() {
 
 cmd_monitor() {
   need_root monitor
-  local user home autostart
+  local user home autostart menu
   user="$(desktop_user)"
   home="$(user_home "$user")"
   [[ -n $home && -d $home ]] || fail "Benutzer $user nicht gefunden"
   autostart="$home/.config/autostart/heypi-monitor.desktop"
+  # Den Eintrag im Startmenü legt heypi-kiosk beim ersten Start selbst an.
+  menu="$home/.local/share/applications/heypi-monitor.desktop"
   case "${1:-status}" in
     an)
       if ! command -v chromium > /dev/null && ! command -v chromium-browser > /dev/null; then
@@ -331,18 +334,44 @@ cmd_monitor() {
         'NoDisplay=true' \
         'X-GNOME-Autostart-enabled=true' | sudo -u "$user" tee "$autostart" > /dev/null
       ok "Der Monitor startet beim Anmelden von $user im Vollbild"
-      info "Gleich sehen: sudo reboot · Beenden im Betrieb: Alt+F4 · Blättern: Pfeiltasten, t = heute"
+      info "Gleich sehen: sudo reboot · Blättern: Pfeiltasten, t = heute"
+      info "Schließen: × oben rechts oder Alt+F4 · wieder öffnen: Startmenü → Zubehör → HeyPi-Monitor"
       [[ -n $(env_get HEYPI_KALENDER_ICS) ]] || info "Noch kein Kalender eingetragen: sudo heypi kalender"
       ;;
     aus)
-      rm -f "$autostart" "$home/.config/heypi/monitor-adresse"
-      ok "Der Monitor startet nicht mehr von selbst (ein laufender schließt sich mit Alt+F4)"
+      rm -f "$autostart" "$menu" "$home/.config/heypi/monitor-adresse"
+      ok "Der Monitor startet nicht mehr von selbst (ein laufender schließt sich mit × oben rechts oder Alt+F4)"
       ;;
     status)
       [[ -f $autostart ]] && ok "Der Monitor startet beim Anmelden von $user" || info "Der Monitor startet nicht von selbst: sudo heypi monitor an"
       ;;
     *) fail "sudo heypi monitor [an|aus|status]" ;;
   esac
+}
+
+# Lautstärke des Pi über den Helfer lesen oder setzen – mit Dauer, um Probleme einzugrenzen.
+cmd_lautstaerke() {
+  need_root lautstaerke
+  local socket wanted=${1:-} body started took percent
+  socket="$(env_get HEYPI_LAUTSTAERKE_SOCKET)"
+  [[ -n $socket ]] || fail "HeyPi regelt die Lautstärke in Music Assistant (HEYPI_LAUTSTAERKE_SOCKET ist leer)"
+  started="$(date +%s%N)"
+  if [[ -z $wanted ]]; then
+    body="$(curl -sS --max-time 20 --unix-socket "$socket" http://heypi/lautstaerke 2>&1)" ||
+      fail "Helfer antwortet nicht ($body) – sudo systemctl restart heypi-lautstaerke"
+  else
+    [[ $wanted =~ ^[0-9]{1,3}$ ]] && ((10#$wanted <= 100)) || fail "Lautstärke von 0 bis 100, z. B.: sudo heypi lautstaerke 30"
+    body="$(curl -sS --max-time 20 --unix-socket "$socket" -X PUT -H 'Content-Type: application/json' \
+      -d "{\"prozent\":$((10#$wanted))}" http://heypi/lautstaerke 2>&1)" ||
+      fail "Helfer antwortet nicht ($body) – sudo systemctl restart heypi-lautstaerke"
+  fi
+  took=$((($(date +%s%N) - started) / 1000000))
+  if percent="$(json_get prozent <<< "$body")"; then
+    [[ $(json_get stumm <<< "$body" || true) == true ]] && ok "Lautstärke des Pi: $percent %, stumm ($took ms)" || ok "Lautstärke des Pi: $percent % ($took ms)"
+  else
+    bad "$(json_get fehler <<< "$body" || printf '%s' "$body") ($took ms)"
+    return 1
+  fi
 }
 
 ma_api() {
@@ -518,6 +547,7 @@ case "${1:-hilfe}" in
   neuer-schluessel) cmd_neuer_schluessel "${2:-}" ;;
   kalender) cmd_kalender "${2:-eintragen}" ;;
   monitor) cmd_monitor "${2:-status}" ;;
+  lautstaerke) cmd_lautstaerke "${2:-}" ;;
   ma-schluessel) cmd_ma_schluessel ;;
   smart-fades-aus) cmd_smart_fades_aus ;;
   update) cmd_update "${2:-}" ;;

@@ -72,16 +72,14 @@ describe("Helfer heypi-lautstaerke", () => {
     expect(volumeArgument(-5)).toBe("0.00");
   });
 
-  it("setzt die Lautstärke höchstens auf 100 % und hebt die Stummschaltung auf", async () => {
+  it("setzt die Lautstärke höchstens auf 100 % und hebt die Stummschaltung auf – zwei Aufrufe, ohne Nachlesen", async () => {
     const { state, run } = fakeWpctl(0.4, true);
     const control = new VolumeControl(run);
     expect(await control.set(25)).toEqual({ prozent: 25, stumm: false });
-    expect(state.calls).toEqual([
-      "set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 0.25",
-      "get-volume @DEFAULT_AUDIO_SINK@",
-      "set-mute @DEFAULT_AUDIO_SINK@ 0",
-    ]);
+    expect(state.calls).toEqual(["set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 0.25", "set-mute @DEFAULT_AUDIO_SINK@ 0"]);
     expect(state.muted).toBe(false);
+    expect(await control.set(140)).toEqual({ prozent: 100, stumm: false });
+    expect(state.volume).toBe(1);
   });
 
   describe("über die Steckdose", () => {

@@ -70,10 +70,33 @@ body {
 }
 
 .uhr {
-  margin: 0;
+  /* Uhr und Schließen-Knopf rechts beisammen */
+  margin: 0 0 0 auto;
   font-size: 2.1em;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+/* Schließen: oben rechts, unauffällig – schließt im Kiosk am Pi das ganze Fenster */
+.schliessen {
+  align-self: center;
+  margin-left: -1em;
+  padding: 0 0.3em;
+  border: 1px solid transparent;
+  border-radius: 0.3em;
+  background: none;
+  color: var(--leise);
+  font: inherit;
+  font-size: 1.9em;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.schliessen:hover,
+.schliessen:focus-visible {
+  border-color: var(--kante);
+  color: var(--text);
+  outline: none;
 }
 
 /* Kacheln: heute der Kalender und die Musik, später mehr (Raumtemperatur, Wetter). */
@@ -84,17 +107,75 @@ body {
 .kalender {
   position: relative;
   display: flex;
+  flex-direction: column;
+}
+
+/* Legende: Farbe und Name je Kalender; ein Klick blendet den Kalender aus oder wieder ein. */
+.legende {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15em 0.5em;
+  margin: -0.3em 0 0.3em -0.45em;
+  font-size: 0.82em;
+}
+
+.legende button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.1em 0.45em;
+  border: 1px solid transparent;
+  border-radius: 0.35em;
+  background: none;
+  color: #c4c8d6;
+  font: inherit;
+  cursor: pointer;
+}
+
+.legende button:hover {
+  border-color: var(--kante);
+}
+
+.legende button:focus-visible {
+  outline: 2px solid var(--heute);
+  outline-offset: 1px;
+}
+
+.legende .farbe {
+  box-sizing: border-box;
+  width: 0.9em;
+  height: 0.9em;
+  border: 2px solid;
+  border-radius: 0.2em;
+}
+
+/* Ausgeblendet: Farbe nur umrandet, Name blass */
+.legende .aus {
+  color: #6b7185;
+}
+
+.legende .alle {
+  color: var(--heute);
+  font-weight: 600;
 }
 
 .woche {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 3.4em repeat(7, minmax(0, 1fr));
+  /* Letzte Spalte: so breit wie die Scrollleiste darunter, damit die Tage über ihren Spalten stehen. */
+  grid-template-columns: 3.4em repeat(7, minmax(0, 1fr)) var(--leiste, 0px);
   grid-template-rows: auto auto minmax(0, 1fr);
 }
 
+.ecke {
+  grid-row: 1;
+  grid-column: 1;
+}
+
 .tag {
+  grid-row: 1;
   padding: 0.15em 0 0.35em;
   border-bottom: 1px solid var(--kante);
   color: #c4c8d6;
@@ -113,10 +194,47 @@ body {
 }
 
 .ganztags-achse {
+  grid-row: 2;
+  grid-column: 1;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
   border-bottom: 1px solid var(--kante);
 }
 
+/* Ganztägiges erst auf Wunsch: zugeklappt nur eine Zeile mit der Anzahl */
+.ganztags-zu,
+.ganztags-auf {
+  border: 0;
+  background: none;
+  color: var(--leise);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ganztags-zu {
+  grid-row: 2;
+  grid-column: 1 / 9;
+  padding: 0.25em 0.4em;
+  border-bottom: 1px solid var(--kante);
+  font-size: 0.85em;
+  text-align: left;
+}
+
+.ganztags-auf {
+  padding: 0.2em 0.5em;
+}
+
+.ganztags-zu:hover,
+.ganztags-auf:hover,
+.ganztags-zu:focus-visible,
+.ganztags-auf:focus-visible {
+  color: var(--text);
+  outline: none;
+}
+
 .ganztags {
+  grid-row: 2;
   grid-column: 2 / 9;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -152,7 +270,25 @@ body {
   border-bottom-right-radius: 0;
 }
 
-/* Stundenraster */
+/* Stundenraster: etwa acht Stunden sichtbar, der Rest per Mausrad, Pfeil hoch/runter oder Leiste */
+.verlauf {
+  grid-row: 3;
+  grid-column: 1 / -1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3a4052 transparent;
+  scrollbar-gutter: stable;
+  /* Der Browser soll nicht selbst nachscrollen, wenn sich die Höhe ändert – das Fenster bestimmt die Uhrzeit. */
+  overflow-anchor: none;
+}
+
+.verlauf-inhalt {
+  display: grid;
+  grid-template-columns: 3.4em minmax(0, 1fr);
+}
+
 .achse {
   position: relative;
 }
@@ -171,7 +307,6 @@ body {
 }
 
 .raster {
-  grid-column: 2 / 9;
   position: relative;
 }
 
@@ -180,6 +315,10 @@ body {
   left: 0;
   right: 0;
   border-top: 1px solid var(--linie);
+}
+
+.linie.halb {
+  border-top: 1px dashed #181b24;
 }
 
 .spalte {
@@ -228,6 +367,9 @@ body {
 
 .termin .titel {
   font-weight: 650;
+  /* Lange Wörter in schmalen Spalten trennen statt abschneiden */
+  overflow-wrap: anywhere;
+  hyphens: auto;
 }
 
 .termin .ort {
@@ -236,7 +378,7 @@ body {
 }
 
 .termin.kurz,
-.termin.schmal .titel {
+.termin.sehr-schmal .titel {
   white-space: nowrap;
 }
 

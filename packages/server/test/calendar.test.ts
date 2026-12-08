@@ -311,7 +311,7 @@ describe("Kalender aus mehreren Dateien", () => {
     return new IcalCalendar({ locations, zone: ZONE, refreshMinutes: 10, load, now });
   }
 
-  it("zeigt doppelte Termine einmal, der zuerst eingetragene Kalender gewinnt", async () => {
+  it("zeigt doppelte Termine einmal, der zuerst eingetragene Kalender gewinnt, die anderen stehen in weitere", async () => {
     const response = await calendar(async (location) => (location === GOOGLE ? main : second)).events("2026-12-07", "2026-12-14");
     expect(response.erreichbar).toBe(true);
     expect(response.zeitzone).toBe(ZONE);
@@ -337,6 +337,7 @@ describe("Kalender aus mehreren Dateien", () => {
         ganztags: false,
         abgesagt: true,
         kalender: 0,
+        weitere: [1],
       },
     ]);
     expect(response.fehler).toBeUndefined();

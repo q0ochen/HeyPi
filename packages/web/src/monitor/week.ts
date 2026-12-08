@@ -89,8 +89,19 @@ function moment(epochMs: number, zone: string): Moment {
   return { day: makeDay(wall.year, wall.month, wall.day), minute: wall.hour * 60 + wall.minute };
 }
 
+export interface WeekOptions {
+  /** Raster über den ganzen Tag (0–24 Uhr), z. B. wenn der Monitor darin scrollt. */
+  readonly fullDay?: boolean;
+}
+
 /** Rechnet die Termine einer Woche (ab Montag) in Spalten, Zeilen und Minuten um. */
-export function buildWeek(monday: Day, entries: readonly CalendarEntry[], zone: string, nowMs: number): WeekView {
+export function buildWeek(
+  monday: Day,
+  entries: readonly CalendarEntry[],
+  zone: string,
+  nowMs: number,
+  options: WeekOptions = {},
+): WeekView {
   const today = dayAt(nowMs, zone);
   const days = Array.from({ length: 7 }, (_, index): DayColumn => {
     const day = addDays(monday, index);
@@ -155,8 +166,8 @@ export function buildWeek(monday: Day, entries: readonly CalendarEntry[], zone: 
     const visibleEnd = Math.max(piece.endMinute, Math.min(DAY_MINUTES, piece.startMinute + MIN_VISIBLE_MINUTES));
     lastHour = Math.max(lastHour, Math.ceil(visibleEnd / 60));
   }
-  firstHour = Math.max(0, firstHour);
-  lastHour = Math.min(24, Math.max(lastHour, firstHour + 1));
+  firstHour = options.fullDay === true ? 0 : Math.max(0, firstHour);
+  lastHour = options.fullDay === true ? 24 : Math.min(24, Math.max(lastHour, firstHour + 1));
   const gridStart = firstHour * 60;
 
   const timed: TimedBlock[] = [];

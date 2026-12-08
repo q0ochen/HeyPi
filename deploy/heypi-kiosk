@@ -1,15 +1,38 @@
 #!/usr/bin/env bash
 # heypi-kiosk – zeigt die Monitor-Seite im Vollbild (Chromium im Kiosk-Modus).
-# Läuft als Benutzer der Arbeitsfläche, gestartet über ~/.config/autostart/heypi-monitor.desktop.
-# Ein- und ausschalten: sudo heypi monitor an | aus. Beenden im laufenden Betrieb: Alt+F4.
+# Läuft als Benutzer der Arbeitsfläche, gestartet über ~/.config/autostart/heypi-monitor.desktop
+# oder über den Eintrag „HeyPi-Monitor“ im Startmenü (Zubehör), den es beim ersten Start anlegt.
+# Ein- und ausschalten: sudo heypi monitor an | aus. Schließen im Betrieb: × oben rechts oder Alt+F4.
 set -Eeuo pipefail
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 ADDRESS_FILE="$CONFIG_HOME/heypi/monitor-adresse"
 # Eigenes Profil: läuft neben einem normal geöffneten Chromium und merkt sich nur den Monitor-Schlüssel.
 PROFILE="$CONFIG_HOME/heypi-kiosk"
+MENU_ENTRY="${XDG_DATA_HOME:-$HOME/.local/share}/applications/heypi-monitor.desktop"
+# Fester Pfad über „current“: gilt auch nach dem nächsten Update.
+KIOSK=/opt/heypi/current/deploy/heypi-kiosk
 
 say() { printf 'heypi-kiosk: %s\n' "$*" >&2; }
+
+# Eintrag im Startmenü, um den Monitor nach dem Schließen wieder zu öffnen.
+if [[ ! -f $MENU_ENTRY && -x $KIOSK ]]; then
+  mkdir -p "${MENU_ENTRY%/*}"
+  printf '%s\n' \
+    '[Desktop Entry]' \
+    'Type=Application' \
+    'Name=HeyPi-Monitor' \
+    'Comment=Wochenkalender und laufende Musik im Vollbild' \
+    "Exec=$KIOSK" \
+    'Icon=x-office-calendar' \
+    'Categories=Utility;' > "$MENU_ENTRY" || say "Eintrag im Startmenü ließ sich nicht anlegen"
+fi
+
+# Läuft der Monitor schon, kein zweites Fenster öffnen.
+if pgrep -u "$(id -u)" -f -- "--user-data-dir=$PROFILE" > /dev/null; then
+  say "Der Monitor läuft schon."
+  exit 0
+fi
 
 [[ -r $ADDRESS_FILE ]] || {
   say "$ADDRESS_FILE fehlt – sudo heypi monitor an"

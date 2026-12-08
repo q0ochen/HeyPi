@@ -20,12 +20,14 @@ interface Pattern {
   readonly calendar: number;
   readonly place?: string;
   readonly declined?: boolean;
+  /** Steht auch in diesen Kalendern (`weitere`). */
+  readonly also?: readonly number[];
 }
 
-/** Jede Woche dasselbe: überlappende Termine, ein mehrtägiger ganztägiger, ein abgelehnter. */
+/** Jede Woche dasselbe: überlappende Termine, ein mehrtägiger ganztägiger, ein abgelehnter, einer in beiden Kalendern. */
 const WEEK: readonly Pattern[] = [
   { weekday: 0, title: "Mathe 9a", from: "08:00", to: "09:30", calendar: 1, place: "Raum 204" },
-  { weekday: 0, title: "Teamsitzung", from: "09:00", to: "10:00", calendar: 0 },
+  { weekday: 0, title: "Teamsitzung", from: "09:00", to: "10:00", calendar: 0, also: [1] },
   { weekday: 1, title: "Physik 10b", from: "13:15", to: "14:45", calendar: 1 },
   { weekday: 2, title: "Klassenfahrt", days: 3, calendar: 1 },
   { weekday: 3, title: "Elternabend", from: "18:00", to: "19:30", calendar: 0, declined: true },
@@ -59,6 +61,7 @@ export class FakeCalendar implements CalendarPort {
           ganztags: allDay,
           abgesagt: pattern.declined === true,
           kalender: pattern.calendar,
+          ...(pattern.also === undefined ? {} : { weitere: pattern.also }),
         };
         const lastDay = allDay ? addDays(day, (pattern.days ?? 1) - 1) : day;
         if (lastDay >= from && day < until) termine.push(entry);

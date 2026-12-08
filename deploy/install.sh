@@ -417,7 +417,7 @@ setup_volume_helper() {
     warn "wpctl fehlt (Paket wireplumber) – HeyPi kann die Lautstärke des Pi nicht regeln"
     return 0
   fi
-  local uid percent=""
+  local uid percent="" body="" started took
   uid="$(desktop_uid)"
   sed -e "s/@USER@/$DESKTOP_USER/g" -e "s/@UID@/$uid/g" "$HERE/heypi-lautstaerke.service" > "$VOLUME_UNIT.neu"
   install -m 0644 "$VOLUME_UNIT.neu" "$VOLUME_UNIT"
@@ -426,14 +426,27 @@ setup_volume_helper() {
   systemctl enable heypi-lautstaerke.service > /dev/null 2>&1
   systemctl restart heypi-lautstaerke.service
   for ((i = 0; i < 20; i++)); do
-    percent="$(curl -fsS --max-time 3 --unix-socket "$VOLUME_SOCKET" http://heypi/lautstaerke 2> /dev/null | sed -n 's/.*"prozent":\([0-9]*\).*/\1/p' || true)"
+    body="$(curl -fsS --max-time 5 --unix-socket "$VOLUME_SOCKET" http://heypi/lautstaerke 2> /dev/null || true)"
+    percent="$(sed -n 's/.*"prozent":\([0-9]*\).*/\1/p' <<< "$body")"
     [[ -n $percent ]] && break
     sleep 0.5
   done
-  if [[ -n $percent ]]; then
-    ok "Lautstärke des Pi über HeyPi regelbar (gerade $percent %)"
-  else
+  if [[ -z $percent ]]; then
     warn "Helfer heypi-lautstaerke antwortet nicht: journalctl -u heypi-lautstaerke"
+    return 0
+  fi
+  if [[ $body == *'"stumm":true'* ]]; then
+    ok "Lautstärke des Pi lesbar (stumm – Setzen nicht geprüft, damit es stumm bleibt)"
+    return 0
+  fi
+  # Auch Setzen prüfen: derselbe Wert, hörbar ändert sich nichts.
+  started="$(date +%s%N)"
+  if curl -fsS -o /dev/null --max-time 10 --unix-socket "$VOLUME_SOCKET" -X PUT -H 'Content-Type: application/json' \
+    -d "{\"prozent\":$percent}" http://heypi/lautstaerke 2> /dev/null; then
+    took=$((($(date +%s%N) - started) / 1000000))
+    ok "Lautstärke des Pi über HeyPi regelbar (gerade $percent %, Setzen in $took ms)"
+  else
+    warn "Lautstärke des Pi lässt sich lesen ($percent %), aber nicht setzen: journalctl -u heypi-lautstaerke"
   fi
 }
 

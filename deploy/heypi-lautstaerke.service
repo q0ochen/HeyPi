@@ -21,7 +21,9 @@ RuntimeDirectory=heypi-lautstaerke
 RuntimeDirectoryMode=0750
 UMask=0007
 
-CPUQuota=10%
+# Keine enge CPU-Grenze: wpctl braucht beim Start kurz Rechenzeit, mit 10 % dauerte jedes Setzen mehrere Sekunden.
+# Ein Kern als Obergrenze schützt vor Ausreißern; meist schläft der Helfer.
+CPUQuota=100%
 MemoryMax=96M
 
 NoNewPrivileges=yes

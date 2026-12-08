@@ -10,7 +10,8 @@ interface HelperState {
 export class SystemVolume implements VolumePort {
   constructor(
     private readonly socketPath: string,
-    private readonly timeoutMs = 5_000,
+    // Großzügig: Auf dem Pi startet wpctl je Aufruf spürbar langsam.
+    private readonly timeoutMs = 15_000,
   ) {}
 
   private call(method: "GET" | "PUT", body?: unknown): Promise<HelperState> {
