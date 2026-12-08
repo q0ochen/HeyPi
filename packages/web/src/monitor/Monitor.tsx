@@ -459,11 +459,17 @@ function Legend({ calendars, keys, hidden, onToggle, onShowAll }: LegendProps) {
   );
 }
 
+// Feste Funktionen als Standardwerte: Ein Pfeil in der Parameterliste wäre bei jedem Zeichnen eine neue Funktion.
+// Bis 0.2.3 startete das die Status-Abfrage nach jeder Antwort sofort neu – die Seite fragte ununterbrochen
+// (1316-mal in 3 Sekunden statt einmal; am Pi Chromium 74 % eines Kerns, HeyPi an seiner Grenze).
+const reloadPage = (): void => location.reload();
+const closeBrowserWindow = (): void => window.close();
+
 export function Monitor({
   token,
   createApi: makeApi = createApi,
-  reload = () => location.reload(),
-  close = () => window.close(),
+  reload = reloadPage,
+  close = closeBrowserWindow,
 }: MonitorProps) {
   const api = useMemo(() => (token === null ? null : makeApi(token)), [token, makeApi]);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -490,6 +496,9 @@ export function Monitor({
   const wishField = useRef<HTMLInputElement>(null);
   const scrollByHours = useRef<(hours: number) => void>(() => undefined);
   const firstVersion = useRef<string | null>(null);
+  // loadStatus hängt nur an `api`: Was es sonst braucht, steht in Refs und startet die Abfrage nicht neu.
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
 
   const today = dayAt(nowMs, zone);
   const monday = addDays(mondayOf(today), offset * 7);
@@ -542,12 +551,12 @@ export function Monitor({
       setStatusProblem(null);
       // Nach einem Update auf dem Pi die neue Seite laden.
       if (firstVersion.current === null) firstVersion.current = next.version;
-      else if (firstVersion.current !== next.version) reload();
+      else if (firstVersion.current !== next.version) reloadRef.current();
     } catch (error) {
       if (error instanceof UnauthorizedError) setAccessProblem(error.message);
       else setStatusProblem(error instanceof ApiError ? error.message : "HeyPi ist gerade nicht erreichbar.");
     }
-  }, [api, reload]);
+  }, [api]);
 
   useEffect(() => {
     void loadStatus();

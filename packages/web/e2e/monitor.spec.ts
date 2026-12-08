@@ -40,6 +40,31 @@ test("zeigt die Woche mit Terminen, Uhr und laufender Musik", async ({ page, req
   expect(errors).toEqual([]);
 });
 
+test("fragt Status und Kalender nur im Takt ab, nicht ununterbrochen", async ({ page }) => {
+  // Bis 0.2.3 startete jede Antwort die nächste Status-Abfrage sofort: 1316 Anfragen in 3 Sekunden.
+  const counts = { status: 0, kalender: 0 };
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/status") counts.status += 1;
+    else if (path === "/api/kalender") counts.kalender += 1;
+  });
+  await page.goto(`/monitor#token=${E2E_MONITOR_TOKEN}`);
+  await expect(page.locator(".termin").first()).toBeVisible();
+  await page.waitForTimeout(2_000);
+  expect(counts).toEqual({ status: 1, kalender: 1 });
+
+  // Nach 15 Sekunden genau eine weitere Status-Abfrage, der Kalender erst nach 5 Minuten.
+  await page.clock.runFor(15_000);
+  await expect.poll(() => counts.status).toBe(2);
+  await page.waitForTimeout(1_000);
+  expect(counts).toEqual({ status: 2, kalender: 1 });
+  await page.clock.runFor(5 * 60_000);
+  await expect.poll(() => counts.kalender).toBe(2);
+  await page.waitForTimeout(1_000);
+  expect(counts.kalender).toBe(2);
+  expect(counts.status).toBeLessThanOrEqual(2 + 20);
+});
+
 test("blättert mit Tasten und Rändern und kehrt nach 10 Minuten zurück", async ({ page }) => {
   await page.goto(`/monitor#token=${E2E_MONITOR_TOKEN}`);
   const title = page.locator(".kopf h1");
