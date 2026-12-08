@@ -17,7 +17,7 @@ export interface Config {
   /** Musik-Attrappe statt Music Assistant (Entwicklung, Tests). */
   readonly fakeMusic: boolean;
   readonly logLevel: string;
-  /** Nur-Lese-Schlüssel für den Monitor: darf Kalender und Status lesen, sonst nichts. */
+  /** Eigener Schlüssel für den Monitor (Kalender, Status, Befehle); lässt sich getrennt erneuern. */
   readonly monitorToken: string | null;
   /** Googles „Privatadressen im iCal-Format“ oder Dateien; geheim, nie protokollieren. */
   readonly calendarLocations: readonly string[];
@@ -29,6 +29,8 @@ export interface Config {
   readonly timeZone: string;
   /** Kalender-Attrappe (Entwicklung, Tests). */
   readonly fakeCalendar: boolean;
+  /** Steckdose des Helfers heypi-lautstaerke: Lautstärke des ganzen Pi statt des Lautsprechers in Music Assistant. */
+  readonly volumeSocket: string | null;
 }
 
 export class ConfigError extends Error {
@@ -97,6 +99,10 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
   }
   const timeZone = text(env.HEYPI_ZEITZONE) ?? "Europe/Berlin";
   if (!isTimeZone(timeZone)) throw new ConfigError(`HEYPI_ZEITZONE kennt „${timeZone}“ nicht (Beispiel: Europe/Berlin).`);
+  const volumeSocket = text(env.HEYPI_LAUTSTAERKE_SOCKET);
+  if (volumeSocket !== null && !volumeSocket.startsWith("/")) {
+    throw new ConfigError(`HEYPI_LAUTSTAERKE_SOCKET ist kein absoluter Pfad: ${volumeSocket}`);
+  }
   return {
     host: text(env.HEYPI_HOST) ?? "127.0.0.1",
     port,
@@ -114,5 +120,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
     calendarRefreshMinutes: minutes,
     timeZone,
     fakeCalendar: flag(env.HEYPI_FAKE_KALENDER),
+    volumeSocket,
   };
 }

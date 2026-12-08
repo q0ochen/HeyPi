@@ -1,5 +1,6 @@
 import { ALL_MEDIA_KINDS, answers, defaultRanker, type Choice, type Command, type MediaKind, type PlayCommand, type Ranker } from "@heypi/core";
 import { MusicAuthError, MusicNotSetUpError, MusicUnavailableError, PlayerNotFoundError, type MusicItem, type MusicPort } from "./music/port";
+import { PlayerVolume, VolumeUnavailableError, type VolumePort } from "./volume/port";
 
 /** Antwort auf einen Befehl, so wie sie über `POST /api/befehl` hinausgeht. */
 export interface CommandResult {
@@ -13,6 +14,10 @@ export interface CommandResult {
 
 export interface HandlerDeps {
   readonly music: MusicPort;
+  /** Wohin „lauter“, „leiser“ und „Lautstärke …“ gehen; ohne Angabe der Lautsprecher in Music Assistant. */
+  readonly volume?: VolumePort;
+  /** Music Assistant beim Abspielen auf 100 % stellen, weil die Lautstärke über den Pi läuft. */
+  readonly fullMusicVolume?: boolean;
   readonly ranker?: Ranker;
   /** Meldet einen Fehler der Musikquelle (fürs Journal). */
   readonly onError?: (error: unknown, command: Command) => void;
@@ -24,6 +29,7 @@ const MAX_SEARCHES = 3;
 
 /** Übersetzt einen Fehler der Musikquelle in einen Satz für Florian. */
 export function errorAnswer(error: unknown): string {
+  if (error instanceof VolumeUnavailableError) return answers.volumeUnavailable;
   if (error instanceof PlayerNotFoundError) return answers.playerMissing(error.playerName);
   if (error instanceof MusicAuthError) return answers.musicUnauthorized;
   if (error instanceof MusicNotSetUpError) return answers.musicNotSetUp;
@@ -52,8 +58,19 @@ async function findBest(command: PlayCommand, music: MusicPort, ranker: Ranker):
 /** Führt einen verstandenen Befehl aus und formuliert die Antwort. */
 export async function executeCommand(command: Command, deps: HandlerDeps): Promise<CommandResult> {
   const { music } = deps;
+  const volume = deps.volume ?? new PlayerVolume(music);
   const reply = (antwort: string, verstanden = true): CommandResult => ({ verstanden, aktion: command.kind, antwort });
   const isIdle = async () => (await music.status()).state === "idle";
+  // Läuft die Lautstärke über den Pi, spielt Music Assistant immer mit 100 % (auch wenn jemand dort den Regler bewegt hat).
+  const fullVolume = async () => {
+    if (deps.fullMusicVolume !== true) return;
+    try {
+      const { volume: level } = await music.status();
+      if (level !== null && level !== 100) await music.setVolume(100);
+    } catch (error) {
+      deps.onError?.(error, command);
+    }
+  };
   try {
     switch (command.kind) {
       case "unknown":
@@ -65,11 +82,15 @@ export async function executeCommand(command: Command, deps: HandlerDeps): Promi
         const choice = await findBest(command, music, deps.ranker ?? defaultRanker);
         if (choice === null) return reply(answers.notFound(command.query));
         await music.play(choice.item);
+        await fullVolume();
         const { kind, name, artists } = choice.item;
         return { ...reply(answers.played(choice.item)), gespielt: { art: kind, name, kuenstler: artists } };
       }
-      case "resume":
-        return reply((await music.resume()) ? answers.resumed : answers.nothingToResume);
+      case "resume": {
+        if (!(await music.resume())) return reply(answers.nothingToResume);
+        await fullVolume();
+        return reply(answers.resumed);
+      }
       case "pause":
         if (await isIdle()) return reply(answers.nothingPlaying);
         await music.pause();
@@ -87,12 +108,12 @@ export async function executeCommand(command: Command, deps: HandlerDeps): Promi
         return reply(answers.previous);
       case "volumeUp":
       case "volumeDown": {
-        const target = volumeStep((await music.status()).volume, command.kind === "volumeUp" ? 1 : -1);
-        await music.setVolume(target);
+        const target = volumeStep(await volume.get(), command.kind === "volumeUp" ? 1 : -1);
+        await volume.set(target);
         return reply(answers.volume(target));
       }
       case "volumeSet":
-        await music.setVolume(command.percent);
+        await volume.set(command.percent);
         return reply(answers.volume(command.percent));
       case "nowPlaying": {
         const status = await music.status();

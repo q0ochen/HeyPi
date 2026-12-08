@@ -11,7 +11,7 @@
 #   sudo heypi smart-fades-aus   die rechenhungrigen KI-Überblendungen von Music Assistant abschalten
 #   sudo heypi update [VERSION]  neueste (oder angegebene) HeyPi-Fassung von GitHub einspielen
 #   sudo heypi ma-update VERSION Music Assistant auf eine andere Fassung stellen, z. B. 2.10.16
-#   sudo heypi neustart          HeyPi, Music Assistant und squeezelite neu starten
+#   sudo heypi neustart          HeyPi, Music Assistant, squeezelite und den Lautstärke-Helfer neu starten
 #   sudo heypi protokoll [N]     die letzten N Zeilen aus dem Journal (Standard 60)
 # Deutsche Anführungszeichen („…“) stehen absichtlich in Texten; „A && ok || warn“ ist hier gewollt.
 # shellcheck disable=SC1111,SC2015
@@ -153,6 +153,16 @@ cmd_status() {
   else
     bad "$(json_get musik fehler <<< "$body" || echo 'Music Assistant nicht erreichbar')"
   fi
+  local volume_socket volume
+  volume_socket="$(env_get HEYPI_LAUTSTAERKE_SOCKET)"
+  if [[ -n $volume_socket ]]; then
+    volume="$(curl -fsS --max-time 5 --unix-socket "$volume_socket" http://heypi/lautstaerke 2> /dev/null || true)"
+    if [[ -n $volume ]]; then
+      [[ $(json_get stumm <<< "$volume" || true) == true ]] && ok "Lautstärke des Pi: stumm" || ok "Lautstärke des Pi: $(json_get prozent <<< "$volume" || echo '?') % (Music Assistant spielt mit 100 %)"
+    else
+      bad "Helfer heypi-lautstaerke antwortet nicht – sudo systemctl restart heypi-lautstaerke"
+    fi
+  fi
   local calendars home
   calendars="$(env_get HEYPI_KALENDER_ICS | wc -w)"
   ((calendars > 0)) && ok "Kalender: $calendars eingetragen (prüfen: sudo heypi kalender pruefen)" || info "Kein Kalender für den Monitor: sudo heypi kalender"
@@ -171,7 +181,7 @@ cmd_schluessel() {
   local monitor
   monitor="$(env_get HEYPI_MONITOR_TOKEN)"
   if [[ -n $monitor ]]; then
-    printf '\nMonitor (nur lesen) für einen anderen Bildschirm:\n  https://%s/monitor#token=%s\n' "$SERVER_NAME" "$monitor"
+    printf '\nMonitor (eigener Schlüssel) für einen anderen Bildschirm:\n  https://%s/monitor#token=%s\n' "$SERVER_NAME" "$monitor"
   fi
 }
 
@@ -482,6 +492,9 @@ cmd_neustart() {
   user="$(desktop_user)"
   systemctl restart music-assistant.service && ok "Music Assistant neu gestartet (die 15-Minuten-Frist für ein neues Konto läuft neu)"
   systemctl --user -M "$user@" restart heypi-squeezelite.service && ok "squeezelite neu gestartet"
+  if systemctl cat heypi-lautstaerke.service > /dev/null 2>&1; then
+    systemctl restart heypi-lautstaerke.service && ok "Lautstärke-Helfer neu gestartet"
+  fi
   systemctl restart heypi.service && ok "HeyPi neu gestartet"
 }
 

@@ -11,6 +11,7 @@ import { FakeMusic } from "./music/fake";
 import { MusicAssistantMusic } from "./music/musicAssistant";
 import type { MusicPort } from "./music/port";
 import { VERSION } from "./version";
+import { SystemVolume } from "./volume/system";
 
 /** systemd startet bei diesem Code nicht neu (RestartPreventExitStatus=78): Ohne richtige Einstellungen hilft kein Neustart. */
 const EXIT_CONFIG = 78;
@@ -56,6 +57,7 @@ async function main(): Promise<void> {
     token: config.token,
     monitorToken: config.monitorToken,
     music: createMusic(config),
+    volume: config.volumeSocket === null ? undefined : new SystemVolume(config.volumeSocket),
     calendar: createCalendar(config, () => logger),
     webDir: config.webDir,
     logger: { level: config.logLevel },
@@ -77,6 +79,7 @@ async function main(): Promise<void> {
       webApp: config.webDir ?? "aus",
       kalender: config.fakeCalendar ? "Attrappe" : config.calendarLocations.length,
       monitorSchluessel: config.monitorToken !== null,
+      lautstaerke: config.volumeSocket === null ? "Music Assistant" : "Pi (heypi-lautstaerke)",
     },
     "HeyPi läuft",
   );

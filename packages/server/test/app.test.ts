@@ -7,6 +7,7 @@ import { FakeCalendar } from "../src/calendar/fake";
 import { NO_CALENDAR_HINT } from "../src/calendar/port";
 import { FakeMusic } from "../src/music/fake";
 import { MusicUnavailableError } from "../src/music/port";
+import { FakeVolume, VolumeUnavailableError } from "../src/volume/port";
 
 const TOKEN = "test-zugang-0123456789abcdef";
 const auth = { authorization: `Bearer ${TOKEN}` };
@@ -128,6 +129,28 @@ describe("Schnittstelle", () => {
   });
 });
 
+describe("Lautstärke des Pi", () => {
+  it("zeigt im Status die Lautstärke des Pi und stellt sie per Befehl", async () => {
+    const music = new FakeMusic();
+    const volume = new FakeVolume(25);
+    const server = await buildApp({ token: TOKEN, music, volume, version: "9.9.9" });
+    const status = await server.inject({ method: "GET", url: "/api/status", headers: auth });
+    expect(status.json().musik.lautstaerke).toBe(25);
+    const command = await server.inject({ method: "POST", url: "/api/befehl", headers: auth, payload: { text: "lauter" } });
+    expect(command.json().antwort).toBe("Lautstärke 30 Prozent.");
+    expect(volume.level).toBe(30);
+    expect(music.volume).toBe(30);
+  });
+
+  it("zeigt keine Lautstärke, wenn der Helfer fehlt", async () => {
+    const volume = new FakeVolume();
+    volume.failure = new VolumeUnavailableError("aus");
+    const server = await buildApp({ token: TOKEN, music: new FakeMusic(), volume, version: "9.9.9" });
+    const status = await server.inject({ method: "GET", url: "/api/status", headers: auth });
+    expect(status.json().musik).toMatchObject({ erreichbar: true, lautstaerke: null });
+  });
+});
+
 describe("Kalender und Monitor-Schlüssel", () => {
   const MONITOR = "monitor-zugang-0123456789";
   const monitorAuth = { authorization: `Bearer ${MONITOR}` };
@@ -154,12 +177,12 @@ describe("Kalender und Monitor-Schlüssel", () => {
     }
   });
 
-  it("lässt den Monitor-Schlüssel nur lesen", async () => {
+  it("lässt den Monitor-Schlüssel lesen und Musik steuern", async () => {
     const server = await calendarApp();
     expect((await server.inject({ method: "GET", url: "/api/status", headers: monitorAuth })).statusCode).toBe(200);
-    const command = await server.inject({ method: "POST", url: "/api/befehl", headers: monitorAuth, payload: { text: "Pause" } });
-    expect(command.statusCode).toBe(403);
-    expect(command.json()).toMatchObject({ verstanden: false, antwort: "Dieser Schlüssel gehört zum Monitor und darf nur lesen." });
+    const command = await server.inject({ method: "POST", url: "/api/befehl", headers: monitorAuth, payload: { kandidaten: ["Queen", "spiel Queen"] } });
+    expect(command.statusCode).toBe(200);
+    expect(command.json()).toMatchObject({ verstanden: true, antwort: "Ich spiele Musik von Queen." });
     const wrong = await server.inject({ method: "GET", url: "/api/kalender?von=2026-12-07&bis=2026-12-13", headers: { authorization: "Bearer falsch" } });
     expect(wrong.statusCode).toBe(401);
   });

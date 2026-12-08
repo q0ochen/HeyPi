@@ -75,12 +75,44 @@ test("blendet den Mauszeiger nach drei Sekunden aus", async ({ page }) => {
   await expect(monitor).toHaveClass(/ohne-zeiger/);
 });
 
-test("braucht einen Schlüssel und darf mit dem Monitor-Schlüssel nichts steuern", async ({ page, request }) => {
+test("braucht einen Schlüssel", async ({ page }) => {
   await page.goto("/monitor");
   await expect(page.getByText("Diesem Bildschirm fehlt der Schlüssel.")).toBeVisible();
-  const command = await request.post("/api/befehl", {
-    headers: { Authorization: `Bearer ${E2E_MONITOR_TOKEN}` },
-    data: { text: "Pause" },
-  });
-  expect(command.status()).toBe(403);
+});
+
+test("steuert die Musik: Pause, Weiter, Nächstes und Musikwunsch", async ({ page, request }) => {
+  const errors = collectErrors(page);
+  await request.post("/api/befehl", { headers: { Authorization: `Bearer ${E2E_TOKEN}` }, data: { text: "spiel Bohemian Rhapsody" } });
+  await page.goto(`/monitor#token=${E2E_MONITOR_TOKEN}`);
+  const music = page.locator(".musik");
+  const title = page.locator(".kopf h1");
+  await expect(music).toHaveText("Läuft gerade: Bohemian Rhapsody – Queen");
+
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(music).toHaveText("Pause.");
+  await expect(page.getByRole("button", { name: "Weiter" })).toBeVisible();
+  await page.clock.fastForward(8_100);
+  await expect(music).toHaveText("Pausiert: Bohemian Rhapsody – Queen");
+
+  // Leertaste: Pause/Weiter; im Textfeld blättern Buchstaben nicht.
+  await page.keyboard.press(" ");
+  await expect(music).toHaveText("Weiter geht's.");
+  const wish = page.getByRole("textbox", { name: "Musikwunsch" });
+  await wish.click();
+  await page.keyboard.type("Norah Jones");
+  await expect(title).toHaveText(CURRENT);
+  await page.keyboard.press("Enter");
+  await expect(music).toHaveText("Ich spiele Musik von Norah Jones.");
+  await expect(wish).toHaveValue("");
+
+  await page.getByRole("button", { name: "Nächstes" }).click();
+  await expect(music).toHaveText("Nächstes Lied.");
+
+  // Enter außerhalb des Feldes springt hinein.
+  await page.keyboard.press("Enter");
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Pause");
+  await page.keyboard.press("Enter");
+  await expect(music).toHaveText("Pause.");
+  expect(errors).toEqual([]);
 });

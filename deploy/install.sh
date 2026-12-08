@@ -11,6 +11,7 @@
 #   - HeyPi nach /opt/heypi (Dienst heypi, eigener Systembenutzer heypi), Einstellungen in /etc/heypi/heypi.env
 #   - Music Assistant als Podman-Container (Dienst music-assistant, Daten in /var/lib/heypi/music-assistant)
 #   - squeezelite als Benutzerdienst des Desktop-Benutzers (spielt über PipeWire), der Systemdienst wird maskiert
+#   - Helfer heypi-lautstaerke (läuft als Desktop-Benutzer): HeyPi regelt die Lautstärke des ganzen Pi
 #   - nginx-Seite für https://hey.pi.e-ip.eu mit dem vorhandenen Zertifikat
 #   - Befehl `heypi` (status, schluessel, ma-schluessel, update …)
 #
@@ -48,6 +49,8 @@ MA_DATA=$STATE_DIR/music-assistant
 QUADLET=/etc/containers/systemd/music-assistant.container
 UNIT=/etc/systemd/system/heypi.service
 USER_UNIT=/etc/systemd/user/heypi-squeezelite.service
+VOLUME_UNIT=/etc/systemd/system/heypi-lautstaerke.service
+VOLUME_SOCKET=/run/heypi-lautstaerke/socket
 NGINX_SITE=/etc/nginx/sites-available/$SERVER_NAME
 NGINX_LINK=/etc/nginx/sites-enabled/$SERVER_NAME
 ADMIN_CMD=/usr/local/sbin/heypi
@@ -190,6 +193,7 @@ check_packages() {
   local missing=() package
   for package in nodejs podman squeezelite curl ca-certificates; do is_installed "$package" || missing+=("$package"); done
   if is_installed pipewire && ! is_installed pipewire-alsa; then missing+=(pipewire-alsa); fi
+  if is_installed pipewire && ! is_installed wireplumber; then missing+=(wireplumber); fi
   if ((${#missing[@]})); then info "Wird installiert: ${missing[*]}"; else ok "Pakete vollständig"; fi
 }
 
@@ -261,6 +265,7 @@ install_packages() {
   local missing=() package
   for package in nodejs podman squeezelite curl ca-certificates; do is_installed "$package" || missing+=("$package"); done
   if is_installed pipewire && ! is_installed pipewire-alsa; then missing+=(pipewire-alsa); fi
+  if is_installed pipewire && ! is_installed wireplumber; then missing+=(wireplumber); fi
   if ((${#missing[@]} == 0)); then
     ok "Pakete vollständig"
   else
@@ -332,9 +337,11 @@ ensure_env() {
 # HeyPi – Einstellungen. Nach Änderungen: sudo systemctl restart heypi
 # Zugangsschlüssel für Web-App und Siri-Kurzbefehl (anzeigen: sudo heypi schluessel)
 HEYPI_TOKEN=$(new_token)
-# Nur-Lese-Schlüssel für den Monitor (Kalender und Status)
+# Eigener Schlüssel für den Monitor (getrennt widerrufbar)
 HEYPI_MONITOR_TOKEN=$(new_token)
 HEYPI_PORT=8930
+# Lautstärke des ganzen Pi über den Helfer heypi-lautstaerke (leer: Lautstärke in Music Assistant)
+HEYPI_LAUTSTAERKE_SOCKET=$VOLUME_SOCKET
 HEYPI_LOG_LEVEL=info
 # Music Assistant; MA_TOKEN trägt „sudo heypi ma-schluessel“ ein
 MA_URL=$MA_URL
@@ -346,10 +353,14 @@ EOF
     mv "$ENV_FILE.neu" "$ENV_FILE"
     ok "Einstellungen angelegt, neuer Zugangsschlüssel: $ENV_FILE"
   fi
-  # Seit 0.2.0: eigener Nur-Lese-Schlüssel für den Monitor.
+  # Seit 0.2.0: eigener Schlüssel für den Monitor und die Lautstärke des Pi über den Helfer.
   if [[ -z $(env_get HEYPI_MONITOR_TOKEN) ]]; then
-    printf '# Nur-Lese-Schlüssel für den Monitor (Kalender und Status)\nHEYPI_MONITOR_TOKEN=%s\n' "$(new_token)" >> "$ENV_FILE"
+    printf '# Eigener Schlüssel für den Monitor (getrennt widerrufbar)\nHEYPI_MONITOR_TOKEN=%s\n' "$(new_token)" >> "$ENV_FILE"
     ok "Monitor-Schlüssel angelegt"
+  fi
+  if ! grep -q '^HEYPI_LAUTSTAERKE_SOCKET=' "$ENV_FILE"; then
+    printf '# Lautstärke des ganzen Pi über den Helfer heypi-lautstaerke (leer: Lautstärke in Music Assistant)\nHEYPI_LAUTSTAERKE_SOCKET=%s\n' "$VOLUME_SOCKET" >> "$ENV_FILE"
+    ok "Lautstärke läuft über den Pi"
   fi
   chown root:heypi "$ENV_FILE"
   chmod 0640 "$ENV_FILE"
@@ -398,6 +409,32 @@ setup_squeezelite() {
   # Nur bei Änderungen neu starten: Ein Neustart unterbricht laufende Musik.
   if [[ $changed == yes ]]; then user_systemctl restart heypi-squeezelite.service; else user_systemctl start heypi-squeezelite.service; fi
   ok "squeezelite „$PLAYER_NAME“ läuft als Benutzerdienst von $DESKTOP_USER"
+}
+
+# Der Helfer läuft als Desktop-Benutzer (nur der kommt an PipeWire) mit der Gruppe heypi (nur HeyPi kommt an die Steckdose).
+setup_volume_helper() {
+  if ! command -v wpctl > /dev/null; then
+    warn "wpctl fehlt (Paket wireplumber) – HeyPi kann die Lautstärke des Pi nicht regeln"
+    return 0
+  fi
+  local uid percent=""
+  uid="$(desktop_uid)"
+  sed -e "s/@USER@/$DESKTOP_USER/g" -e "s/@UID@/$uid/g" "$HERE/heypi-lautstaerke.service" > "$VOLUME_UNIT.neu"
+  install -m 0644 "$VOLUME_UNIT.neu" "$VOLUME_UNIT"
+  rm -f "$VOLUME_UNIT.neu"
+  systemctl daemon-reload
+  systemctl enable heypi-lautstaerke.service > /dev/null 2>&1
+  systemctl restart heypi-lautstaerke.service
+  for ((i = 0; i < 20; i++)); do
+    percent="$(curl -fsS --max-time 3 --unix-socket "$VOLUME_SOCKET" http://heypi/lautstaerke 2> /dev/null | sed -n 's/.*"prozent":\([0-9]*\).*/\1/p' || true)"
+    [[ -n $percent ]] && break
+    sleep 0.5
+  done
+  if [[ -n $percent ]]; then
+    ok "Lautstärke des Pi über HeyPi regelbar (gerade $percent %)"
+  else
+    warn "Helfer heypi-lautstaerke antwortet nicht: journalctl -u heypi-lautstaerke"
+  fi
 }
 
 image_version() { [[ -f $1 ]] && sed -n "s#^Image=$MA_IMAGE_REPO:##p" "$1" | head -n 1 || true; }
@@ -549,8 +586,9 @@ install_all() {
   install_admin_command
   step "4/8 Dienst heypi"
   install_service
-  step "5/8 squeezelite"
+  step "5/8 Ton: squeezelite und Lautstärke"
   setup_squeezelite
+  setup_volume_helper
   step "6/8 Music Assistant"
   setup_music_assistant
   step "7/8 nginx"
@@ -571,6 +609,11 @@ uninstall_all() {
     systemctl disable --now heypi.service > /dev/null 2>&1 || true
     rm -f "$UNIT"
     ok "Dienst heypi entfernt"
+  fi
+  if [[ -f $VOLUME_UNIT ]]; then
+    systemctl disable --now heypi-lautstaerke.service > /dev/null 2>&1 || true
+    rm -f "$VOLUME_UNIT"
+    ok "Helfer heypi-lautstaerke entfernt"
   fi
   rm -f "$ADMIN_CMD"
   if [[ -e $NGINX_LINK || -e $NGINX_SITE ]]; then

@@ -21,7 +21,15 @@ describe("Einstellungen", () => {
       calendarRefreshMinutes: 10,
       timeZone: "Europe/Berlin",
       fakeCalendar: false,
+      volumeSocket: null,
     });
+  });
+
+  it("nimmt die Lautstärke des Pi über den Helfer", () => {
+    expect(loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_LAUTSTAERKE_SOCKET: "/run/heypi-lautstaerke/socket" }).volumeSocket).toBe(
+      "/run/heypi-lautstaerke/socket",
+    );
+    expect(() => loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_LAUTSTAERKE_SOCKET: "socket" })).toThrow("HEYPI_LAUTSTAERKE_SOCKET");
   });
 
   it("liest Kalender und Monitor-Schlüssel", () => {

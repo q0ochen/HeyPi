@@ -2,7 +2,9 @@
 
 Sprachsteuerung für den Raspberry Pi: „Hey Pi, spiel Musik von Norah Jones“ – und die Lautsprecher am Pi spielen. Bedienung über einen Siri-Kurzbefehl oder eine Web-App mit großem Mikrofon-Knopf. Die Spracherkennung läuft auf dem iPhone bzw. im Browser; der Pi bekommt nur Text, versteht ihn mit festen deutschen Satzmustern und steuert [Music Assistant](https://www.music-assistant.io/). Keine Cloud, keine Kosten.
 
-Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft.
+Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche.
+
+„Lauter“, „leiser“ und „Lautstärke 30 Prozent“ regeln die **Lautstärke des ganzen Pi** (dieselbe wie der Lautsprecher-Regler auf dem Desktop); Music Assistant spielt immer mit 100 %.
 
 > Stand: Version 0.2 – Musik per Text und Sprache, Web-App, Monitor mit Wochenkalender, Einrichtungsskript für den Pi. Getestet gegen Music Assistant 2.10.15 mit squeezelite.
 
@@ -30,7 +32,8 @@ iPhone (Siri-Kurzbefehl) ─┐
 Browser (Web-App)  ───────┼─ HTTPS ─► nginx ─► HeyPi (Node) ─► Music Assistant ─► squeezelite ─► Monitor-Lautsprecher
 später Claude (MCP) ──────┘                         │          (Apple Music, Radio)
 Kiosk-Chromium am Pi (/monitor) ── http://127.0.0.1 ─┤
-                                                    └──► Google Kalender (Privatadresse im iCal-Format)
+                                                    ├──► Google Kalender (Privatadresse im iCal-Format)
+                                                    └──► heypi-lautstaerke (als Desktop-Benutzer) ─► PipeWire (Lautstärke des Pi)
 ```
 
 | Paket | Inhalt |
@@ -64,7 +67,7 @@ Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrsch
   "termine": [{ "id": "…", "titel": "Elternabend", "beginn": "2026-12-10T17:00:00.000Z", "ende": "2026-12-10T18:30:00.000Z", "ganztags": false, "abgesagt": true, "kalender": 0 }] }
 ```
 
-Ganztägiges steht als Tag mit ausschließendem Ende (`"beginn": "2026-12-09", "ende": "2026-12-12"`). Der Monitor-Schlüssel (`HEYPI_MONITOR_TOKEN`) darf nur `/api/kalender` und `/api/status` lesen.
+Ganztägiges steht als Tag mit ausschließendem Ende (`"beginn": "2026-12-09", "ende": "2026-12-12"`). Der Monitor hat einen eigenen Schlüssel (`HEYPI_MONITOR_TOKEN`), der sich getrennt erneuern lässt; er darf Kalender und Status lesen und Befehle schicken.
 
 ## Einstellungen
 
@@ -78,7 +81,8 @@ Der Server liest seine Einstellungen aus der Umgebung (auf dem Pi aus `/etc/heyp
 | `MA_TOKEN` | – | langlebiger Zugangsschlüssel aus Music Assistant (Einstellungen → Profil) |
 | `MA_PLAYER` | `1337-Pi` | Name des Lautsprechers in Music Assistant |
 | `HEYPI_LOG_LEVEL` | `info` | `debug` zeigt mehr im Journal |
-| `HEYPI_MONITOR_TOKEN` | – | Nur-Lese-Schlüssel für den Monitor (≥ 16 Zeichen, anders als `HEYPI_TOKEN`) |
+| `HEYPI_MONITOR_TOKEN` | – | eigener Schlüssel für den Monitor (≥ 16 Zeichen, anders als `HEYPI_TOKEN`) |
+| `HEYPI_LAUTSTAERKE_SOCKET` | – | Steckdose des Helfers `heypi-lautstaerke`: Lautstärke des ganzen Pi statt des Lautsprechers in Music Assistant (auf dem Pi `/run/heypi-lautstaerke/socket`) |
 | `HEYPI_KALENDER_ICS` | – | Kalender: Googles „Privatadresse im iCal-Format“ oder absolute Dateipfade, mehrere durch Leerzeichen getrennt; die Reihenfolge bestimmt Farbe und Vorrang. **Geheim** – erscheint in keinem Protokoll |
 | `HEYPI_KALENDER_ICH` | aus der Kalender-Adresse | eigene E-Mail-Adressen, um eigene Absagen zu erkennen |
 | `HEYPI_KALENDER_MINUTEN` | `10` | so lange gilt ein Abruf der Kalender |

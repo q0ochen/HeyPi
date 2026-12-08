@@ -7,19 +7,22 @@ import Fastify, { LogController, type FastifyInstance, type FastifyReply, type F
 import { NoCalendar, type CalendarPort } from "./calendar/port";
 import { errorAnswer, executeCommand, type CommandResult } from "./handler";
 import type { MusicPort, PlaybackState } from "./music/port";
+import type { VolumePort } from "./volume/port";
 
 declare module "fastify" {
   interface FastifyContextConfig {
-    /** Diese Route darf auch der Nur-Lese-Schlüssel des Monitors aufrufen. */
-    readOnly?: boolean;
+    /** Diese Route darf auch der Monitor-Schlüssel aufrufen. */
+    monitor?: boolean;
   }
 }
 
 export interface AppOptions {
   readonly token: string;
-  /** Nur-Lese-Schlüssel für den Monitor (Kalender und Status). */
+  /** Eigener Schlüssel für den Monitor (Kalender, Status, Musik steuern); getrennt widerrufbar. */
   readonly monitorToken?: string | null;
   readonly music: MusicPort;
+  /** Lautstärke des ganzen Pi; ohne Angabe die des Lautsprechers in Music Assistant. */
+  readonly volume?: VolumePort;
   /** Ohne Angabe: kein Kalender eingetragen. */
   readonly calendar?: CalendarPort;
   /** Ordner mit der gebauten Web-App; ohne `index.html` darin gibt es nur die Schnittstelle. */
@@ -147,14 +150,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       const given = match === null ? null : digest(match[1]);
       if (given !== null && timingSafeEqual(given, expectedToken)) return;
       if (given !== null && expectedMonitorToken !== null && timingSafeEqual(given, expectedMonitorToken)) {
-        if (request.method === "GET" && request.routeOptions.config.readOnly === true) return;
-        return failure(reply, 403, answers.readOnlyKey, "Der Monitor-Schlüssel darf nur Kalender und Status lesen.");
+        if (request.routeOptions.config.monitor === true) return;
+        return failure(reply, 403, answers.unauthorized, "Der Monitor-Schlüssel gilt hier nicht.");
       }
       reply.header("WWW-Authenticate", 'Bearer realm="HeyPi"');
       return failure(reply, 401, answers.unauthorized, "Zugangsschlüssel fehlt oder stimmt nicht.");
     });
 
-    api.post<{ Body: CommandBody }>("/api/befehl", { schema: commandSchema }, async (request) => {
+    api.post<{ Body: CommandBody }>("/api/befehl", { schema: commandSchema, config: { monitor: true } }, async (request) => {
       const body = request.body ?? {};
       const candidates = [...(body.kandidaten ?? []), ...(body.text === undefined ? [] : [body.text])]
         .map((text) => text.trim())
@@ -162,15 +165,26 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       const { command, text } = understand(candidates);
       const result = await executeCommand(command, {
         music,
-        onError: (error) => request.log.warn({ err: error, text }, "Musikquelle meldet einen Fehler"),
+        volume: options.volume,
+        fullMusicVolume: options.volume !== undefined,
+        onError: (error) => request.log.warn({ err: error, text }, "Musikquelle oder Lautstärke meldet einen Fehler"),
       });
       request.log.info({ text, aktion: result.aktion, verstanden: result.verstanden, antwort: result.antwort }, "Befehl");
       return { ...result, erkannt: text };
     });
 
-    api.get("/api/status", { config: { readOnly: true } }, async (request): Promise<StatusResult> => {
+    api.get("/api/status", { config: { monitor: true } }, async (request): Promise<StatusResult> => {
+      // Läuft die Lautstärke über den Pi, zeigt der Status die Lautstärke des Pi.
+      const systemVolume =
+        options.volume === undefined
+          ? Promise.resolve(undefined)
+          : options.volume.get().catch((error: unknown) => {
+              request.log.debug({ err: error }, "Lautstärke des Pi nicht abrufbar");
+              return null;
+            });
       try {
         const status = await music.status();
+        const level = await systemVolume;
         const artists = status.nowPlaying === null ? "" : listArtists(status.nowPlaying.artists);
         return {
           version,
@@ -179,7 +193,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             zustand: status.state,
             titel: status.nowPlaying?.title ?? null,
             kuenstler: artists.length > 0 ? artists : null,
-            lautstaerke: status.volume,
+            lautstaerke: level === undefined ? status.volume : level,
           },
         };
       } catch (error) {
@@ -194,7 +208,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     // Termine für den Monitor; `bis` ist der letzte Tag (einschließlich).
     api.get<{ Querystring: CalendarQuery }>(
       "/api/kalender",
-      { schema: calendarSchema, config: { readOnly: true } },
+      { schema: calendarSchema, config: { monitor: true } },
       async (request, reply): Promise<CalendarResponse | FastifyReply> => {
         const { von, bis } = request.query;
         if (!isDay(von) || !isDay(bis) || daysBetween(von, bis) < 0) {

@@ -50,5 +50,17 @@ writeFileSync(
   join(distDir, "THIRD-PARTY-LICENSES.txt"),
   `HeyPi ${version} enthält diese Pakete:\n\n${sections.join("\n")}`,
 );
+// Der Helfer für die Lautstärke des Pi läuft als eigenes Programm (als Desktop-Benutzer) und braucht nur Node.
+await build({
+  absWorkingDir: serverDir,
+  entryPoints: [join(serverDir, "src", "volume", "helperMain.ts")],
+  outfile: join(distDir, "heypi-lautstaerke.mjs"),
+  bundle: true,
+  platform: "node",
+  target: "node20",
+  format: "esm",
+  legalComments: "none",
+  logLevel: "warning",
+});
 const size = (readFileSync(join(distDir, "heypi-server.mjs")).length / 1024).toFixed(0);
 console.log(`heypi-server.mjs (${size} KiB, ${packages.length} Pakete) in ${relative(rootDir, distDir).split(sep).join("/")}/`);

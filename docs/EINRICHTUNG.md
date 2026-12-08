@@ -88,7 +88,13 @@ Der Bildschirm am Pi zeigt die Woche aus dem Google-Kalender und darunter, was g
 
 Bedienung: Pfeiltasten (oder Bild↑/↓, n/p, j/k) blättern wochenweise, `t` oder Pos1 springt zu heute, ein Klick an den linken oder rechten Rand blättert ebenfalls. Nach 10 Minuten ohne Eingabe zeigt der Monitor wieder die aktuelle Woche. Der Mauszeiger verschwindet nach 3 Sekunden. Beenden: Alt+F4; dauerhaft aus: `sudo heypi monitor aus`.
 
-Auf einem anderen Bildschirm: den Monitor-Link aus `sudo heypi schluessel` öffnen. Der Monitor-Schlüssel darf nur lesen, aber keine Musik steuern.
+Musik am Monitor: unten **Pause/Weiter** und **Nächstes**, daneben ein Feld für Musikwünsche („Norah Jones“, „Radio Bayern 3“ oder auch „Pause“) – Enter schickt ab. Enter oder `/` springt ins Feld, die Leertaste schaltet Pause/Weiter. Die Lautstärke regelst du am Pi selbst (Lautsprecher-Symbol), die Antwort auf einen Wunsch steht kurz unten links.
+
+Auf einem anderen Bildschirm: den Monitor-Link aus `sudo heypi schluessel` öffnen. Der Monitor hat einen eigenen Schlüssel; `sudo heypi neuer-schluessel monitor` erneuert nur ihn.
+
+## 9. Lautstärke (ab 0.2.0)
+
+„Lauter“, „leiser“ und „Lautstärke 30 Prozent“ regeln die Lautstärke des ganzen Pi – dieselbe, die der Lautsprecher-Regler auf dem Desktop zeigt. Music Assistant spielt immer mit 100 %; HeyPi stellt das beim Abspielen und Weiterspielen sicher. Dafür richtet `install.sh` den kleinen Helfer `heypi-lautstaerke` ein: Er läuft als `q0ochen` (nur der kommt an PipeWire) und kann nur die Lautstärke lesen und setzen. `sudo heypi status` zeigt sie.
 
 ## Im Betrieb
 
@@ -104,6 +110,7 @@ Auf einem anderen Bildschirm: den Monitor-Link aus `sudo heypi schluessel` öffn
 | `sudo heypi neuer-schluessel monitor` | neuer Monitor-Schlüssel (der Kiosk am Pi nimmt ihn beim nächsten Start) |
 | `sudo heypi kalender` | Kalender-Adressen neu eintragen (`kalender pruefen` zeigt, was ankommt; `kalender aus` trägt aus) |
 | `sudo heypi monitor an` / `aus` | Monitor beim Anmelden im Vollbild starten / nicht mehr starten |
+| `sudo systemctl restart heypi-lautstaerke` | Lautstärke-Helfer neu starten (macht auch `heypi neustart`) |
 
 Regelmäßig: alle 180 Tage Apple Music in Music Assistant neu anmelden, einmal im Jahr `sudo heypi ma-schluessel`.
 
@@ -118,6 +125,7 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | `/var/lib/heypi/music-assistant` | Daten von Music Assistant |
 | `/etc/containers/systemd/music-assistant.container` | Music Assistant als Dienst (Podman) |
 | `/etc/systemd/user/heypi-squeezelite.service` | squeezelite als Benutzerdienst |
+| `/etc/systemd/system/heypi-lautstaerke.service` | Lautstärke-Helfer (läuft als Desktop-Benutzer, Steckdose `/run/heypi-lautstaerke/socket`) |
 | `/etc/nginx/sites-available/hey.pi.e-ip.eu` | nginx-Seite |
 | `/var/log/heypi/einrichtung.log` | Protokoll der Einrichtung |
 | `~/.config/autostart/heypi-monitor.desktop` | startet den Monitor beim Anmelden (`heypi monitor an`) |
@@ -138,3 +146,5 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | Monitor: „Kalender-Adresse gilt nicht mehr (HTTP 404)“ | Die Privatadresse wurde bei Google zurückgesetzt: neue kopieren, `sudo heypi kalender` |
 | Monitor: „Diesem Bildschirm fehlt der Schlüssel“ | `sudo heypi monitor an` und neu starten, oder den Monitor-Link aus `sudo heypi schluessel` öffnen |
 | Abgelehnte Termine erscheinen nicht durchgestrichen | eigene Adresse in `/etc/heypi/heypi.env` als `HEYPI_KALENDER_ICH=…` eintragen, `sudo systemctl restart heypi` |
+| „Die Lautstärke des Pi kann ich gerade nicht ändern“ | `sudo heypi status`; Helfer neu starten: `sudo systemctl restart heypi-lautstaerke`; Protokoll: `journalctl -u heypi-lautstaerke` |
+| Musik zu leise, obwohl der Pi laut steht | in Music Assistant den Lautsprecher „1337-Pi“ auf 100 % (HeyPi macht das beim nächsten „spiel …“ oder „weiter“ selbst) |

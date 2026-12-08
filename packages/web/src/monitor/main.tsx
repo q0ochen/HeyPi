@@ -3,7 +3,7 @@ import { browserStore, tokenFromHash } from "../settings";
 import { Monitor } from "./Monitor";
 import "./monitor.css";
 
-/** Der Monitor merkt sich seinen eigenen (Nur-Lese-)Schlüssel; sonst gilt der Schlüssel der Web-App. */
+/** Der Monitor merkt sich seinen eigenen Schlüssel; sonst gilt der Schlüssel der Web-App. */
 const MONITOR_KEY = "heypi.monitor";
 const APP_KEY = "heypi.zugang";
 

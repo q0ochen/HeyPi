@@ -1,0 +1,48 @@
+# HeyPi – von install.sh nach /etc/systemd/system/heypi-lautstaerke.service kopiert (@USER@ und @UID@ ersetzt).
+# Kleiner Helfer: liest und setzt die Lautstärke des ganzen Pi (PipeWire von @USER@) für HeyPi – sonst nichts.
+[Unit]
+Description=HeyPi – Lautstärke des Pi
+Documentation=https://github.com/q0ochen/HeyPi
+After=user@@UID@.service
+Wants=user@@UID@.service
+
+[Service]
+Type=simple
+User=@USER@
+Group=heypi
+# Damit wpctl die PipeWire-Sitzung von @USER@ findet (läuft dank linger auch ohne Anmeldung).
+Environment=XDG_RUNTIME_DIR=/run/user/@UID@
+ExecStart=/usr/bin/node /opt/heypi/current/server/heypi-lautstaerke.mjs /run/heypi-lautstaerke/socket
+Restart=on-failure
+RestartSec=5
+
+# Die Steckdose liegt in /run/heypi-lautstaerke (@USER@:heypi, 0750) und ist 0660: nur @USER@ und HeyPi kommen dran.
+RuntimeDirectory=heypi-lautstaerke
+RuntimeDirectoryMode=0750
+UMask=0007
+
+CPUQuota=10%
+MemoryMax=96M
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+# Nur lesend: /run/user/@UID@ (PipeWire) muss erreichbar bleiben.
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

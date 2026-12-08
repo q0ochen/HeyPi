@@ -61,6 +61,14 @@ body {
   font-weight: 500;
 }
 
+.kopf .hinweis {
+  flex: 1;
+  margin: 0;
+  color: var(--warnung);
+  font-size: 0.9em;
+  text-align: right;
+}
+
 .uhr {
   margin: 0;
   font-size: 2.1em;
@@ -284,15 +292,60 @@ body {
   text-align: center;
 }
 
-/* Fußzeile: Musik links, Hinweise zum Kalender rechts */
+/* Fußzeile: was läuft (oder die Antwort auf einen Befehl), Musikwunsch, Pause/Weiter und Nächstes */
 .fuss {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 2em;
-  min-height: 1.7em;
-  padding-top: 0.6vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 1.2em;
+  padding-top: 0.8vh;
   border-top: 1px solid var(--kante);
+}
+
+.fuss button,
+.fuss input {
+  box-sizing: border-box;
+  min-height: 2.3em;
+  padding: 0.3em 0.8em;
+  border: 1px solid var(--kante);
+  border-radius: 0.4em;
+  background: #1b1f2a;
+  color: var(--text);
+  font: inherit;
+}
+
+.fuss button {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.fuss button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fuss input {
+  width: 18em;
+}
+
+.fuss input::placeholder {
+  color: #7c8294;
+}
+
+.fuss input:focus-visible,
+.fuss button:focus-visible {
+  outline: 2px solid var(--heute);
+  outline-offset: 1px;
+}
+
+.wunsch,
+.tasten {
+  display: flex;
+  gap: 0.5em;
+}
+
+.musik.fehler {
+  color: var(--warnung);
 }
 
 .musik {
@@ -302,13 +355,6 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.hinweis {
-  margin: 0;
-  color: var(--warnung);
-  font-size: 0.9em;
-  text-align: right;
 }
 
 .leise,
