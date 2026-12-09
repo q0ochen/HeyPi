@@ -700,7 +700,8 @@ export function Monitor({
     [],
   );
 
-  useEffect(() => saveHidden(hiddenKeys), [hiddenKeys]);
+  // Sofort beim Zeichnen speichern, nicht erst nach dem nächsten Bild: Wer gleich danach neu lädt oder das Fenster schließt, behält die Auswahl.
+  useLayoutEffect(() => saveHidden(hiddenKeys), [hiddenKeys]);
 
   const toggleCalendar = useCallback((key: string) => {
     setHiddenKeys((before) => {
