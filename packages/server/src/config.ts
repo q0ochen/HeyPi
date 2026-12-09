@@ -31,6 +31,8 @@ export interface Config {
   readonly fakeCalendar: boolean;
   /** Steckdose des Helfers heypi-lautstaerke: Lautstärke des ganzen Pi statt des Lautsprechers in Music Assistant. */
   readonly volumeSocket: string | null;
+  /** Vermerk-Datei für „Pi neu starten“ (heypi-neustart.path wacht darüber); `null`: kein Knopf. */
+  readonly rebootFile: string | null;
 }
 
 export class ConfigError extends Error {
@@ -103,6 +105,10 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
   if (volumeSocket !== null && !volumeSocket.startsWith("/")) {
     throw new ConfigError(`HEYPI_LAUTSTAERKE_SOCKET ist kein absoluter Pfad: ${volumeSocket}`);
   }
+  const rebootFile = text(env.HEYPI_NEUSTART_DATEI);
+  if (rebootFile !== null && !rebootFile.startsWith("/")) {
+    throw new ConfigError(`HEYPI_NEUSTART_DATEI ist kein absoluter Pfad: ${rebootFile}`);
+  }
   return {
     host: text(env.HEYPI_HOST) ?? "127.0.0.1",
     port,
@@ -121,5 +127,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
     timeZone,
     fakeCalendar: flag(env.HEYPI_FAKE_KALENDER),
     volumeSocket,
+    rebootFile,
   };
 }

@@ -10,6 +10,10 @@ Type=simple
 User=heypi
 Group=heypi
 EnvironmentFile=/etc/heypi/heypi.env
+# Knopf „Pi neu starten“: HeyPi legt nur diesen Vermerk an, heypi-neustart.path startet dann den Pi neu.
+RuntimeDirectory=heypi
+RuntimeDirectoryMode=0700
+Environment=HEYPI_NEUSTART_DATEI=/run/heypi/neustart
 ExecStart=/usr/bin/node /opt/heypi/current/server/heypi-server.mjs
 Restart=on-failure
 RestartSec=5

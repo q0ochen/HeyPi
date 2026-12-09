@@ -62,6 +62,8 @@ sudo heypi schluessel
 
 Den angezeigten Link einmal auf jedem Gerät öffnen (Laptop, iPhone); die Web-App merkt sich den Schlüssel. Dann den Mikrofon-Knopf antippen und „Spiel Radio Bayern 3“ sagen. Auf dem iPhone als Home-Bildschirm-App fragt sie einmal nach dem Schlüssel (Safari und Home-Bildschirm teilen ihn nicht).
 
+Ganz unten in der Web-App startet **Pi neu starten** den Pi neu – erst nach einer Rückfrage und nur mit dem normalen Schlüssel, nicht mit dem des Monitors. Nach etwa einer Minute ist HeyPi wieder da; die Musik startet danach nicht von selbst.
+
 ## 7. Siri-Kurzbefehl
 
 Anleitung: [SIRI-KURZBEFEHL.md](SIRI-KURZBEFEHL.md). Die Zeile für den Header kopiert die Web-App auf dem iPhone (unten „Schlüssel für Siri kopieren“); `sudo heypi schluessel` zeigt sie auch.
@@ -142,6 +144,7 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | `/etc/nginx/sites-available/hey.pi.e-ip.eu` | nginx-Seite |
 | `/var/log/heypi/einrichtung.log` | Protokoll der Einrichtung |
 | `/usr/local/bin/heypi-monitor` | Befehl zum Öffnen und Schließen des Monitors |
+| `/etc/systemd/system/heypi-neustart.path` und `.service` | Knopf „Pi neu starten“: HeyPi legt `/run/heypi/neustart` an, systemd startet den Pi neu |
 | `~/.config/heypi/monitor-adresse` | Adresse samt Monitor-Schlüssel für den Kiosk (nur für den Benutzer lesbar) |
 | `~/.local/share/applications/heypi-monitor.desktop` | Eintrag „HeyPi-Monitor“ im Startmenü (legt `heypi monitor an` an) |
 | `~/.config/heypi-kiosk` | eigenes Chromium-Profil des Kiosks |

@@ -83,6 +83,9 @@ export const answers = {
     return `Ich finde den Lautsprecher ${name} nicht in Music Assistant.`;
   },
   unauthorized: "Der Zugangsschlüssel für HeyPi fehlt oder stimmt nicht.",
+  rebooting: "Der Pi startet neu. In etwa einer Minute ist HeyPi wieder da.",
+  rebootUnavailable: "Neu starten ist auf diesem Pi nicht eingerichtet.",
+  rebootFailed: "Den Neustart konnte ich nicht anstoßen.",
   volumeUnavailable: "Die Lautstärke des Pi kann ich gerade nicht ändern.",
   badRequest: "Das konnte ich nicht lesen. Schick mir einen Satz als Text.",
   internalError: "Da ist bei mir etwas schiefgegangen.",

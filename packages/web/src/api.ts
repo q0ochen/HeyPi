@@ -45,6 +45,8 @@ export interface HeyPiApi {
   status(options?: { readonly volume?: boolean }): Promise<StatusResponse>;
   /** Termine vom Tag `from` bis einschließlich `to`. */
   calendar(from: Day, to: Day, options?: { readonly fresh?: boolean }): Promise<CalendarResponse>;
+  /** Startet den Pi neu (nur mit dem Hauptschlüssel). */
+  reboot(): Promise<CommandResponse>;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -89,6 +91,7 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
         `/api/kalender?von=${encodeURIComponent(from)}&bis=${encodeURIComponent(to)}${options?.fresh === true ? "&neu=ja" : ""}`,
         { method: "GET" },
       ),
+    reboot: () => request<CommandResponse>("/api/neustart", { method: "POST" }),
   };
 }
 

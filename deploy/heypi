@@ -117,6 +117,7 @@ cmd_status() {
   printf 'HeyPi %s\n' "$version"
   state="$(unit_state heypi.service)"
   [[ $state == active ]] && ok "Dienst heypi läuft" || bad "Dienst heypi: $state"
+  systemctl is-active --quiet heypi-neustart.path && ok "Knopf „Pi neu starten“ bereit" || info "Knopf „Pi neu starten“ nicht bereit: sudo heypi update"
   state="$(unit_state music-assistant.service)"
   local image
   image="$(sed -n 's/^Image=//p' "$QUADLET" 2>/dev/null | head -n 1 || true)"

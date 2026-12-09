@@ -287,6 +287,31 @@ input:focus-visible {
   margin-left: auto;
 }
 
+.reboot-ask {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.reboot-ask p {
+  margin: 0;
+  color: var(--text);
+}
+
+.reboot-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+/* Schrift in der Hintergrundfarbe: kräftig im hellen und im dunklen Modus. */
+.danger {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: var(--bg);
+}
+
 .siri-copy {
   flex-basis: 100%;
   margin: 0;

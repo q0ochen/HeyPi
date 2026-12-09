@@ -1,0 +1,12 @@
+# HeyPi – von install.sh nach /etc/systemd/system/heypi-neustart.path kopiert.
+# Knopf „Pi neu starten“ in der Web-App: HeyPi legt /run/heypi/neustart an, diese Einheit startet dann
+# heypi-neustart.service. HeyPi selbst bekommt so keine Administratorrechte.
+[Unit]
+Description=HeyPi – wartet auf den Wunsch, den Pi neu zu starten
+
+[Path]
+PathExists=/run/heypi/neustart
+Unit=heypi-neustart.service
+
+[Install]
+WantedBy=multi-user.target

@@ -59,6 +59,8 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   const [text, setText] = useState("");
   const [tokenInput, setTokenInput] = useState("");
   const [siriCopy, setSiriCopy] = useState<SiriCopy>("idle");
+  /** „Pi neu starten“ angetippt: erst nachfragen. */
+  const [rebootAsk, setRebootAsk] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const siriFieldRef = useRef<HTMLInputElement>(null);
   const nextId = useRef(1);
@@ -211,6 +213,25 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     setSiriCopy((await copy(authorizationValue(token))) ? "copied" : "manual");
   };
 
+  const onReboot = async () => {
+    setRebootAsk(false);
+    if (api === null) return;
+    try {
+      const response = await api.reboot();
+      addEntry("Pi neu starten", response.antwort, true);
+      say(response.antwort);
+      setStatusLine("Der Pi startet neu …");
+    } catch (error) {
+      if (error instanceof UnauthorizedError) {
+        logout(error.message);
+        return;
+      }
+      const message = error instanceof ApiError ? error.message : "Das hat nicht geklappt.";
+      addEntry("Pi neu starten", message, false);
+      say(message);
+    }
+  };
+
   const onSpeakChange = (event: Event) => {
     const value = (event.currentTarget as HTMLInputElement).checked;
     settings.speak = value;
@@ -341,11 +362,34 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
         <button type="button" class="link" onClick={() => void onCopyForSiri()}>
           Schlüssel für Siri kopieren
         </button>
+        <button type="button" class="link" aria-expanded={rebootAsk} onClick={() => setRebootAsk(true)}>
+          Pi neu starten
+        </button>
         {version !== null && <span class="version">Version {version}</span>}
         {siriCopy === "copied" && (
           <p class="siri-copy" role="status">
             Kopiert. Im Siri-Kurzbefehl als Wert des Headers „Authorization“ einfügen.
           </p>
+        )}
+        {rebootAsk && (
+          <div class="reboot-ask" role="group" aria-label="Neustart bestätigen">
+            <p>Den Pi wirklich neu starten? Die Musik hört auf, und HeyPi ist etwa eine Minute weg.</p>
+            <div class="reboot-buttons">
+              <button
+                type="button"
+                class="danger"
+                onClick={() => {
+                  prepareSpeech();
+                  void onReboot();
+                }}
+              >
+                Ja, neu starten
+              </button>
+              <button type="button" onClick={() => setRebootAsk(false)}>
+                Abbrechen
+              </button>
+            </div>
+          </div>
         )}
         {siriCopy === "manual" && (
           <div class="siri-copy">

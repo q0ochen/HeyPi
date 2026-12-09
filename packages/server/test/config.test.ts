@@ -22,6 +22,7 @@ describe("Einstellungen", () => {
       timeZone: "Europe/Berlin",
       fakeCalendar: false,
       volumeSocket: null,
+      rebootFile: null,
     });
   });
 
@@ -30,6 +31,11 @@ describe("Einstellungen", () => {
       "/run/heypi-lautstaerke/socket",
     );
     expect(() => loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_LAUTSTAERKE_SOCKET: "socket" })).toThrow("HEYPI_LAUTSTAERKE_SOCKET");
+  });
+
+  it("nimmt den Vermerk für „Pi neu starten“ nur als absoluten Pfad", () => {
+    expect(loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_NEUSTART_DATEI: "/run/heypi/neustart" }).rebootFile).toBe("/run/heypi/neustart");
+    expect(() => loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_NEUSTART_DATEI: "neustart" })).toThrow("HEYPI_NEUSTART_DATEI");
   });
 
   it("liest Kalender und Monitor-Schlüssel", () => {

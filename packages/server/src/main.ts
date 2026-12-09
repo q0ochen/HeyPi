@@ -9,6 +9,7 @@ import { NoCalendar, type CalendarPort } from "./calendar/port";
 import { ConfigError, loadConfig, type Config } from "./config";
 import { FakeMusic } from "./music/fake";
 import { MusicAssistantMusic } from "./music/musicAssistant";
+import { FileReboot } from "./reboot";
 import type { MusicPort } from "./music/port";
 import { VERSION } from "./version";
 import { RememberedVolume } from "./volume/port";
@@ -60,6 +61,7 @@ async function main(): Promise<void> {
     music: createMusic(config),
     volume: config.volumeSocket === null ? undefined : new RememberedVolume(new SystemVolume(config.volumeSocket)),
     calendar: createCalendar(config, () => logger),
+    reboot: config.rebootFile === null ? undefined : new FileReboot(config.rebootFile),
     webDir: config.webDir,
     logger: { level: config.logLevel },
     version: VERSION,

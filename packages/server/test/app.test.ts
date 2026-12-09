@@ -1,12 +1,14 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { answers } from "@heypi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
 import { FakeCalendar } from "../src/calendar/fake";
 import { NO_CALENDAR_HINT, type CalendarPort } from "../src/calendar/port";
 import { FakeMusic } from "../src/music/fake";
 import { MusicUnavailableError } from "../src/music/port";
+import { FileReboot, type RebootPort } from "../src/reboot";
 import { FakeVolume, VolumeUnavailableError } from "../src/volume/port";
 
 const TOKEN = "test-zugang-0123456789abcdef";
@@ -286,5 +288,53 @@ describe("Web-App", () => {
   it("kommt ohne gebaute Web-App aus", async () => {
     const server = await app(new FakeMusic(), join(webDir, "fehlt"));
     expect((await server.inject({ method: "GET", url: "/" })).statusCode).toBe(404);
+  });
+});
+
+describe("Neustart des Pi", () => {
+  class FakeReboot implements RebootPort {
+    requests = 0;
+    async request(): Promise<void> {
+      this.requests += 1;
+    }
+  }
+
+  it("stößt den Neustart mit dem Hauptschlüssel an", async () => {
+    const reboot = new FakeReboot();
+    const server = await buildApp({ token: TOKEN, music: new FakeMusic(), reboot, version: "9.9.9" });
+    const response = await server.inject({ method: "POST", url: "/api/neustart", headers: auth });
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toEqual({ verstanden: true, aktion: "reboot", antwort: answers.rebooting });
+    expect(reboot.requests).toBe(1);
+  });
+
+  it("lässt den Monitor-Schlüssel und Fremde nicht neu starten", async () => {
+    const reboot = new FakeReboot();
+    const monitorToken = "monitor-0123456789";
+    const server = await buildApp({ token: TOKEN, monitorToken, music: new FakeMusic(), reboot, version: "9.9.9" });
+    const monitor = await server.inject({ method: "POST", url: "/api/neustart", headers: { authorization: `Bearer ${monitorToken}` } });
+    expect(monitor.statusCode).toBe(403);
+    const stranger = await server.inject({ method: "POST", url: "/api/neustart" });
+    expect(stranger.statusCode).toBe(401);
+    expect(reboot.requests).toBe(0);
+  });
+
+  it("sagt, wenn der Knopf nicht eingerichtet ist oder der Vermerk nicht geht", async () => {
+    const without = await buildApp({ token: TOKEN, music: new FakeMusic(), version: "9.9.9" });
+    const missing = await without.inject({ method: "POST", url: "/api/neustart", headers: auth });
+    expect(missing.statusCode).toBe(503);
+    expect(missing.json().antwort).toBe(answers.rebootUnavailable);
+    const broken = await buildApp({ token: TOKEN, music: new FakeMusic(), reboot: new FileReboot("/gibt-es-nicht/neustart"), version: "9.9.9" });
+    const failed = await broken.inject({ method: "POST", url: "/api/neustart", headers: auth });
+    expect(failed.statusCode).toBe(500);
+    expect(failed.json().antwort).toBe(answers.rebootFailed);
+  });
+
+  it("legt den Vermerk für heypi-neustart.path an", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "heypi-neustart-"));
+    const file = join(dir, "neustart");
+    await new FileReboot(file).request();
+    expect(existsSync(file)).toBe(true);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 });

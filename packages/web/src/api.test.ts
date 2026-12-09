@@ -45,6 +45,22 @@ describe("Schnittstelle zum Pi", () => {
   });
 });
 
+describe("Neustart", () => {
+  it("schickt POST /api/neustart mit dem Schlüssel und gibt die Antwort weiter", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetchImpl: FetchLike = async (url, init) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ verstanden: true, aktion: "reboot", antwort: "Der Pi startet neu." }), { status: 202 });
+    };
+    const response = await createApi("geheim-0123456789", fetchImpl).reboot();
+    expect(response.antwort).toBe("Der Pi startet neu.");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("/api/neustart");
+    expect(calls[0]?.init.method).toBe("POST");
+    expect((calls[0]?.init.headers as Record<string, string>).Authorization).toBe("Bearer geheim-0123456789");
+  });
+});
+
 describe("Statuszeile", () => {
   const status = (musik: Partial<StatusResponse["musik"]>): StatusResponse => ({
     version: "0.1.0",

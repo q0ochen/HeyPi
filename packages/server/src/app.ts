@@ -7,6 +7,7 @@ import Fastify, { LogController, type FastifyInstance, type FastifyReply, type F
 import { NoCalendar, type CalendarPort } from "./calendar/port";
 import { errorAnswer, executeCommand, type CommandResult } from "./handler";
 import type { MusicPort, PlaybackState } from "./music/port";
+import type { RebootPort } from "./reboot";
 import type { VolumePort } from "./volume/port";
 
 declare module "fastify" {
@@ -25,6 +26,8 @@ export interface AppOptions {
   readonly volume?: VolumePort;
   /** Ohne Angabe: kein Kalender eingetragen. */
   readonly calendar?: CalendarPort;
+  /** „Pi neu starten“; ohne Angabe gibt es den Knopf nicht. */
+  readonly reboot?: RebootPort;
   /** Ordner mit der gebauten Web-App; ohne `index.html` darin gibt es nur die Schnittstelle. */
   readonly webDir?: string | null;
   readonly logger?: FastifyServerOptions["logger"];
@@ -158,6 +161,22 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       }
       reply.header("WWW-Authenticate", 'Bearer realm="HeyPi"');
       return failure(reply, 401, answers.unauthorized, "Zugangsschlüssel fehlt oder stimmt nicht.");
+    });
+
+    // Nur mit dem Hauptschlüssel: Der Monitor-Schlüssel steuert Musik und Kalender, nicht den Pi.
+    api.post("/api/neustart", async (request, reply) => {
+      const reboot = options.reboot;
+      if (reboot === undefined) return failure(reply, 503, answers.rebootUnavailable, "Neustart ist nicht eingerichtet.");
+      try {
+        await reboot.request();
+      } catch (error) {
+        request.log.error({ err: error }, "Neustart ließ sich nicht anstoßen");
+        return failure(reply, 500, answers.rebootFailed, "Neustart ließ sich nicht anstoßen.");
+      }
+      request.log.warn("Neustart des Pi angefordert");
+      // Dieselbe Form wie die Antwort auf einen Befehl, damit die Web-App sie genauso zeigt.
+      const body: Omit<CommandResult, "aktion"> & { aktion: "reboot" } = { verstanden: true, aktion: "reboot", antwort: answers.rebooting };
+      return reply.code(202).send(body);
     });
 
     api.post<{ Body: CommandBody }>("/api/befehl", { schema: commandSchema, config: { monitor: true } }, async (request) => {

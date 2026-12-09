@@ -51,6 +51,9 @@ UNIT=/etc/systemd/system/heypi.service
 USER_UNIT=/etc/systemd/user/heypi-squeezelite.service
 VOLUME_UNIT=/etc/systemd/system/heypi-lautstaerke.service
 VOLUME_SOCKET=/run/heypi-lautstaerke/socket
+REBOOT_PATH=/etc/systemd/system/heypi-neustart.path
+REBOOT_SERVICE=/etc/systemd/system/heypi-neustart.service
+REBOOT_FILE=/run/heypi/neustart
 NGINX_SITE=/etc/nginx/sites-available/$SERVER_NAME
 NGINX_LINK=/etc/nginx/sites-enabled/$SERVER_NAME
 ADMIN_CMD=/usr/local/sbin/heypi
@@ -386,8 +389,13 @@ update_monitor_start() {
 
 install_service() {
   install -m 0644 "$HERE/heypi.service" "$UNIT"
+  # Knopf „Pi neu starten“: HeyPi legt einen Vermerk an, diese beiden Einheiten starten dann den Pi neu.
+  install -m 0644 "$HERE/heypi-neustart.service" "$REBOOT_SERVICE"
+  install -m 0644 "$HERE/heypi-neustart.path" "$REBOOT_PATH"
+  rm -f "$REBOOT_FILE"
   systemctl daemon-reload
   systemctl enable heypi.service > /dev/null 2>&1
+  systemctl enable --now heypi-neustart.path > /dev/null 2>&1
   systemctl restart heypi.service
   ok "Dienst heypi läuft neu"
 }
@@ -541,6 +549,11 @@ verify() {
   port="${port:-8930}"
   if wait_for_url "http://127.0.0.1:$port/api/gesund" 30; then
     ok "HeyPi antwortet auf 127.0.0.1:$port"
+    if systemctl is-active --quiet heypi-neustart.path; then
+      ok "Knopf „Pi neu starten“ bereit"
+    else
+      warn "Knopf „Pi neu starten“ ist nicht bereit – systemctl status heypi-neustart.path"
+    fi
   else
     journalctl -u heypi -n 20 --no-pager || true
     rollback_release
@@ -641,6 +654,11 @@ uninstall_all() {
     systemctl disable --now heypi-lautstaerke.service > /dev/null 2>&1 || true
     rm -f "$VOLUME_UNIT"
     ok "Helfer heypi-lautstaerke entfernt"
+  fi
+  if [[ -f $REBOOT_PATH || -f $REBOOT_SERVICE ]]; then
+    systemctl disable --now heypi-neustart.path > /dev/null 2>&1 || true
+    rm -f "$REBOOT_PATH" "$REBOOT_SERVICE"
+    ok "Knopf „Pi neu starten“ entfernt"
   fi
   rm -f "$ADMIN_CMD" "$MONITOR_CMD"
   if [[ -e $NGINX_LINK || -e $NGINX_SITE ]]; then

@@ -1,5 +1,6 @@
+import { existsSync, rmSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { E2E_TOKEN } from "../playwright.config";
+import { E2E_REBOOT_FILE, E2E_TOKEN } from "../playwright.config";
 
 /** Sammelt Fehler der Seite, z. B. Verstöße gegen die Content-Security-Policy. */
 function collectErrors(page: Page): string[] {
@@ -115,4 +116,24 @@ test("zeigt die Header-Zeile zum Abschreiben, wenn Kopieren nicht geht", async (
   expect(await field.evaluate((input: HTMLInputElement) => input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0))).toBe(
     `Bearer ${E2E_TOKEN}`,
   );
+});
+
+test("startet den Pi erst nach der Rückfrage neu", async ({ page }) => {
+  rmSync(E2E_REBOOT_FILE, { force: true });
+  const errors = collectErrors(page);
+  await page.goto(`/#token=${E2E_TOKEN}`);
+  await page.getByRole("button", { name: "Pi neu starten" }).click();
+  const ask = page.getByRole("group", { name: "Neustart bestätigen" });
+  await expect(ask).toContainText("Den Pi wirklich neu starten?");
+  await ask.getByRole("button", { name: "Abbrechen" }).click();
+  await expect(ask).toHaveCount(0);
+  expect(existsSync(E2E_REBOOT_FILE)).toBe(false);
+
+  await page.getByRole("button", { name: "Pi neu starten" }).click();
+  await ask.getByRole("button", { name: "Ja, neu starten" }).click();
+  await expect(page.locator(".answer.latest .reply")).toHaveText("Der Pi startet neu. In etwa einer Minute ist HeyPi wieder da.");
+  await expect(ask).toHaveCount(0);
+  expect(existsSync(E2E_REBOOT_FILE)).toBe(true);
+  rmSync(E2E_REBOOT_FILE, { force: true });
+  expect(errors).toEqual([]);
 });

@@ -1,8 +1,13 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 
 export const E2E_PORT = 8931;
 export const E2E_TOKEN = "e2e-zugang-0123456789";
 export const E2E_MONITOR_TOKEN = "e2e-monitor-0123456789";
+/** Vermerk für „Pi neu starten“: Der Test sieht nach, ob der Server ihn anlegt (auf dem Pi startet dann systemd neu). */
+// Fester Name: Die Tests laufen in einem anderen Prozess als der Server, der diese Datei auch liest.
+export const E2E_REBOOT_FILE = join(tmpdir(), `heypi-e2e-neustart-${E2E_PORT}`);
 
 // Testet die gebaute Web-App und den Monitor gegen den gebündelten Server mit Musik- und Kalender-Attrappe (vorher: npm run build).
 // Google Chrome ist hier und auf den GitHub-Rechnern installiert; Playwright muss keinen Browser laden.
@@ -31,6 +36,7 @@ export default defineConfig({
       HEYPI_FAKE_KALENDER: "1",
       HEYPI_WEB_DIR: "dist",
       HEYPI_LOG_LEVEL: "warn",
+      HEYPI_NEUSTART_DATEI: E2E_REBOOT_FILE,
     },
   },
 });

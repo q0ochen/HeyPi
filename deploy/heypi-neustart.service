@@ -1,0 +1,9 @@
+# HeyPi – von install.sh nach /etc/systemd/system/heypi-neustart.service kopiert.
+# Läuft nur über heypi-neustart.path und kann nichts anderes, als den Pi neu zu starten.
+[Unit]
+Description=HeyPi – Pi auf Wunsch neu starten
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rm -f /run/heypi/neustart
+ExecStart=/usr/bin/systemctl --no-block reboot
