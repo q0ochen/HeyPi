@@ -2,6 +2,7 @@
 # heypi – HeyPi auf dem Pi verwalten. Liegt nach der Einrichtung unter /usr/local/sbin/heypi.
 #
 #   heypi status                 Stand von HeyPi, Music Assistant, squeezelite und nginx
+#   heypi auslastung [MINUTEN]   wie stark der Pi arbeitet: CPU und Speicher je Dienst, Temperatur, Drosselung (Standard 1 Minute, 30s = 30 Sekunden)
 #   sudo heypi schluessel        Zugangsschlüssel und Links für Web-App, Siri-Kurzbefehl und Monitor zeigen
 #   sudo heypi neuer-schluessel [monitor]  neuen Zugangsschlüssel (oder Monitor-Schlüssel) erzeugen
 #   sudo heypi kalender          Google-Kalender für den Monitor eintragen (fragt die geheime iCal-Adresse)
@@ -26,6 +27,8 @@ QUADLET=/etc/containers/systemd/music-assistant.container
 STATE_FILE=/var/lib/heypi/einrichtung.state
 MA_IMAGE_REPO="ghcr.io/music-assistant/server"
 SERVER_NAME="${HEYPI_SERVER_NAME:-hey.pi.e-ip.eu}"
+# Temperatur des Prozessors in Tausendstel Grad
+THERMAL=/sys/class/thermal/thermal_zone0/temp
 
 ok()   { printf '  ✓ %s\n' "$*"; }
 info() { printf '  · %s\n' "$*"; }
@@ -373,6 +376,260 @@ cmd_monitor() {
   esac
 }
 
+# ---------------------------------------------------------------------------------------------------------------
+# Auslastung: misst eine Weile, wie viel Rechenzeit HeyPi, Music Assistant, squeezelite, Monitor und der Rest
+# brauchen – ohne sudo, alles aus /proc, /sys und systemd.
+
+# „PID Takte Name“ für alle Prozesse (Takte = utime + stime). Namen ohne Leerzeichen, „kworker/2:1“ zählt als „kworker“.
+all_ticks() {
+  head -q -n 1 /proc/[0-9]*/stat 2> /dev/null | awk '{
+    lp = index($0, "("); rp = 0
+    for (i = length($0); i > lp; i--) if (substr($0, i, 1) == ")") { rp = i; break }
+    if (!lp || !rp) next
+    name = substr($0, lp + 1, rp - lp - 1)
+    sub(/\/.*/, "", name); gsub(/[ \t]/, "_", name)
+    split(substr($0, rp + 2), f, " ")
+    print $1, f[12] + f[13], name
+  }' || true
+}
+
+# Rechenzeit, die systemd für einen Dienst zählt, in Nanosekunden (leer: läuft nicht oder wird nicht gezählt).
+unit_cpu_ns() {
+  local value
+  value="$(systemctl show -p CPUUsageNSec --value "$1" 2> /dev/null || true)"
+  if [[ $value =~ ^[0-9]+$ ]]; then echo "$value"; fi
+}
+
+# Prozesse eines Dienstes samt Untergruppen (bei Music Assistant steckt dort der Container).
+unit_pids() {
+  local group
+  group="$(systemctl show -p ControlGroup --value "$1" 2> /dev/null || true)"
+  if [[ -n $group && -d /sys/fs/cgroup$group ]]; then
+    find "/sys/fs/cgroup$group" -name cgroup.procs -exec cat {} + 2> /dev/null || true
+  fi
+}
+
+# Prozesse des Monitors: heypi-monitor startet Chromium mit setsid, alles in dieser Sitzung gehört dazu.
+# Das Muster verlangt Chromium vorne, damit kein Editor oder Terminal mit diesem Text mitgezählt wird.
+monitor_pids() {
+  local main session
+  main="$(pgrep -o -f -- '^[^ ]*chrom[^ ]* .*--user-data-dir=[^ ]*heypi-kiosk' || true)"
+  [[ -n $main ]] || return 0
+  session="$(ps -o sid= -p "$main" 2> /dev/null | tr -d ' ' || true)"
+  if [[ -n $session && $session != 0 ]]; then pgrep -s "$session" || true; else echo "$main"; fi
+}
+
+# Takte, die die genannten Prozesse zwischen zwei Aufnahmen von all_ticks gerechnet haben. $1, $2: Aufnahmen.
+ticks_of() {
+  local before=$1 after=$2
+  shift 2
+  (($# > 0)) || { echo 0; return 0; }
+  awk -v list="$*" '
+    BEGIN { n = split(list, p, " "); for (i = 1; i <= n; i++) want[p[i]] = 1 }
+    FNR == NR { start[$1] = $2; next }
+    ($1 in want) { d = $2 - (($1 in start) ? start[$1] : 0); if (d > 0) sum += d }
+    END { printf "%d", sum }
+  ' <(printf '%s\n' "$before") <(printf '%s\n' "$after")
+}
+
+# Die drei Programme mit der meisten Rechenzeit außerhalb der gezählten. $3: Takte für 100 % eines Kerns.
+rest_top() {
+  local before=$1 after=$2 full=$3
+  shift 3
+  awk -v list="$*" -v full="$full" '
+    BEGIN { n = split(list, p, " "); for (i = 1; i <= n; i++) skip[p[i]] = 1 }
+    FNR == NR { start[$1] = $2; next }
+    !($1 in skip) { d = $2 - (($1 in start) ? start[$1] : 0); if (d > 0) by[$3] += d }
+    END { for (name in by) if (100 * by[name] / full >= 0.05) printf "%.1f %s\n", 100 * by[name] / full, name }
+  ' <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sort -rn | head -n 3 | awk '{ printf "%s%s %s %%", (NR > 1 ? ", " : ""), $2, $1 }' | tr . ,
+}
+
+# Speicher (RSS) der Prozesse in MB; leer ohne Prozesse.
+rss_mb() {
+  (($# > 0)) || return 0
+  local pid files=()
+  for pid in "$@"; do files+=("/proc/$pid/status"); done
+  { cat "${files[@]}" 2> /dev/null || true; } | awk '/^VmRSS:/ { kb += $2 } END { printf "%d", kb / 1024 }'
+}
+
+# „Takte beschäftigt, Takte gesamt“ des ganzen Pi aus der ersten Zeile von /proc/stat.
+cpu_jiffies() { awk '/^cpu / { busy = $2 + $3 + $4 + $7 + $8 + $9; print busy, busy + $5 + $6; exit }' /proc/stat; }
+
+temp_milli() {
+  local value
+  value="$(cat "$THERMAL" 2> /dev/null || true)"
+  if [[ $value =~ ^[0-9]+$ ]]; then echo "$value"; fi
+}
+
+# Anteil in Prozent mit einer Nachkommastelle und Komma.
+percent() { awk -v n="$1" -v d="$2" 'BEGIN { printf "%.1f", (d > 0 ? 100 * n / d : 0) }' | tr . ,; }
+
+# Text links auf Breite auffüllen / rechtsbündig setzen (zählt Zeichen, nicht Bytes: wichtig für Umlaute).
+fill() { printf '%s%*s' "$1" $(($2 > ${#1} ? $2 - ${#1} : 0)) ''; }
+right() { printf '%*s%s' $(($2 > ${#1} ? $2 - ${#1} : 0)) '' "$1"; }
+
+# Was get_throttled meldet, in Worten.
+throttle_text() {
+  local raw value now=() past=()
+  raw="$(vcgencmd get_throttled 2> /dev/null || true)"
+  value="${raw#*=}"
+  [[ $value =~ ^0x[0-9a-fA-F]+$ ]] || return 0
+  if ((value == 0)); then
+    echo "seit dem Start nie, Stromversorgung in Ordnung"
+    return 0
+  fi
+  ((value & 0x1)) && now+=("Unterspannung")
+  ((value & 0x2)) && now+=("Takt begrenzt")
+  ((value & 0x4)) && now+=("gebremst")
+  ((value & 0x8)) && now+=("Temperaturgrenze")
+  ((value & 0x10000)) && past+=("Unterspannung")
+  ((value & 0x20000)) && past+=("Takt begrenzt")
+  ((value & 0x40000)) && past+=("gebremst")
+  ((value & 0x80000)) && past+=("Temperaturgrenze")
+  local text=""
+  ((${#now[@]} == 0)) || text="gerade: $(join_comma "${now[@]}")"
+  ((${#past[@]} == 0)) || text+="${text:+ · }seit dem Start: $(join_comma "${past[@]}")"
+  echo "$text ($value)"
+}
+
+join_comma() {
+  local IFS=,
+  local text="$*"
+  echo "${text//,/, }"
+}
+
+cmd_auslastung() {
+  local arg=${1:-1} seconds label
+  if [[ $arg =~ ^([0-9]{1,4})s$ ]]; then
+    seconds=$((10#${BASH_REMATCH[1]}))
+  elif [[ $arg =~ ^([0-9]{1,3})(m|min)?$ ]]; then
+    seconds=$((10#${BASH_REMATCH[1]} * 60))
+  else
+    fail "heypi auslastung [Minuten] – etwa heypi auslastung 10, in Sekunden: heypi auslastung 30s"
+  fi
+  ((seconds >= 5 && seconds <= 3600)) || fail "Bitte zwischen 5 Sekunden und 60 Minuten messen"
+  if ((seconds % 60 == 0)); then
+    label="$((seconds / 60)) Minute"
+    ((seconds == 60)) || label+="n"
+  else
+    label="$seconds Sekunden"
+  fi
+
+  local units=(heypi.service heypi-lautstaerke.service music-assistant.service)
+  local names=("HeyPi" "Lautstärke-Helfer" "Music Assistant")
+  local -A ns_before=() ns_after=() loaded=()
+  local unit hz cores before after cpu_before cpu_after t0 t1 began temp_first temp_max temp_now
+  hz="$(getconf CLK_TCK)"
+  cores="$(nproc)"
+  for unit in "${units[@]}"; do
+    [[ $(systemctl show -p LoadState --value "$unit" 2> /dev/null || true) == loaded ]] && loaded[$unit]=1
+    ns_before[$unit]="$(unit_cpu_ns "$unit")"
+  done
+  before="$(all_ticks)"
+  cpu_before="$(cpu_jiffies)"
+  t0="$(date +%s%N)"
+  began="$(date +%H:%M:%S)"
+  temp_first="$(temp_milli)"
+  temp_max="$temp_first"
+  printf 'Messe %s, bis %s – Strg+C bricht ab.\n' "$label" "$(date -d "+$seconds seconds" +%H:%M:%S)"
+
+  trap 'printf "\n"; exit 130' INT
+  local end=$((SECONDS + seconds)) left
+  while ((SECONDS < end)); do
+    sleep 1
+    temp_now="$(temp_milli)"
+    if [[ -n $temp_now && ( -z $temp_max || $temp_now -gt $temp_max ) ]]; then temp_max=$temp_now; fi
+    if [[ -t 1 ]]; then
+      left=$((end - SECONDS))
+      ((left >= 0)) || left=0
+      printf '\r  noch %d:%02d ' $((left / 60)) $((left % 60))
+    fi
+  done
+  if [[ -t 1 ]]; then printf '\r%20s\r' ''; fi
+  trap - INT
+
+  for unit in "${units[@]}"; do ns_after[$unit]="$(unit_cpu_ns "$unit")"; done
+  after="$(all_ticks)"
+  cpu_after="$(cpu_jiffies)"
+  t1="$(date +%s%N)"
+
+  local elapsed full whole_core sum_core=0 counted=() rows=() pids=() cpu mem i
+  elapsed=$((t1 - t0))
+  # Takte für 100 % eines Kerns über die Messdauer
+  full="$(awk -v e="$elapsed" -v hz="$hz" 'BEGIN { printf "%.3f", e / 1e9 * hz }')"
+  # Ganzer Pi in Prozent eines Kerns: beschäftigte Takte aller Kerne geteilt durch die Takte eines Kerns
+  whole_core="$(awk -v b0="${cpu_before% *}" -v t0="${cpu_before#* }" -v b1="${cpu_after% *}" -v t1="${cpu_after#* }" -v n="$cores" \
+    'BEGIN { printf "%.4f", (t1 > t0 ? 100 * n * (b1 - b0) / (t1 - t0) : 0) }')"
+
+  # Eine Zeile: Name, CPU (Zahl in Prozent eines Kerns oder Text), Speicher in MB (oder leer)
+  add_row() {
+    local shown=$2
+    if [[ $2 =~ ^[0-9.]+$ ]]; then
+      shown="$(printf '%.1f %%' "$2" | tr . ,)"
+      sum_core="$(awk -v a="$sum_core" -v b="$2" 'BEGIN { printf "%.4f", a + b }')"
+    fi
+    rows+=("  $(fill "$1" 22)$(right "$shown" 9)$(right "${3:+$3 MB}" 10)")
+  }
+
+  for i in "${!units[@]}"; do
+    unit=${units[$i]}
+    [[ -n ${loaded[$unit]:-} ]] || continue
+    mapfile -t pids < <(unit_pids "$unit")
+    counted+=("${pids[@]}")
+    if [[ -n ${ns_before[$unit]} && -n ${ns_after[$unit]} ]]; then
+      cpu="$(awk -v d="$((ns_after[$unit] - ns_before[$unit]))" -v e="$elapsed" 'BEGIN { printf "%.4f", 100 * d / e }')"
+    elif ((${#pids[@]} > 0)); then
+      cpu="$(awk -v t="$(ticks_of "$before" "$after" "${pids[@]}")" -v f="$full" 'BEGIN { printf "%.4f", 100 * t / f }')"
+    else
+      cpu="aus"
+    fi
+    mem="$(rss_mb "${pids[@]}")"
+    add_row "${names[$i]}" "$cpu" "$mem"
+  done
+
+  local group label_row
+  for group in squeezelite monitor text; do
+    case $group in
+      squeezelite) mapfile -t pids < <(pgrep -x squeezelite || true); label_row="squeezelite" ;;
+      monitor) mapfile -t pids < <(monitor_pids); label_row="Monitor (Chromium)" ;;
+      text) mapfile -t pids < <(pgrep -f -- '^[^ ]*node .*heypi-monitor-text[.]mjs' || true); label_row="Text-Ansicht" ;;
+    esac
+    if ((${#pids[@]} == 0)); then
+      if [[ $group == squeezelite ]]; then add_row "$label_row" "aus" ""; else add_row "$label_row" "zu" ""; fi
+      continue
+    fi
+    [[ $group != text ]] || label_row+=" (${#pids[@]}×)"
+    counted+=("${pids[@]}")
+    cpu="$(awk -v t="$(ticks_of "$before" "$after" "${pids[@]}")" -v f="$full" 'BEGIN { printf "%.4f", 100 * t / f }')"
+    add_row "$label_row" "$cpu" "$(rss_mb "${pids[@]}")"
+  done
+
+  local rest top
+  rest="$(awk -v w="$whole_core" -v s="$sum_core" 'BEGIN { r = w - s; printf "%.4f", (r > 0 ? r : 0) }')"
+  top="$(rest_top "$before" "$after" "$full" "${counted[@]}" "$$")"
+  rows+=("  $(fill "übriges System" 22)$(right "$(printf '%.1f %%' "$rest" | tr . ,)" 9)${top:+   darunter $top}")
+
+  printf '\nAuslastung %s bis %s (%s), in Prozent eines Kerns – der Pi hat %s:\n\n' "$began" "$(date +%H:%M:%S)" "$label" "$cores"
+  printf '  %s%s%s\n' "$(fill "" 22)" "$(right "CPU" 9)" "$(right "Speicher" 10)"
+  printf '%s\n' "${rows[@]}"
+  printf '  %s\n' "$(printf '─%.0s' $(seq 1 41))"
+  printf '  %s%s   = %s %% des ganzen Pi\n' "$(fill "zusammen" 22)" "$(right "$(printf '%.1f %%' "$whole_core" | tr . ,)" 9)" \
+    "$(awk -v w="$whole_core" -v n="$cores" 'BEGIN { printf "%.1f", w / n }' | tr . ,)"
+  printf '\n'
+
+  local load mem_total mem_free throttle
+  if [[ -n $temp_first ]]; then
+    printf '  Temperatur   %d °C, höchstens %d °C (ab 80 °C bremst sich der Pi)\n' $(((temp_first + 500) / 1000)) $(((temp_max + 500) / 1000))
+  fi
+  throttle="$(throttle_text)"
+  [[ -z $throttle ]] || printf '  Drosselung   %s\n' "$throttle"
+  load="$(awk '{ printf "%s · %s · %s", $1, $2, $3 }' /proc/loadavg | tr . ,)"
+  printf '  Last         %s (1, 5 und 15 Minuten; %s hieße: alle Kerne voll)\n' "$load" "$cores"
+  read -r mem_total mem_free < <(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { printf "%.1f %.1f\n", t / 1048576, a / 1048576 }' /proc/meminfo | tr . ,)
+  printf '  Speicher     %s von %s GB frei\n' "$mem_free" "$mem_total"
+  printf '\n  Speicher je Dienst ist RSS: Was sich Prozesse teilen, zählt mehrfach – bei Chromium spürbar.\n'
+}
+
 # Lautstärke des Pi über den Helfer lesen oder setzen – mit Dauer, um Probleme einzugrenzen.
 cmd_lautstaerke() {
   need_root lautstaerke
@@ -567,6 +824,7 @@ cmd_protokoll() {
 
 case "${1:-hilfe}" in
   status) cmd_status ;;
+  auslastung) cmd_auslastung "${2:-1}" ;;
   schluessel) cmd_schluessel ;;
   neuer-schluessel) cmd_neuer_schluessel "${2:-}" ;;
   kalender) cmd_kalender "${2:-eintragen}" ;;

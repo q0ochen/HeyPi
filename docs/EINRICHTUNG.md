@@ -131,6 +131,7 @@ Am Pi auch über Startmenü → Zubehör → **HeyPi-Monitor (Text)**; F11 schal
 | Befehl | Wofür |
 |---|---|
 | `heypi status` (mit `sudo` ausführlicher) | läuft alles? was spielt? |
+| `heypi auslastung` | wie stark der Pi arbeitet: CPU und Speicher je Dienst (HeyPi, Music Assistant, squeezelite, Monitor, Text-Ansicht, Rest mit den drei größten Programmen), Temperatur, Drosselung, Last – misst 1 Minute; `heypi auslastung 10` misst 10 Minuten, `30s` 30 Sekunden (ohne sudo) |
 | `sudo heypi protokoll` | die letzten Zeilen von HeyPi, Music Assistant und squeezelite |
 | `sudo heypi update` | neueste HeyPi-Fassung von GitHub (Prüfsumme wird geprüft) |
 | `sudo heypi ma-update 2.x.y` | Music Assistant auf eine andere Fassung stellen |
@@ -184,4 +185,5 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | Monitor: „Diesem Bildschirm fehlt der Schlüssel“ | `sudo heypi monitor an`, dann `heypi-monitor zu` und `heypi-monitor`, oder den Monitor-Link aus `sudo heypi schluessel` öffnen |
 | Abgelehnte Termine erscheinen nicht durchgestrichen | eigene Adresse in `/etc/heypi/heypi.env` als `HEYPI_KALENDER_ICH=…` eintragen, `sudo systemctl restart heypi` |
 | „Die Lautstärke des Pi kann ich gerade nicht ändern“ | `sudo heypi lautstaerke 30` zeigt Fehler und Dauer; Helfer neu starten: `sudo systemctl restart heypi-lautstaerke`; Protokoll: `journalctl -u heypi-lautstaerke` |
+| Pi wirkt träge, Ton setzt aus | `heypi auslastung 10` während es passiert: Wer rechnet? Wird es zu heiß (ab 80 °C bremst der Pi)? Meldet „Drosselung“ Unterspannung, ist das Netzteil zu schwach |
 | Musik zu leise, obwohl der Pi laut steht | in Music Assistant den Lautsprecher „1337-Pi“ auf 100 % (HeyPi macht das beim nächsten „spiel …“ oder „weiter“ selbst) |
