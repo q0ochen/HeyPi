@@ -5,7 +5,7 @@ Mit diesem Kurzbefehl sagst du „Hey Siri, Pi“, dann deinen Wunsch („Spiel 
 ## Vorher
 
 - HeyPi läuft auf dem Pi, und `https://hey.pi.e-ip.eu` ist im Browser erreichbar.
-- Die Web-App ist auf dem iPhone eingerichtet. Unten auf **Schlüssel für Siri kopieren** tippen: Dann liegt die fertige Header-Zeile (`Bearer …`) in der Zwischenablage, und du fügst sie in Schritt 4 nur noch ein. Ohne Web-App zeigt `sudo heypi schluessel` dieselbe Zeile.
+- Die Web-App ist auf dem iPhone eingerichtet. Unten auf **Schlüssel** und dann **Schlüssel für Siri kopieren** tippen: Dann liegt die fertige Header-Zeile (`Bearer …`) in der Zwischenablage, und du fügst sie in Schritt 4 nur noch ein. Ohne Web-App zeigt `sudo heypi schluessel` dieselbe Zeile.
 
 ## Einrichten
 

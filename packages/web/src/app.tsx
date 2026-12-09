@@ -1,5 +1,7 @@
+import { COMMAND_GUIDE } from "@heypi/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ApiError, authorizationValue, createApi, describeStatus, UnauthorizedError, type HeyPiApi } from "./api";
+import { ApiError, authorizationValue, createApi, describeMusic, UnauthorizedError, type HeyPiApi, type MusicLines } from "./api";
+import { AT_DRAFT, newer, older, remember, type Recall } from "./history";
 import { copyText } from "./platform/clipboard";
 import type { SpeechRecognizer } from "./platform/recognition";
 import type { Speaker } from "./platform/speech";
@@ -33,6 +35,24 @@ const QUICK_COMMANDS: readonly { readonly label: string; readonly text: string }
   { label: "Lauter", text: "lauter" },
 ];
 
+/** Der Satz hinter dem Titel-Link: macht aus dem laufenden Lied einen Sender. */
+const STATION_COMMAND = "Sender aus diesem Lied";
+
+/** Eine Meldung statt des Titels; die Lautstärke ist dann unbekannt. */
+function messageLines(message: string): MusicLines {
+  return { lead: message, title: null, station: false, volume: "Lautstärke unbekannt" };
+}
+
+/** Ein Zeichen, das ins Textfeld gehört (kein Leerzeichen, keine Taste wie Tab oder Pfeil). */
+function isTypedCharacter(event: KeyboardEvent): boolean {
+  return Array.from(event.key).length === 1 && event.key !== " ";
+}
+
+/** Rechner mit Maus oder Touchpad: Dort darf das Textfeld gleich den Fokus haben (am iPhone ginge sonst die Tastatur auf). */
+function hasFinePointer(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine)").matches;
+}
+
 const STATUS_INTERVAL_MS = 5_000;
 const MAX_ENTRIES = 6;
 const MIN_TOKEN_LENGTH = 16;
@@ -51,7 +71,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   const [token, setToken] = useState<string | null>(settings.token);
   const [speak, setSpeak] = useState(settings.speak);
   const [entries, setEntries] = useState<readonly Entry[]>([]);
-  const [statusLine, setStatusLine] = useState("Verbinde …");
+  const [music, setMusic] = useState<MusicLines>(() => describeMusic(null));
   const [version, setVersion] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
@@ -61,8 +81,16 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   const [siriCopy, setSiriCopy] = useState<SiriCopy>("idle");
   /** „Pi neu starten“ angetippt: erst nachfragen. */
   const [rebootAsk, setRebootAsk] = useState(false);
+  /** „Schlüssel“ angetippt: Kopieren für Siri und Ändern zeigen. */
+  const [keyPanel, setKeyPanel] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const siriFieldRef = useRef<HTMLInputElement>(null);
+  const guideRef = useRef<HTMLDialogElement>(null);
+  /** Ein Beispiel aus der Übersicht gewählt: nach dem Schließen ins Textfeld. */
+  const focusAfterGuide = useRef(false);
+  /** Frühere Eingaben (älteste zuerst) und wo man mit ↑/↓ gerade steht. */
+  const historyRef = useRef<readonly string[]>(settings.history);
+  const recallRef = useRef<Recall>(AT_DRAFT);
   const nextId = useRef(1);
   const aborted = useRef(false);
   const api = useMemo(() => (token === null ? null : makeApi(token)), [token, makeApi]);
@@ -72,8 +100,9 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       settings.token = null;
       setToken(null);
       setSiriCopy("idle");
+      setKeyPanel(false);
       setNotice(message);
-      setStatusLine("Verbinde …");
+      setMusic(describeMusic(null));
     },
     [settings],
   );
@@ -82,11 +111,11 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     if (api === null) return;
     try {
       const status = await api.status();
-      setStatusLine(describeStatus(status));
+      setMusic(describeMusic(status));
       setVersion(status.version);
     } catch (error) {
       if (error instanceof UnauthorizedError) logout(error.message);
-      else setStatusLine(error instanceof ApiError ? error.message : "Status unbekannt.");
+      else setMusic(messageLines(error instanceof ApiError ? error.message : "Status unbekannt."));
     }
   }, [api, logout]);
 
@@ -103,6 +132,28 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       document.removeEventListener("visibilitychange", whenVisible);
     };
   }, [api, refresh]);
+
+  // Wie ein Terminal: am Rechner gleich ins Textfeld; Lostippen landet dort, auch ohne Klick ins Feld.
+  useEffect(() => {
+    if (token === null) return undefined;
+    if (hasFinePointer()) inputRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (guideRef.current?.open === true) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select") !== null)) return;
+      const input = inputRef.current;
+      if (input === null) return;
+      if (event.key === "/") {
+        event.preventDefault();
+        input.focus();
+      } else if (isTypedCharacter(event)) {
+        input.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [token]);
 
   useEffect(() => {
     if (siriCopy === "copied") {
@@ -190,8 +241,57 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     prepareSpeech();
     const value = text.trim();
     if (value.length === 0) return;
+    historyRef.current = remember(historyRef.current, value);
+    settings.history = historyRef.current;
+    recallRef.current = AT_DRAFT;
     setText("");
     void send([value]);
+  };
+
+  const onTyped = (value: string) => {
+    recallRef.current = AT_DRAFT;
+    setText(value);
+  };
+
+  /** ↑/↓ holen frühere Eingaben, Esc leert das Feld – wie im Terminal. */
+  const onInputKey = (event: KeyboardEvent) => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      const step = event.key === "ArrowUp" ? older(historyRef.current, recallRef.current, text) : newer(historyRef.current, recallRef.current);
+      if (step === null) return;
+      recallRef.current = step.recall;
+      setText(step.text);
+    } else if (event.key === "Escape" && text.length > 0) {
+      event.preventDefault();
+      onTyped("");
+    }
+  };
+
+  const onStation = () => {
+    prepareSpeech();
+    void send([STATION_COMMAND]);
+  };
+
+  const openGuide = () => {
+    setKeyPanel(false);
+    setRebootAsk(false);
+    guideRef.current?.showModal();
+  };
+
+  const closeGuide = () => guideRef.current?.close();
+
+  /** Ein Satz aus der Übersicht kommt ins Textfeld: ändern oder gleich abschicken. */
+  const chooseExample = (example: string) => {
+    onTyped(example);
+    focusAfterGuide.current = true;
+    closeGuide();
+  };
+
+  const onGuideClose = () => {
+    if (!focusAfterGuide.current) return;
+    focusAfterGuide.current = false;
+    inputRef.current?.focus();
   };
 
   const onToken = (event: Event) => {
@@ -220,7 +320,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       const response = await api.reboot();
       addEntry("Pi neu starten", response.antwort, true);
       say(response.antwort);
-      setStatusLine("Der Pi startet neu …");
+      setMusic(messageLines("Der Pi startet neu …"));
     } catch (error) {
       if (error instanceof UnauthorizedError) {
         logout(error.message);
@@ -270,16 +370,30 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     );
   }
 
-  const [latest, ...older] = entries;
+  const [latest, ...earlier] = entries;
   const hint = listening ? "Ich höre zu …" : busy ? "Einen Moment …" : recognizer !== null ? "Tippen und sprechen" : "Tippe unten deinen Wunsch ein";
 
   return (
     <main class="app">
       <header class="top">
         <h1>HeyPi</h1>
-        <p class="status" aria-live="polite">
-          {statusLine}
+        <p class="now" aria-live="polite">
+          {music.title === null ? (
+            <span class="message">{music.lead}</span>
+          ) : (
+            <>
+              <span class="lead">{music.lead}</span>
+              {music.station ? (
+                <button type="button" class="link title" title="Sender aus diesem Lied erstellen" disabled={busy} onClick={onStation}>
+                  {music.title}
+                </button>
+              ) : (
+                <span class="title">{music.title}</span>
+              )}
+            </>
+          )}
         </p>
+        <p class="volume">{music.volume}</p>
       </header>
 
       <section class="talk">
@@ -310,7 +424,8 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
           aria-label="Befehl"
           placeholder="z. B. Spiel Norah Jones"
           value={text}
-          onInput={(event) => setText(event.currentTarget.value)}
+          onInput={(event) => onTyped(event.currentTarget.value)}
+          onKeyDown={onInputKey}
         />
         <button type="submit" disabled={busy || text.trim().length === 0}>
           Senden
@@ -340,9 +455,9 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
             <p class="reply">{latest.answer}</p>
           </div>
         )}
-        {older.length > 0 && (
+        {earlier.length > 0 && (
           <ol class="log">
-            {older.map((entry) => (
+            {earlier.map((entry) => (
               <li key={entry.id} class={entry.understood ? "" : "not-understood"}>
                 <span class="said">„{entry.said}“</span> <span class="reply">{entry.answer}</span>
               </li>
@@ -352,20 +467,63 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       </section>
 
       <footer class="bottom">
-        <label class="toggle">
-          <input type="checkbox" checked={speak} onChange={onSpeakChange} />
-          Antworten vorlesen
-        </label>
-        <button type="button" class="link" onClick={() => logout("Bitte gib den Zugangsschlüssel ein.")}>
-          Schlüssel ändern
-        </button>
-        <button type="button" class="link" onClick={() => void onCopyForSiri()}>
-          Schlüssel für Siri kopieren
-        </button>
-        <button type="button" class="link" aria-expanded={rebootAsk} onClick={() => setRebootAsk(true)}>
-          Pi neu starten
-        </button>
-        {version !== null && <span class="version">Version {version}</span>}
+        <div class="bottom-row">
+          <label class="toggle">
+            <input type="checkbox" checked={speak} onChange={onSpeakChange} />
+            Antworten vorlesen
+          </label>
+          {version !== null && (
+            <>
+              <span class="sep" aria-hidden="true">
+                ·
+              </span>
+              <span class="version">Version {version}</span>
+            </>
+          )}
+        </div>
+        <nav class="bottom-row" aria-label="Mehr">
+          <button type="button" class="link" aria-haspopup="dialog" onClick={openGuide}>
+            Befehle
+          </button>
+          <span class="sep" aria-hidden="true">
+            ·
+          </span>
+          <button
+            type="button"
+            class="link"
+            aria-expanded={keyPanel}
+            onClick={() => {
+              setRebootAsk(false);
+              setKeyPanel(!keyPanel);
+            }}
+          >
+            Schlüssel
+          </button>
+          <span class="sep" aria-hidden="true">
+            ·
+          </span>
+          <button
+            type="button"
+            class="link"
+            aria-expanded={rebootAsk}
+            onClick={() => {
+              setKeyPanel(false);
+              setRebootAsk(true);
+            }}
+          >
+            Pi neu starten
+          </button>
+        </nav>
+        {keyPanel && (
+          <div class="panel" role="group" aria-label="Zugangsschlüssel">
+            <button type="button" onClick={() => void onCopyForSiri()}>
+              Schlüssel für Siri kopieren
+            </button>
+            <button type="button" onClick={() => logout("Bitte gib den Zugangsschlüssel ein.")}>
+              Schlüssel ändern
+            </button>
+          </div>
+        )}
         {siriCopy === "copied" && (
           <p class="siri-copy" role="status">
             Kopiert. Im Siri-Kurzbefehl als Wert des Headers „Authorization“ einfügen.
@@ -408,6 +566,48 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
           </div>
         )}
       </footer>
+
+      <dialog
+        ref={guideRef}
+        class="guide"
+        aria-labelledby="guide-title"
+        onClose={onGuideClose}
+        onClick={(event) => {
+          // Klick neben die Übersicht (auf den abgedunkelten Hintergrund) schließt sie.
+          if (event.target === event.currentTarget) closeGuide();
+        }}
+      >
+        <div class="guide-head">
+          <h2 id="guide-title">Befehle</h2>
+          <button type="button" class="close" aria-label="Schließen" title="Schließen (Esc)" onClick={closeGuide}>
+            ×
+          </button>
+        </div>
+        <div class="guide-body">
+          <p class="guide-note">Sagen oder tippen. Ein Klick auf einen Satz legt ihn ins Eingabefeld.</p>
+          {COMMAND_GUIDE.map((section) => (
+            <section key={section.title} class="guide-section">
+              <h3>{section.title}</h3>
+              <ul class="examples">
+                {section.examples.map((example) => (
+                  <li key={example.text}>
+                    <button type="button" class="example" onClick={() => chooseExample(example.text)}>
+                      {example.text}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {section.note !== undefined && <p class="guide-note">{section.note}</p>}
+            </section>
+          ))}
+          <section class="guide-section">
+            <h3>Tastatur</h3>
+            <p class="guide-note">
+              Enter schickt ab, ↑ und ↓ holen frühere Eingaben zurück, Esc leert das Feld. Am Rechner einfach lostippen, die Eingabe landet im Feld.
+            </p>
+          </section>
+        </div>
+      </dialog>
     </main>
   );
 }

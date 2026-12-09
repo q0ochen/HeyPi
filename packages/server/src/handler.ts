@@ -1,5 +1,13 @@
 import { ALL_MEDIA_KINDS, answers, defaultRanker, type Choice, type Command, type MediaKind, type PlayCommand, type Ranker } from "@heypi/core";
-import { MusicAuthError, MusicNotSetUpError, MusicUnavailableError, PlayerNotFoundError, type MusicItem, type MusicPort } from "./music/port";
+import {
+  MusicAuthError,
+  MusicNotSetUpError,
+  MusicUnavailableError,
+  PlayerNotFoundError,
+  StationSeedError,
+  type MusicItem,
+  type MusicPort,
+} from "./music/port";
 import { PlayerVolume, VolumeUnavailableError, type VolumePort } from "./volume/port";
 
 /** Antwort auf einen Befehl, so wie sie über `POST /api/befehl` hinausgeht. */
@@ -29,6 +37,7 @@ const MAX_SEARCHES = 3;
 
 /** Übersetzt einen Fehler der Musikquelle in einen Satz für Florian. */
 export function errorAnswer(error: unknown): string {
+  if (error instanceof StationSeedError) return error.reason === "nothing" ? answers.stationWithoutTrack : answers.stationFromRadio;
   if (error instanceof VolumeUnavailableError) return answers.volumeUnavailable;
   if (error instanceof PlayerNotFoundError) return answers.playerMissing(error.playerName);
   if (error instanceof MusicAuthError) return answers.musicUnauthorized;
@@ -119,9 +128,15 @@ export async function executeCommand(command: Command, deps: HandlerDeps): Promi
         const status = await music.status();
         return reply(answers.nowPlaying(status.state === "idle" ? null : status.nowPlaying));
       }
+      case "station": {
+        const seed = await music.startStation();
+        await fullVolume();
+        return reply(answers.station(seed));
+      }
     }
   } catch (error) {
-    deps.onError?.(error, command);
+    // Kein Lied als Grundlage ist kein Fehler der Musikquelle – nur eine Antwort.
+    if (!(error instanceof StationSeedError)) deps.onError?.(error, command);
     return reply(errorAnswer(error));
   }
 }

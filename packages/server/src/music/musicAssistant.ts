@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { normalizeGerman, type MediaKind } from "@heypi/core";
+import { ALL_MEDIA_KINDS, normalizeGerman, type MediaKind } from "@heypi/core";
 import {
   MusicAuthError,
   MusicCommandError,
   MusicNotSetUpError,
   MusicUnavailableError,
   PlayerNotFoundError,
+  StationSeedError,
   type MusicItem,
   type MusicPort,
   type NowPlaying,
@@ -30,6 +31,14 @@ export const MA_COMMANDS = {
   previous: "player_queues/previous",
   volumeSet: "players/cmd/volume_set",
 } as const;
+
+/**
+ * Sender aus einem Titel: Seit 2.10 baut Music Assistant ihn als „Endless Mix“ – eine dynamische Playlist
+ * `radio_playlist://playlist/<URI des Titels>` (das frühere `radio_mode` übersetzt es genauso). Bei Apple Music holt
+ * Music Assistant die ähnlichen Titel aus dem Song-Sender (`me/stations/next-tracks/ra.<id>`), also wie „Sender
+ * erstellen“ in der Apple-Music-App.
+ */
+export const MA_STATION_PREFIX = "radio_playlist://playlist/";
 
 /** Schlüssel der Suchergebnisse je Art. */
 const SEARCH_KEYS: readonly (readonly [string, MediaKind])[] = [
@@ -93,6 +102,12 @@ function number(value: unknown): number | null {
 
 function playbackState(value: unknown): PlaybackState {
   return value === "playing" || value === "paused" || value === "idle" ? value : "unknown";
+}
+
+/** Art aus `media_type` von Music Assistant; was HeyPi nicht kennt (Hörbuch, Podcast …), wird `null`. */
+function mediaKind(value: unknown): MediaKind | null {
+  const kind = string(value);
+  return ALL_MEDIA_KINDS.find((known) => known === kind) ?? null;
 }
 
 function artistNames(value: unknown): string[] {
@@ -202,11 +217,26 @@ export class MusicAssistantMusic implements MusicPort {
     await this.call(MA_COMMANDS.volumeSet, { player_id: player.id, volume_level: Math.round(Math.min(100, Math.max(0, percent))) });
   }
 
+  async startStation(): Promise<NowPlaying> {
+    const player = await this.player();
+    const queue = record(await this.call(MA_COMMANDS.queue, { queue_id: player.id }));
+    const current = record(queue?.current_item);
+    const media = record(current?.media_item);
+    const uri = string(media?.uri);
+    if (media === null || uri === null) throw new StationSeedError("nothing");
+    if (string(media.media_type) !== "track") throw new StationSeedError("notTrack");
+    // Der Mix sucht erst ähnliche Titel (bei Apple Music über das Netz): darum die längere Wartezeit der Suche.
+    await this.call(MA_COMMANDS.playMedia, { queue_id: player.id, media: `${MA_STATION_PREFIX}${uri}`, option: "replace" }, this.searchTimeoutMs);
+    return { title: string(media.name) ?? string(current?.name) ?? "", artists: artistNames(media.artists), kind: "track" };
+  }
+
   async status(): Promise<PlayerStatus> {
     const player = await this.player();
     const queue = await this.queue(player.id);
     const state = queue !== null && queue.state !== "unknown" ? queue.state : player.state;
-    const nowPlaying = state === "idle" ? null : (player.media ?? queue?.current ?? null);
+    const media = state === "idle" ? null : (player.media ?? queue?.current ?? null);
+    // Sagt der Lautsprecher nicht, was es ist, weiß es die Warteschlange.
+    const nowPlaying = media === null ? null : { ...media, kind: media.kind ?? queue?.current?.kind ?? null };
     return { state, volume: player.volume, nowPlaying };
   }
 
@@ -237,7 +267,7 @@ export class MusicAssistantMusic implements MusicPort {
       names,
       state: playbackState(player.playback_state ?? player.state),
       volume: number(player.volume_level),
-      media: title === null ? null : { title, artists: artist === null ? [] : [artist] },
+      media: title === null ? null : { title, artists: artist === null ? [] : [artist], kind: mediaKind(media?.media_type) },
     };
   }
 
@@ -250,7 +280,8 @@ export class MusicAssistantMusic implements MusicPort {
     return {
       state: playbackState(queue.state),
       items: number(queue.items) ?? 0,
-      current: title === null ? null : { title: string(mediaItem?.name) ?? title, artists: artistNames(mediaItem?.artists) },
+      current:
+        title === null ? null : { title: string(mediaItem?.name) ?? title, artists: artistNames(mediaItem?.artists), kind: mediaKind(mediaItem?.media_type) },
     };
   }
 

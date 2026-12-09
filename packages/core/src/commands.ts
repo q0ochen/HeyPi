@@ -33,6 +33,8 @@ export type Command =
   | { readonly kind: "volumeDown" }
   | { readonly kind: "volumeSet"; readonly percent: number }
   | { readonly kind: "nowPlaying" }
+  /** Ein Sender aus dem laufenden Titel – wie „Sender erstellen“ in Apple Music. */
+  | { readonly kind: "station" }
   | { readonly kind: "help" }
   | { readonly kind: "unknown"; readonly text: string };
 

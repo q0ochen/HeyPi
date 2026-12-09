@@ -43,13 +43,24 @@ describe("Einstellungen im Browser", () => {
     expect(store.data.has("heypi.zugang")).toBe(false);
   });
 
+  it("merkt sich frühere Eingaben", () => {
+    const store = memoryStore();
+    expect(new Settings(store).history).toEqual([]);
+    new Settings(store).history = ["spiel Queen", "Pause"];
+    expect(new Settings(store).history).toEqual(["spiel Queen", "Pause"]);
+    store.data.set("heypi.verlauf", "kaputt");
+    expect(new Settings(store).history).toEqual([]);
+  });
+
   it("kommt ohne nutzbaren Speicher aus", () => {
     for (const store of [null, brokenStore]) {
       const settings = new Settings(store);
       settings.token = "0123456789abcdef";
       settings.speak = false;
+      settings.history = ["Pause"];
       expect(settings.token).toBe("0123456789abcdef");
       expect(settings.speak).toBe(false);
+      expect(settings.history).toEqual(["Pause"]);
     }
   });
 });

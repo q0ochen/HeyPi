@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import fastifyStatic from "@fastify/static";
-import { addDays, answers, daysBetween, isDay, listArtists, MAX_CALENDAR_DAYS, understand, type CalendarResponse } from "@heypi/core";
+import { addDays, answers, daysBetween, isDay, listArtists, MAX_CALENDAR_DAYS, understand, type CalendarResponse, type MediaKind } from "@heypi/core";
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { NoCalendar, type CalendarPort } from "./calendar/port";
 import { errorAnswer, executeCommand, type CommandResult } from "./handler";
@@ -41,6 +41,8 @@ export interface StatusResult {
     readonly zustand: PlaybackState;
     readonly titel: string | null;
     readonly kuenstler: string | null;
+    /** Lied (`track`) oder Radiosender (`radio`): Nur aus einem Lied lässt sich ein Sender machen. */
+    readonly art: MediaKind | null;
     readonly lautstaerke: number | null;
     readonly fehler?: string;
   };
@@ -220,6 +222,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             zustand: status.state,
             titel: status.nowPlaying?.title ?? null,
             kuenstler: artists.length > 0 ? artists : null,
+            art: status.nowPlaying?.kind ?? null,
             lautstaerke: level === undefined ? status.volume : level,
           },
         };
@@ -227,7 +230,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         request.log.debug({ err: error }, "Status der Musikquelle nicht abrufbar");
         return {
           version,
-          musik: { erreichbar: false, zustand: "unknown", titel: null, kuenstler: null, lautstaerke: null, fehler: errorAnswer(error) },
+          musik: { erreichbar: false, zustand: "unknown", titel: null, kuenstler: null, art: null, lautstaerke: null, fehler: errorAnswer(error) },
         };
       }
     });

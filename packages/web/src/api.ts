@@ -19,6 +19,8 @@ export interface StatusResponse {
     readonly zustand: PlaybackState;
     readonly titel: string | null;
     readonly kuenstler: string | null;
+    /** Lied (`track`) oder Radiosender (`radio`); ältere Fassungen von HeyPi schicken das nicht. */
+    readonly art?: string | null;
     readonly lautstaerke: number | null;
     readonly fehler?: string;
   };
@@ -95,14 +97,26 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
   };
 }
 
-/** Eine Zeile über die Musik für den Kopf der Seite. */
-export function describeStatus(status: StatusResponse | null): string {
-  if (status === null) return "Verbinde …";
+/** Die zwei Zeilen unter der Überschrift: was läuft (mit Titel) und die Lautstärke. */
+export interface MusicLines {
+  /** Vor dem Titel („▶“, „Pause:“) oder die ganze Zeile, wenn kein Titel da ist. */
+  readonly lead: string;
+  /** „Titel – Künstler“, sonst `null`. */
+  readonly title: string | null;
+  /** Aus dem Titel lässt sich ein Sender machen (es ist ein Lied). */
+  readonly station: boolean;
+  readonly volume: string;
+}
+
+/** Was der Kopf der Seite über die Musik zeigt. */
+export function describeMusic(status: StatusResponse | null): MusicLines {
+  if (status === null) return { lead: "Verbinde …", title: null, station: false, volume: "Lautstärke …" };
   const { musik } = status;
-  if (!musik.erreichbar) return musik.fehler ?? "Music Assistant antwortet gerade nicht.";
-  const volume = musik.lautstaerke === null ? "" : ` · Lautstärke ${musik.lautstaerke} %`;
+  const volume = musik.lautstaerke === null ? "Lautstärke unbekannt" : `Lautstärke ${musik.lautstaerke} %`;
+  if (!musik.erreichbar) return { lead: musik.fehler ?? "Music Assistant antwortet gerade nicht.", title: null, station: false, volume };
   const title = musik.titel === null ? null : musik.kuenstler === null ? musik.titel : `${musik.titel} – ${musik.kuenstler}`;
-  if (musik.zustand === "playing" && title !== null) return `▶ ${title}${volume}`;
-  if (musik.zustand === "paused" && title !== null) return `Pause: ${title}${volume}`;
-  return `Keine Musik${volume}`;
+  const station = musik.art === "track";
+  if (musik.zustand === "playing" && title !== null) return { lead: "▶", title, station, volume };
+  if (musik.zustand === "paused" && title !== null) return { lead: "Pause:", title, station, volume };
+  return { lead: "Keine Musik", title: null, station: false, volume };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, authorizationValue, createApi, describeStatus, UnauthorizedError, type FetchLike, type StatusResponse } from "./api";
+import { ApiError, authorizationValue, createApi, describeMusic, UnauthorizedError, type FetchLike, type StatusResponse } from "./api";
 
 function respond(status: number, body: unknown): FetchLike {
   return async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -61,21 +61,26 @@ describe("Neustart", () => {
   });
 });
 
-describe("Statuszeile", () => {
+describe("Kopfzeilen über die Musik", () => {
   const status = (musik: Partial<StatusResponse["musik"]>): StatusResponse => ({
     version: "0.1.0",
-    musik: { erreichbar: true, zustand: "idle", titel: null, kuenstler: null, lautstaerke: 30, ...musik },
+    musik: { erreichbar: true, zustand: "idle", titel: null, kuenstler: null, art: null, lautstaerke: 30, ...musik },
   });
+  const lines = (lead: string, title: string | null, station: boolean, volume = "Lautstärke 30 %") => ({ lead, title, station, volume });
 
   it.each([
-    [null, "Verbinde …"],
-    [status({}), "Keine Musik · Lautstärke 30 %"],
-    [status({ zustand: "playing", titel: "Hallelujah", kuenstler: "Jeff Buckley" }), "▶ Hallelujah – Jeff Buckley · Lautstärke 30 %"],
-    [status({ zustand: "playing", titel: "BAYERN 3", lautstaerke: null }), "▶ BAYERN 3"],
-    [status({ zustand: "paused", titel: "Hallelujah", kuenstler: "Jeff Buckley" }), "Pause: Hallelujah – Jeff Buckley · Lautstärke 30 %"],
-    [status({ erreichbar: false, fehler: "Music Assistant antwortet gerade nicht." }), "Music Assistant antwortet gerade nicht."],
-  ])("%#: %s", (input, expected) => {
-    expect(describeStatus(input)).toBe(expected);
+    [null, lines("Verbinde …", null, false, "Lautstärke …")],
+    [status({}), lines("Keine Musik", null, false)],
+    [status({ zustand: "playing", titel: "Hallelujah", kuenstler: "Jeff Buckley", art: "track" }), lines("▶", "Hallelujah – Jeff Buckley", true)],
+    [status({ zustand: "playing", titel: "BAYERN 3", art: "radio", lautstaerke: null }), lines("▶", "BAYERN 3", false, "Lautstärke unbekannt")],
+    [status({ zustand: "paused", titel: "Hallelujah", kuenstler: "Jeff Buckley", art: "track" }), lines("Pause:", "Hallelujah – Jeff Buckley", true)],
+    [status({ zustand: "playing", titel: "Hallelujah", art: undefined }), lines("▶", "Hallelujah", false)],
+    [
+      status({ erreichbar: false, lautstaerke: null, fehler: "Music Assistant antwortet gerade nicht." }),
+      lines("Music Assistant antwortet gerade nicht.", null, false, "Lautstärke unbekannt"),
+    ],
+  ])("%#: %o", (input, expected) => {
+    expect(describeMusic(input)).toEqual(expected);
   });
 });
 

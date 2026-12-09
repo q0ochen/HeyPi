@@ -37,6 +37,32 @@ const ARTIST_INTRO = new Set([
 ]);
 const MUSIC_ONLY = new Set(["", "musik", "die musik", "etwas musik", "was", "etwas", "irgendwas", "irgendetwas", "musik ab", "weiter", "los"]);
 
+/** „Sender aus diesem Lied“, „erstelle einen Sender“, „spiel was Ähnliches“: ein Sender aus dem laufenden Titel. */
+const STATION_NOUNS = new Set(["sender", "radio", "radiosender", "station", "mix"]);
+const STATION_VERBS = new Set([
+  "erstell", "erstelle", "erstellen", "erstellst", "mach", "mache", "machen", "machst", "starte", "starten", "start",
+  "erzeug", "erzeuge", "erzeugen", "bau", "baue", "bauen", "generiere", "generieren", "anlegen",
+]);
+/** Was nach dem Sender auf den laufenden Titel zeigt: „aus diesem Lied“, „zu dem Song“. */
+const STATION_LINKS = new Set(["aus", "zu", "zum", "von", "vom", "mit", "nach", "basierend", "auf", "fuer"]);
+const TRACK_NOUNS = new Set(["lied", "liedes", "song", "songs", "titel", "titels", "stueck", "stuecks", "track"]);
+const STATION_TAIL = new Set(["daraus", "draus", "davon", "dazu", "hieraus", "hiervon"]);
+/** Neben „ähnlich…“ erlaubt: „spiel was Ähnliches“, „ähnliche Musik“, „spiel mir mehr Ähnliches“. */
+const SIMILAR_FRAME = new Set([
+  "spiel", "spiele", "was", "etwas", "mehr", "noch", "musik", "lieder", "songs", "titel", "sachen", "zeug", "mir", "uns", "so",
+  "dazu", "davon",
+]);
+
+/** Ein Sender aus dem laufenden Titel? Ein Sender mit Namen („Radio Bayern 3“) ist es nicht. */
+function isStation(t: readonly string[]): boolean {
+  if (t.some((word) => word.startsWith("aehnlich"))) return t.every((word) => word.startsWith("aehnlich") || SIMILAR_FRAME.has(word));
+  const at = t.findIndex((word) => STATION_NOUNS.has(word));
+  if (at < 0) return false;
+  const after = t.slice(at + 1);
+  if (after.length > 0 && STATION_LINKS.has(after[0]) && after.some((word) => TRACK_NOUNS.has(word))) return true;
+  return t.some((word) => STATION_VERBS.has(word)) && after.every((word) => STATION_VERBS.has(word) || STATION_TAIL.has(word));
+}
+
 const RESUME: Command = { kind: "resume" };
 const NEXT: Command = { kind: "next" };
 const PREVIOUS: Command = { kind: "previous" };
@@ -264,6 +290,7 @@ export function parseCommand(text: string): Command {
   const words = trimFillers(stripWakeWord(toWords(text)), LEADING_FILLERS, TRAILING_FILLERS);
   if (words.length === 0) return { kind: "unknown", text: "" };
   const phrased = rephrased(words) ?? words;
+  if (isStation(norms(phrased))) return { kind: "station" };
   if (PLAY_VERBS.has(phrased[0].norm)) return parsePlayRest(phrased.slice(1));
   const control = controlCommand(norms(phrased));
   if (control !== null) return control;

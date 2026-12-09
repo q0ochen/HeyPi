@@ -5,6 +5,8 @@ export type { Understood } from "./parse";
 export { baseName, CONFIDENT_SCORE, defaultRanker, Ranker } from "./rank";
 export type { Choice, RankableItem, Ranked } from "./rank";
 export { answers, listArtists } from "./answers";
+export { COMMAND_GUIDE } from "./guide";
+export type { GuideExample, GuideSection } from "./guide";
 export type { DescribedItem, NowPlayingInfo } from "./answers";
 export { normalizeGerman, germanTokens } from "./text/normalize";
 export { koelnerPhonetik } from "./text/koelnerPhonetik";

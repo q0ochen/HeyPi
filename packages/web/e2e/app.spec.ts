@@ -43,12 +43,13 @@ test("übernimmt den Schlüssel aus der Adresse und spielt auf Zuruf", async ({ 
   await fakeRecognition(page, ["Hey Pi Spielmusik von Queen", "Hey Pi spiel Musik von Queen"]);
   await page.goto(`/#token=${E2E_TOKEN}`);
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator(".status")).toHaveText(/Lautstärke \d+ %/);
+  await expect(page.locator(".volume")).toHaveText(/^Lautstärke \d+ %$/);
 
   await page.getByRole("button", { name: "Sprechen" }).click();
   await expect(page.locator(".answer.latest .reply")).toHaveText("Ich spiele Musik von Queen.");
   await expect(page.locator(".answer.latest .said")).toHaveText("„Hey Pi spiel Musik von Queen“");
-  await expect(page.locator(".status")).toHaveText(/▶ Bohemian Rhapsody – Queen/);
+  await expect(page.locator(".now .lead")).toHaveText("▶");
+  await expect(page.locator(".now .title")).toHaveText("Bohemian Rhapsody – Queen");
   expect(errors).toEqual([]);
 });
 
@@ -61,7 +62,8 @@ test("nimmt getippte Befehle und Schnellwahl an", async ({ page }) => {
 
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(page.locator(".answer.latest .reply")).toHaveText("Pause.");
-  await expect(page.locator(".status")).toHaveText(/^Pause: Hallelujah – Leonard Cohen/);
+  await expect(page.locator(".now .lead")).toHaveText("Pause:");
+  await expect(page.locator(".now .title")).toHaveText("Hallelujah – Leonard Cohen");
   await expect(page.locator(".log li")).toHaveCount(1);
 
   await page.getByRole("button", { name: "Lauter" }).click();
@@ -98,6 +100,7 @@ test("kopiert die Header-Zeile für den Siri-Kurzbefehl", async ({ page, context
   const errors = collectErrors(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto(`/#token=${E2E_TOKEN}`);
+  await page.getByRole("button", { name: "Schlüssel", exact: true }).click();
   await page.getByRole("button", { name: "Schlüssel für Siri kopieren" }).click();
   await expect(page.getByRole("status")).toHaveText(/^Kopiert\. Im Siri-Kurzbefehl/);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`Bearer ${E2E_TOKEN}`);
@@ -109,6 +112,7 @@ test("zeigt die Header-Zeile zum Abschreiben, wenn Kopieren nicht geht", async (
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
   });
   await page.goto(`/#token=${E2E_TOKEN}`);
+  await page.getByRole("button", { name: "Schlüssel", exact: true }).click();
   await page.getByRole("button", { name: "Schlüssel für Siri kopieren" }).click();
   const field = page.getByLabel("Kopieren ging nicht. Hier markieren und kopieren:");
   await expect(field).toHaveValue(`Bearer ${E2E_TOKEN}`);
@@ -137,3 +141,106 @@ test("startet den Pi erst nach der Rückfrage neu", async ({ page }) => {
   rmSync(E2E_REBOOT_FILE, { force: true });
   expect(errors).toEqual([]);
 });
+
+test("macht per Klick auf den Titel einen Sender aus dem laufenden Lied", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto(`/#token=${E2E_TOKEN}`);
+  await page.getByRole("textbox", { name: "Befehl" }).fill("spiel Musik von Norah Jones");
+  await page.keyboard.press("Enter");
+  const title = page.getByRole("button", { name: "Don't Know Why – Norah Jones" });
+  await expect(title).toHaveAttribute("title", "Sender aus diesem Lied erstellen");
+  await title.click();
+  await expect(page.locator(".answer.latest .said")).toHaveText("„Sender aus diesem Lied“");
+  await expect(page.locator(".answer.latest .reply")).toHaveText("Ich spiele einen Sender zu Don't Know Why von Norah Jones.");
+
+  await page.getByRole("textbox", { name: "Befehl" }).fill("Spiel Radio Bayern 3");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".now .title")).toHaveText("BAYERN 3");
+  await expect(page.locator(".now button")).toHaveCount(0);
+  await expect(page.locator(".volume")).toHaveText(/^Lautstärke \d+ %$/);
+  expect(errors).toEqual([]);
+});
+
+test("holt frühere Eingaben mit ↑ und ↓ zurück, wie im Terminal", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto(`/#token=${E2E_TOKEN}`);
+  const field = page.getByRole("textbox", { name: "Befehl" });
+  // Am Rechner hat das Feld gleich den Fokus.
+  await expect(field).toBeFocused();
+  for (const text of ["spiel Musik von Queen", "Pause", "weiter"]) {
+    await page.keyboard.type(text);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".answer.latest .said")).toHaveText(`„${text}“`);
+  }
+  await page.keyboard.type("Lautst");
+  const values: string[] = [];
+  for (const key of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown"]) {
+    await page.keyboard.press(key);
+    values.push(await field.inputValue());
+  }
+  expect(values).toEqual(["weiter", "Pause", "spiel Musik von Queen", "spiel Musik von Queen", "Pause", "weiter", "Lautst"]);
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveValue("");
+
+  // Der Verlauf bleibt im Browser; lostippen landet im Feld, auch wenn es keinen Fokus hat.
+  await page.reload();
+  await page.locator("h1").click();
+  await expect(field).not.toBeFocused();
+  await page.keyboard.type("Pau");
+  await expect(field).toHaveValue("Pau");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ArrowUp");
+  await expect(field).toHaveValue("weiter");
+  expect(errors).toEqual([]);
+});
+
+test("zeigt unter „Befehle“ alle Sätze; ein Klick legt sie ins Feld", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto(`/#token=${E2E_TOKEN}`);
+  await page.getByRole("button", { name: "Befehle" }).click();
+  const guide = page.getByRole("dialog", { name: "Befehle" });
+  await expect(guide).toBeVisible();
+  await expect(guide.getByRole("button", { name: "Sender aus diesem Lied" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(guide).toBeHidden();
+
+  await page.getByRole("button", { name: "Befehle" }).click();
+  await guide.getByRole("button", { name: "Lautstärke 30 Prozent" }).click();
+  await expect(guide).toBeHidden();
+  const field = page.getByRole("textbox", { name: "Befehl" });
+  await expect(field).toHaveValue("Lautstärke 30 Prozent");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".answer.latest .reply")).toHaveText("Lautstärke 30 Prozent.");
+
+  await page.getByRole("button", { name: "Befehle" }).click();
+  await guide.getByRole("button", { name: "Schließen" }).click();
+  await expect(guide).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+for (const width of [360, 390, 1000]) {
+  test(`hält Kopf und Fußzeile bei ${width} px knapp`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.route("**/api/status", (route) =>
+      route.fulfill({
+        json: {
+          version: "0.10.12",
+          musik: { erreichbar: true, zustand: "playing", titel: "Bohemian Rhapsody (Remastered 2011, Live)", kuenstler: "Queen", art: "track", lautstaerke: 100 },
+        },
+      }),
+    );
+    await page.goto(`/#token=${E2E_TOKEN}`);
+    await expect(page.locator(".version")).toHaveText("Version 0.10.12");
+    // Je eine Zeile: Titel (gekürzt), Lautstärke und die beiden Zeilen der Fußzeile.
+    for (const line of [page.locator(".now"), page.locator(".volume"), ...(await page.locator(".bottom-row").all())]) {
+      const { height, lineHeight } = await line.evaluate((element) => ({
+        height: element.getBoundingClientRect().height,
+        lineHeight: parseFloat(getComputedStyle(element).lineHeight),
+      }));
+      expect(height).toBeLessThan(lineHeight * 1.6);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+}

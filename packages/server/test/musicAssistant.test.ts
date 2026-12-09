@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MA_COMMANDS, MusicAssistantMusic, toMusicItem, type FetchLike } from "../src/music/musicAssistant";
-import { MusicAuthError, MusicCommandError, MusicNotSetUpError, MusicUnavailableError, PlayerNotFoundError } from "../src/music/port";
+import { MA_COMMANDS, MA_STATION_PREFIX, MusicAssistantMusic, toMusicItem, type FetchLike } from "../src/music/musicAssistant";
+import { MusicAuthError, MusicCommandError, MusicNotSetUpError, MusicUnavailableError, PlayerNotFoundError, StationSeedError } from "../src/music/port";
 
 interface Sent {
   readonly url: string;
@@ -19,7 +19,7 @@ const PLAYERS = [
     available: true,
     playback_state: "playing",
     volume_level: 35,
-    current_media: { uri: "apple_music://track/1", title: "Don't Know Why", artist: "Norah Jones" },
+    current_media: { uri: "apple_music://track/1", media_type: "track", title: "Don't Know Why", artist: "Norah Jones" },
   },
 ];
 
@@ -28,7 +28,7 @@ const QUEUE = {
   active: true,
   state: "playing",
   items: 12,
-  current_item: { name: "Norah Jones - Don't Know Why", media_item: { name: "Don't Know Why", artists: [{ name: "Norah Jones" }] } },
+  current_item: { name: "Norah Jones - Don't Know Why", media_item: { media_type: "track", name: "Don't Know Why", artists: [{ name: "Norah Jones" }] } },
 };
 
 /** Music Assistant zum Mitschreiben: antwortet je Befehl mit festen Daten. */
@@ -106,18 +106,55 @@ describe("Music Assistant", () => {
     expect(server.sent[1]).toMatchObject({ command: "player_queues/play_media", args: { queue_id: "dc:a6:32:00:00:01", media: "library://track/3", option: "replace" } });
   });
 
+  it("macht aus dem laufenden Titel einen Sender (Endless Mix aus Music Assistant 2.10)", async () => {
+    const track = { media_type: "track", uri: "apple_music://track/1440857781", name: "Don't Know Why", artists: [{ name: "Norah Jones" }] };
+    const server = fakeServer({ [MA_COMMANDS.queue]: { body: { ...QUEUE, current_item: { name: "Norah Jones - Don't Know Why", media_item: track } } } });
+    expect(await adapter(server.fetch).startStation()).toEqual({ title: "Don't Know Why", artists: ["Norah Jones"], kind: "track" });
+    expect(server.sent.map((sent) => sent.command)).toEqual([MA_COMMANDS.players, MA_COMMANDS.queue, MA_COMMANDS.playMedia]);
+    expect(server.sent[2].args).toEqual({
+      queue_id: "dc:a6:32:00:00:01",
+      media: "radio_playlist://playlist/apple_music://track/1440857781",
+      option: "replace",
+    });
+    expect(MA_STATION_PREFIX).toBe("radio_playlist://playlist/");
+  });
+
+  it("macht keinen Sender aus einem Radiosender oder aus nichts", async () => {
+    const radio = { media_type: "radio", uri: "radiobrowser://radio/abc", name: "BAYERN 3", artists: [] };
+    const fromRadio = fakeServer({ [MA_COMMANDS.queue]: { body: { ...QUEUE, current_item: { name: "BAYERN 3", media_item: radio } } } });
+    await expect(adapter(fromRadio.fetch).startStation()).rejects.toMatchObject({ name: "StationSeedError", reason: "notTrack" });
+    const empty = fakeServer({ [MA_COMMANDS.queue]: { body: { ...QUEUE, state: "idle", items: 0, current_item: null } } });
+    await expect(adapter(empty.fetch).startStation()).rejects.toBeInstanceOf(StationSeedError);
+    expect(empty.sent.some((sent) => sent.command === MA_COMMANDS.playMedia)).toBe(false);
+  });
+
   it("setzt die Lautstärke und liest den Status", async () => {
     const server = fakeServer();
     const music = adapter(server.fetch);
     await music.setVolume(130);
     expect(server.sent[1]).toMatchObject({ command: "players/cmd/volume_set", args: { player_id: "dc:a6:32:00:00:01", volume_level: 100 } });
-    expect(await music.status()).toEqual({ state: "playing", volume: 35, nowPlaying: { title: "Don't Know Why", artists: ["Norah Jones"] } });
+    expect(await music.status()).toEqual({ state: "playing", volume: 35, nowPlaying: { title: "Don't Know Why", artists: ["Norah Jones"], kind: "track" } });
+  });
+
+  it("sagt, ob ein Radiosender läuft, und fragt notfalls die Warteschlange", async () => {
+    const radio = [{ ...PLAYERS[1], current_media: { uri: "radiobrowser://radio/abc", media_type: "radio", title: "BAYERN 3" } }];
+    expect((await adapter(fakeServer({ [MA_COMMANDS.players]: { body: radio } }).fetch).status()).nowPlaying).toEqual({
+      title: "BAYERN 3",
+      artists: [],
+      kind: "radio",
+    });
+    const unknown = [{ ...PLAYERS[1], current_media: { uri: "x", title: "Don't Know Why", artist: "Norah Jones" } }];
+    expect((await adapter(fakeServer({ [MA_COMMANDS.players]: { body: unknown } }).fetch).status()).nowPlaying?.kind).toBe("track");
+    const podcast = { ...QUEUE, current_item: { name: "Folge 1", media_item: { media_type: "podcast_episode", name: "Folge 1" } } };
+    const players = [{ ...PLAYERS[1], current_media: null }];
+    const server = fakeServer({ [MA_COMMANDS.players]: { body: players }, [MA_COMMANDS.queue]: { body: podcast } });
+    expect((await adapter(server.fetch).status()).nowPlaying).toEqual({ title: "Folge 1", artists: [], kind: null });
   });
 
   it("nimmt die Warteschlange, wenn der Lautsprecher nichts meldet", async () => {
     const players = [{ ...PLAYERS[1], current_media: null }];
     const server = fakeServer({ [MA_COMMANDS.players]: { body: players } });
-    expect((await adapter(server.fetch).status()).nowPlaying).toEqual({ title: "Don't Know Why", artists: ["Norah Jones"] });
+    expect((await adapter(server.fetch).status()).nowPlaying).toEqual({ title: "Don't Know Why", artists: ["Norah Jones"], kind: "track" });
   });
 
   it("meldet nichts, wenn die Warteschlange steht", async () => {

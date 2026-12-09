@@ -66,7 +66,7 @@ Ganz unten in der Web-App startet **Pi neu starten** den Pi neu – erst nach ei
 
 ## 7. Siri-Kurzbefehl
 
-Anleitung: [SIRI-KURZBEFEHL.md](SIRI-KURZBEFEHL.md). Die Zeile für den Header kopiert die Web-App auf dem iPhone (unten „Schlüssel für Siri kopieren“); `sudo heypi schluessel` zeigt sie auch.
+Anleitung: [SIRI-KURZBEFEHL.md](SIRI-KURZBEFEHL.md). Die Zeile für den Header kopiert die Web-App auf dem iPhone (unten „Schlüssel“ → „Schlüssel für Siri kopieren“); `sudo heypi schluessel` zeigt sie auch.
 
 ## 8. Monitor mit Wochenkalender (ab 0.2.0)
 

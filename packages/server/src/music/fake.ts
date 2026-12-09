@@ -1,5 +1,5 @@
 import { germanTokens, type MediaKind } from "@heypi/core";
-import { MusicCommandError, type MusicItem, type MusicPort, type NowPlaying, type PlaybackState, type PlayerStatus } from "./port";
+import { MusicCommandError, StationSeedError, type MusicItem, type MusicPort, type NowPlaying, type PlaybackState, type PlayerStatus } from "./port";
 
 /** Ein kleiner Katalog für Entwicklung und Tests. */
 export const FAKE_CATALOG: readonly MusicItem[] = [
@@ -86,6 +86,17 @@ export class FakeMusic implements MusicPort {
     this.volume = Math.round(Math.min(100, Math.max(0, percent)));
   }
 
+  async startStation(): Promise<NowPlaying> {
+    this.record("station");
+    const seed = this.describeCurrent();
+    if (this.current === null || seed === null) throw new StationSeedError("nothing");
+    if (this.current.kind === "radio") throw new StationSeedError("notTrack");
+    const track = this.catalog.find((item) => item.kind === "track" && item.name === seed.title);
+    this.current = { kind: "track", name: seed.title, artists: seed.artists, uri: `radio_playlist://playlist/${track?.uri ?? this.current.uri}` };
+    this.state = "playing";
+    return seed;
+  }
+
   async status(): Promise<PlayerStatus> {
     this.record("status");
     return { state: this.state, volume: this.volume, nowPlaying: this.state === "idle" ? null : this.describeCurrent() };
@@ -94,9 +105,11 @@ export class FakeMusic implements MusicPort {
   private describeCurrent(): NowPlaying | null {
     const current = this.current;
     if (current === null) return null;
-    if (current.kind === "track" || current.kind === "radio") return { title: current.name, artists: current.artists };
+    if (current.kind === "track" || current.kind === "radio") return { title: current.name, artists: current.artists, kind: current.kind };
     const artist = current.kind === "artist" ? current.name : current.artists[0];
     const track = this.catalog.find((item) => item.kind === "track" && artist !== undefined && item.artists.includes(artist));
-    return track !== undefined ? { title: track.name, artists: track.artists } : { title: `${current.name}, Titel 1`, artists: current.artists };
+    return track !== undefined
+      ? { title: track.name, artists: track.artists, kind: "track" }
+      : { title: `${current.name}, Titel 1`, artists: current.artists, kind: "track" };
   }
 }

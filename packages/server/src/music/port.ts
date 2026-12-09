@@ -14,6 +14,8 @@ export type PlaybackState = "playing" | "paused" | "idle" | "unknown";
 export interface NowPlaying {
   readonly title: string;
   readonly artists: readonly string[];
+  /** Was läuft: ein Lied (`track`) oder ein Radiosender (`radio`); `null`, wenn die Quelle es nicht sagt. */
+  readonly kind: MediaKind | null;
 }
 
 export interface PlayerStatus {
@@ -36,6 +38,12 @@ export interface MusicPort {
   previous(): Promise<void>;
   setVolume(percent: number): Promise<void>;
   status(): Promise<PlayerStatus>;
+  /**
+   * Ersetzt die Warteschlange durch einen Sender aus dem laufenden Titel (wie „Sender erstellen“ in Apple Music)
+   * und gibt den Titel zurück, aus dem der Sender entstand.
+   * @throws StationSeedError, wenn kein Lied läuft oder ein Radiosender.
+   */
+  startStation(): Promise<NowPlaying>;
 }
 
 export class MusicError extends Error {
@@ -67,6 +75,14 @@ export class PlayerNotFoundError extends MusicError {
       `Lautsprecher „${playerName}“ nicht gefunden` +
         (knownPlayers.length > 0 ? `; bekannt: ${knownPlayers.join(", ")}.` : "; Music Assistant kennt keinen Lautsprecher."),
     );
+  }
+}
+
+/** Aus dem, was läuft, lässt sich kein Sender machen: nichts in der Warteschlange oder ein Radiosender. */
+export class StationSeedError extends MusicError {
+  override readonly name = "StationSeedError";
+  constructor(readonly reason: "nothing" | "notTrack") {
+    super(reason === "nothing" ? "Kein Titel, aus dem ein Sender werden kann." : "Ein Radiosender taugt nicht als Grundlage für einen Sender.");
   }
 }
 

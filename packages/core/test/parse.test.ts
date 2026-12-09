@@ -138,6 +138,34 @@ describe("Steuerung", () => {
   });
 });
 
+describe("Sender aus dem laufenden Titel", () => {
+  it.each([
+    "Sender aus diesem Lied",
+    "Hey Pi, mach einen Sender aus diesem Lied",
+    "Erstelle einen Sender",
+    "Sender erstellen",
+    "mach mir einen Sender daraus",
+    "Radio zu diesem Song",
+    "Starte einen Sender aus dem Titel",
+    "Kannst du einen Sender zu dem Stück machen?",
+    "Spiel was Ähnliches",
+    "spiel ähnliche Musik bitte",
+    "Ähnliche Lieder",
+  ])("„%s“", (text) => {
+    expect(parseCommand(text)).toEqual({ kind: "station" });
+  });
+
+  it("verwechselt ihn nicht mit einem Sender, Lied oder Künstler mit Namen", () => {
+    expect(asPlay(parseCommand("Spiel Radio Bayern 3"))).toMatchObject({ mediaKind: "radio", query: "Bayern 3" });
+    expect(asPlay(parseCommand("spiel den Sender Deutschlandfunk"))).toMatchObject({ mediaKind: "radio", query: "Deutschlandfunk" });
+    expect(asPlay(parseCommand("Mach Radio Bayern 3 an"))).toMatchObject({ mediaKind: "radio", query: "Bayern 3" });
+    expect(asPlay(parseCommand("spiel das Lied Radio Ga Ga"))).toMatchObject({ mediaKind: "track", query: "Radio Ga Ga" });
+    expect(parseCommand("Starte Radio Bayern 3").kind).not.toBe("station");
+    expect(parseCommand("spiel ähnliche Musik wie Norah Jones").kind).not.toBe("station");
+    expect(parseCommand("Welcher Sender ist das?")).toEqual({ kind: "nowPlaying" });
+  });
+});
+
 describe("Unverstandenes", () => {
   it("meldet Unbekanntes mit dem bereinigten Text", () => {
     expect(parseCommand("Hey Pi, wie wird das Wetter?")).toEqual({ kind: "unknown", text: "wie wird das Wetter" });

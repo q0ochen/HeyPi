@@ -8,6 +8,29 @@ async function say(music: FakeMusic, text: string) {
   return executeCommand(parseCommand(text), { music });
 }
 
+describe("Sender aus dem laufenden Titel", () => {
+  it("macht aus dem Lied, das läuft, einen Sender und stellt Music Assistant auf 100 %", async () => {
+    const music = new FakeMusic();
+    await say(music, "spiel Musik von Norah Jones");
+    music.volume = 40;
+    const result = await executeCommand(parseCommand("Sender aus diesem Lied"), { music, fullMusicVolume: true });
+    expect(result).toEqual({ verstanden: true, aktion: "station", antwort: "Ich spiele einen Sender zu Don't Know Why von Norah Jones." });
+    expect(music.calls).toContain("station");
+    expect(music.current?.uri).toBe("radio_playlist://playlist/fake://track/dont-know-why");
+    expect(music.volume).toBe(100);
+  });
+
+  it("sagt freundlich, wenn kein Lied läuft oder ein Radiosender", async () => {
+    const errors: unknown[] = [];
+    const music = new FakeMusic();
+    const station = () => executeCommand({ kind: "station" }, { music, onError: (error) => errors.push(error) });
+    expect((await station()).antwort).toBe("Gerade läuft kein Lied, aus dem ich einen Sender machen kann.");
+    await say(music, "Spiel Radio Bayern 3");
+    expect((await station()).antwort).toBe("Aus einem Radiosender kann ich keinen eigenen Sender machen. Das geht nur mit einem Lied.");
+    expect(errors).toEqual([]);
+  });
+});
+
 describe("Befehle ausführen", () => {
   it("spielt einen Künstler und sagt, was läuft", async () => {
     const music = new FakeMusic();

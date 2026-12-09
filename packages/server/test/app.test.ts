@@ -108,8 +108,11 @@ describe("Schnittstelle", () => {
     const response = await server.inject({ method: "GET", url: "/api/status", headers: auth });
     expect(response.json()).toEqual({
       version: "9.9.9",
-      musik: { erreichbar: true, zustand: "playing", titel: "Hallelujah", kuenstler: "Jeff Buckley", lautstaerke: 30 },
+      musik: { erreichbar: true, zustand: "playing", titel: "Hallelujah", kuenstler: "Jeff Buckley", art: "track", lautstaerke: 30 },
     });
+    await server.inject({ method: "POST", url: "/api/befehl", headers: auth, payload: { text: "spiel Radio Bayern 3" } });
+    const radio = await server.inject({ method: "GET", url: "/api/status", headers: auth });
+    expect(radio.json()).toMatchObject({ musik: { titel: "BAYERN 3", kuenstler: null, art: "radio" } });
   });
 
   it("meldet im Status, wenn Music Assistant fehlt", async () => {
@@ -119,7 +122,15 @@ describe("Schnittstelle", () => {
     const response = await server.inject({ method: "GET", url: "/api/status", headers: auth });
     expect(response.json()).toEqual({
       version: "9.9.9",
-      musik: { erreichbar: false, zustand: "unknown", titel: null, kuenstler: null, lautstaerke: null, fehler: "Music Assistant antwortet gerade nicht." },
+      musik: {
+        erreichbar: false,
+        zustand: "unknown",
+        titel: null,
+        kuenstler: null,
+        art: null,
+        lautstaerke: null,
+        fehler: "Music Assistant antwortet gerade nicht.",
+      },
     });
   });
 

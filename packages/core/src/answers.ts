@@ -65,13 +65,20 @@ export const answers = {
     return `Lautstärke ${percent} Prozent.`;
   },
   nothingPlaying: "Gerade läuft nichts.",
+  station(info: NowPlayingInfo): string {
+    const by = info.artists.length > 0 ? ` von ${listArtists(info.artists)}` : "";
+    return `Ich spiele einen Sender zu ${info.title}${by}.`;
+  },
+  stationWithoutTrack: "Gerade läuft kein Lied, aus dem ich einen Sender machen kann.",
+  stationFromRadio: "Aus einem Radiosender kann ich keinen eigenen Sender machen. Das geht nur mit einem Lied.",
   nowPlaying(info: NowPlayingInfo | null): string {
     if (info === null) return "Gerade läuft nichts.";
     return info.artists.length > 0 ? `Gerade läuft ${info.title} von ${listArtists(info.artists)}.` : `Gerade läuft ${info.title}.`;
   },
   help:
     "Ich kann Musik spielen, zum Beispiel: Spiel Musik von Norah Jones, spiel das Album Come Away with Me oder spiel Radio Bayern 3. " +
-    "Außerdem verstehe ich Pause, weiter, nächstes Lied, zurück, lauter, leiser, Lautstärke 30 Prozent und: Was läuft gerade?",
+    "Außerdem verstehe ich Pause, weiter, nächstes Lied, zurück, lauter, leiser, Lautstärke 30 Prozent, " +
+    "Sender aus diesem Lied und: Was läuft gerade?",
   unknown(text: string): string {
     return text.length === 0 ? `Ja? ${EXAMPLE}` : `Das habe ich nicht verstanden: „${text}“. ${EXAMPLE}`;
   },

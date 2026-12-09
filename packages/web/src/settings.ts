@@ -1,4 +1,6 @@
-/** Merkt sich Zugangsschlüssel und Vorlesen im Browser (localStorage, falls erlaubt). */
+import { parseHistory } from "./history";
+
+/** Merkt sich Zugangsschlüssel, Vorlesen und frühere Eingaben im Browser (localStorage, falls erlaubt). */
 export interface KeyValueStore {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -7,6 +9,7 @@ export interface KeyValueStore {
 
 const TOKEN_KEY = "heypi.zugang";
 const SPEAK_KEY = "heypi.vorlesen";
+const HISTORY_KEY = "heypi.verlauf";
 
 /** localStorage kann fehlen oder gesperrt sein (privates Surfen); dann gilt nur die laufende Sitzung. */
 export function browserStore(): KeyValueStore | null {
@@ -30,6 +33,7 @@ export function tokenFromHash(hash: string): string | null {
 export class Settings {
   private memoryToken: string | null = null;
   private memorySpeak = true;
+  private memoryHistory: readonly string[] = [];
 
   constructor(private readonly store: KeyValueStore | null) {}
 
@@ -64,6 +68,25 @@ export class Settings {
     this.memorySpeak = value;
     try {
       this.store?.setItem(SPEAK_KEY, value ? "ja" : "nein");
+    } catch {
+      // nur für diese Sitzung
+    }
+  }
+
+  /** Abgeschickte Eingaben, die älteste zuerst (für ↑ und ↓ im Textfeld). */
+  get history(): readonly string[] {
+    try {
+      const stored = this.store?.getItem(HISTORY_KEY);
+      return stored === null || stored === undefined ? this.memoryHistory : parseHistory(stored);
+    } catch {
+      return this.memoryHistory;
+    }
+  }
+
+  set history(value: readonly string[]) {
+    this.memoryHistory = value;
+    try {
+      this.store?.setItem(HISTORY_KEY, JSON.stringify(value));
     } catch {
       // nur für diese Sitzung
     }

@@ -17,6 +17,7 @@ Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als W
 | „Spiel meine Playlist Sport“ | spielt die Playlist |
 | „Spiel Radio Bayern 3“ | spielt den Sender |
 | „Spiel Hallelujah von Leonard Cohen“ | sucht in allem und nimmt den besten Treffer |
+| „Sender aus diesem Lied“, „Spiel was Ähnliches“ | macht aus dem laufenden Lied einen Sender, wie „Sender erstellen“ in Apple Music (in der Web-App: Klick auf den Titel) |
 | „Pause“, „weiter“, „stopp“ | steuert die Wiedergabe |
 | „Nächstes Lied“, „zurück“ | springt |
 | „Lauter“, „leiser“, „Lautstärke 30 Prozent“ | ändert die Lautstärke |
@@ -24,6 +25,8 @@ Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als W
 | „Hilfe“ | zählt das hier auf |
 
 „Hey Pi“ und Höflichkeiten („bitte“, „mal“) dürfen davorstehen; Umformulierungen wie „Kannst du Queen spielen?“, „Ich will Radio Bayern 3 hören“ oder „Mach die Musik aus“ klappen auch. Erkennungsfehler wie „Nora Jones“ gleicht HeyPi über den Klang aus (Kölner Phonetik).
+
+Die Web-App zeigt die Sätze unten unter **Befehle**; ein Klick legt einen Satz ins Eingabefeld. Das Feld bedient sich wie eine Befehlszeile: ↑ und ↓ holen frühere Eingaben zurück, Esc leert es, und am Rechner kann man einfach lostippen.
 
 ## Aufbau
 
