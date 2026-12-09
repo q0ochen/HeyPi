@@ -1,5 +1,6 @@
-// Rauchtest: startet den gebündelten Server mit Musik-Attrappe und einer echten iCal-Datei und prüft die wichtigsten Wege.
-import { spawn } from "node:child_process";
+// Rauchtest: startet den gebündelten Server mit Musik-Attrappe und einer echten iCal-Datei und prüft die wichtigsten Wege
+// – auch den Lautstärke-Helfer und die Text-Ansicht des Monitors.
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer } from "node:net";
@@ -9,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const bundle = fileURLToPath(new URL("../dist/heypi-server.mjs", import.meta.url));
 const volumeBundle = fileURLToPath(new URL("../dist/heypi-lautstaerke.mjs", import.meta.url));
+const textBundle = fileURLToPath(new URL("../dist/heypi-monitor-text.mjs", import.meta.url));
 const webDir = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 const token = "rauchtest-zugang-0123456789";
 const monitorToken = "rauchtest-monitor-0123456789";
@@ -154,6 +156,22 @@ try {
   check(declined.termine.some((entry) => entry.titel === "Abgesagt" && entry.abgesagt === true), "eigene Absage erkannt");
   const fromMonitor = await fetch(`${base}/api/befehl`, { method: "POST", headers: { ...monitor, "Content-Type": "application/json" }, body: JSON.stringify({ text: "Pause" }) });
   check(fromMonitor.ok && (await fromMonitor.json()).antwort === "Pause.", "Monitor-Schlüssel darf die Musik steuern");
+
+  // Text-Ansicht (heypi-monitor text) ohne Terminal: gibt die Woche einmal aus – wie per „ssh <pi> heypi-monitor text“.
+  const textView = (key, ...args) =>
+    spawnSync(process.execPath, [textBundle, ...args], {
+      env: { ...process.env, HEYPI_MONITOR_ADRESSE: `${base}/monitor#token=${key}`, COLUMNS: "80" },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+  const week = textView(monitorToken, "--einmal", "--woche", "2026-12-16");
+  check(
+    week.status === 0 && week.stdout.startsWith("KW 51 · 14.–20. Dezember 2026") && week.stdout.includes("10:00–11:00 Wochentermin"),
+    "Text-Ansicht (heypi-monitor text) gibt die Woche aus",
+  );
+  check(!week.stdout.includes("\u001b"), "Text-Ansicht ohne Terminal: keine Steuerzeichen");
+  const refused = textView("falscher-schluessel");
+  check(refused.status === 1 && refused.stderr.includes("Monitor-Schlüssel gilt nicht"), "Text-Ansicht mit falschem Schlüssel: verständliche Meldung");
 
   if (existsSync(webDir)) {
     const page = await fetch(`${base}/`);

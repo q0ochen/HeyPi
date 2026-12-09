@@ -1,5 +1,6 @@
 // Packt das Release-Archiv release/heypi-<version>.tar.gz (vorher: npm run build).
-// Inhalt: server/heypi-server.mjs, server/heypi-lautstaerke.mjs, web/, LICENSE, README.md, THIRD-PARTY-LICENSES.txt, VERSION
+// Inhalt: server/heypi-server.mjs, server/heypi-lautstaerke.mjs, server/heypi-monitor-text.mjs, web/, LICENSE, README.md,
+// THIRD-PARTY-LICENSES.txt, VERSION
 // und – sobald vorhanden – deploy/ mit den Dateien für die Einrichtung auf dem Pi.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -19,14 +20,14 @@ const releaseDir = join(root, "release");
 const stage = join(releaseDir, name);
 const serverDist = join(root, "packages", "server", "dist");
 const webDist = join(root, "packages", "web", "dist");
-for (const required of [join(serverDist, "heypi-server.mjs"), join(serverDist, "heypi-lautstaerke.mjs"), join(webDist, "index.html")]) {
+const programs = ["heypi-server.mjs", "heypi-lautstaerke.mjs", "heypi-monitor-text.mjs"];
+for (const required of [...programs.map((file) => join(serverDist, file)), join(webDist, "index.html")]) {
   if (!existsSync(required)) throw new Error(`${required} fehlt – zuerst npm run build.`);
 }
 
 rmSync(stage, { recursive: true, force: true });
 mkdirSync(join(stage, "server"), { recursive: true });
-cpSync(join(serverDist, "heypi-server.mjs"), join(stage, "server", "heypi-server.mjs"));
-cpSync(join(serverDist, "heypi-lautstaerke.mjs"), join(stage, "server", "heypi-lautstaerke.mjs"));
+for (const file of programs) cpSync(join(serverDist, file), join(stage, "server", file));
 cpSync(join(serverDist, "THIRD-PARTY-LICENSES.txt"), join(stage, "THIRD-PARTY-LICENSES.txt"));
 cpSync(webDist, join(stage, "web"), { recursive: true });
 for (const file of ["LICENSE", "README.md"]) cpSync(join(root, file), join(stage, file));

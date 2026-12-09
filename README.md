@@ -2,7 +2,7 @@
 
 Sprachsteuerung für den Raspberry Pi: „Hey Pi, spiel Musik von Norah Jones“ – und die Lautsprecher am Pi spielen. Bedienung über einen Siri-Kurzbefehl oder eine Web-App mit großem Mikrofon-Knopf. Die Spracherkennung läuft auf dem iPhone bzw. im Browser; der Pi bekommt nur Text, versteht ihn mit festen deutschen Satzmustern und steuert [Music Assistant](https://www.music-assistant.io/). Keine Cloud, keine Kosten.
 
-Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche.
+Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche. Dieselbe Woche gibt es als sparsame **Text-Ansicht** fürs Terminal, auch per SSH (`heypi-monitor text`).
 
 „Lauter“, „leiser“ und „Lautstärke 30 Prozent“ regeln die **Lautstärke des ganzen Pi** (dieselbe wie der Lautsprecher-Regler auf dem Desktop); Music Assistant spielt immer mit 100 %.
 
@@ -32,6 +32,7 @@ iPhone (Siri-Kurzbefehl) ─┐
 Browser (Web-App)  ───────┼─ HTTPS ─► nginx ─► HeyPi (Node) ─► Music Assistant ─► squeezelite ─► Monitor-Lautsprecher
 später Claude (MCP) ──────┘                         │          (Apple Music, Radio)
 Kiosk-Chromium am Pi (/monitor) ── http://127.0.0.1 ─┤
+Terminal (heypi-monitor text) ──── http://127.0.0.1 ─┤
                                                     ├──► Google Kalender (Privatadresse im iCal-Format)
                                                     └──► heypi-lautstaerke (als Desktop-Benutzer) ─► PipeWire (Lautstärke des Pi)
 ```
@@ -39,7 +40,7 @@ Kiosk-Chromium am Pi (/monitor) ── http://127.0.0.1 ─┤
 | Paket | Inhalt |
 |---|---|
 | `packages/core` | Satzmuster, unscharfer Abgleich, Antwortsätze, Kalendertage und Zeitzonen – ohne Ein- und Ausgabe |
-| `packages/server` | Schnittstelle (Fastify), Adapter für Music Assistant und iCal-Kalender (ical.js), Attrappen |
+| `packages/server` | Schnittstelle (Fastify), Adapter für Music Assistant und iCal-Kalender (ical.js), Attrappen; dazu der Lautstärke-Helfer und die Text-Ansicht (`src/terminal/`) als eigene kleine Programme |
 | `packages/web` | Web-App und Monitor-Seite (Vite + Preact) |
 
 ## Schnittstelle

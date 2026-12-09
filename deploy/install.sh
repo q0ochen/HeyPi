@@ -378,13 +378,19 @@ install_admin_command() {
 }
 
 # Bis 0.2.3 startete der Monitor beim Anmelden. Jetzt nur auf Wunsch: Startmenü oder heypi-monitor.
+# Ist der Monitor eingerichtet, bringt jedes Update die Einträge im Startmenü auf den neuen Stand (seit der Text-Ansicht zwei).
 update_monitor_start() {
   local home
   home="$(getent passwd "$DESKTOP_USER" | cut -d: -f6)"
-  [[ -n $home && -f $home/.config/autostart/heypi-monitor.desktop ]] || return 0
-  rm -f "$home/.config/autostart/heypi-monitor.desktop"
-  runuser -u "$DESKTOP_USER" -- env HOME="$home" "$INSTALL_ROOT/current/deploy/heypi-kiosk" menue || warn "Eintrag „HeyPi-Monitor“ im Startmenü fehlt – sudo heypi monitor an"
-  ok "Monitor startet nicht mehr beim Anmelden – öffnen: heypi-monitor oder Startmenü → Zubehör → HeyPi-Monitor"
+  [[ -n $home ]] || return 0
+  if [[ -f $home/.config/autostart/heypi-monitor.desktop ]]; then
+    rm -f "$home/.config/autostart/heypi-monitor.desktop"
+    ok "Monitor startet nicht mehr beim Anmelden – öffnen: heypi-monitor oder Startmenü → Zubehör → HeyPi-Monitor"
+  fi
+  [[ -f $home/.config/heypi/monitor-adresse ]] || return 0
+  runuser -u "$DESKTOP_USER" -- env HOME="$home" "$INSTALL_ROOT/current/deploy/heypi-kiosk" menue &&
+    ok "Startmenü-Einträge für den Monitor erneuert" ||
+    warn "Einträge „HeyPi-Monitor“ im Startmenü fehlen – sudo heypi monitor an"
 }
 
 install_service() {
@@ -661,6 +667,12 @@ uninstall_all() {
     ok "Knopf „Pi neu starten“ entfernt"
   fi
   rm -f "$ADMIN_CMD" "$MONITOR_CMD"
+  local home
+  home="$(getent passwd "$DESKTOP_USER" | cut -d: -f6)"
+  if [[ -n $home ]]; then
+    # Die Einträge im Startmenü zeigen sonst ins Leere.
+    rm -f "$home/.local/share/applications/heypi-monitor.desktop" "$home/.local/share/applications/heypi-monitor-text.desktop"
+  fi
   if [[ -e $NGINX_LINK || -e $NGINX_SITE ]]; then
     rm -f "$NGINX_LINK" "$NGINX_SITE"
     if nginx -t > /dev/null 2>&1; then systemctl reload nginx; fi

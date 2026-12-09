@@ -3,6 +3,8 @@
 #   heypi-monitor          Monitor öffnen – im Terminal am Pi, per SSH oder über Startmenü → Zubehör → HeyPi-Monitor
 #   heypi-monitor zu       Monitor schließen (sonst × oben rechts oder Alt+F4)
 #   heypi-monitor status   ist er offen?
+#   heypi-monitor text     dieselbe Woche als Text im Terminal: braucht kaum Speicher, geht auch per SSH
+#                          (ssh -t q0ochen@<pi> heypi-monitor text) und über Startmenü → Zubehör → HeyPi-Monitor (Text)
 # Einrichten und entfernen: sudo heypi monitor an | aus. Läuft als Benutzer der Arbeitsfläche, nie mit sudo.
 set -Eeuo pipefail
 
@@ -11,6 +13,7 @@ ADDRESS_FILE="$CONFIG_HOME/heypi/monitor-adresse"
 # Eigenes Profil: läuft neben einem normal geöffneten Chromium und merkt sich nur den Monitor-Schlüssel.
 PROFILE="$CONFIG_HOME/heypi-kiosk"
 MENU_ENTRY="${XDG_DATA_HOME:-$HOME/.local/share}/applications/heypi-monitor.desktop"
+MENU_TEXT="${XDG_DATA_HOME:-$HOME/.local/share}/applications/heypi-monitor-text.desktop"
 # Fester Pfad über „current“: gilt auch nach dem nächsten Update.
 KIOSK=/opt/heypi/current/deploy/heypi-kiosk
 
@@ -22,17 +25,41 @@ fail() {
 
 running() { pgrep -u "$(id -u)" -f -- "--user-data-dir=$PROFILE" > /dev/null; }
 
-# Eintrag im Startmenü (legt sudo heypi monitor an über diesen Aufruf an).
-write_menu_entry() {
+have_chromium() { command -v chromium > /dev/null || command -v chromium-browser > /dev/null; }
+
+# Einträge im Startmenü (legt sudo heypi monitor an und jedes Update über diesen Aufruf an).
+write_menu_entries() {
   mkdir -p "${MENU_ENTRY%/*}"
+  if have_chromium; then
+    printf '%s\n' \
+      '[Desktop Entry]' \
+      'Type=Application' \
+      'Name=HeyPi-Monitor' \
+      'Comment=Wochenkalender und laufende Musik im Vollbild' \
+      "Exec=$KIOSK" \
+      'Icon=x-office-calendar' \
+      'Categories=Utility;' > "$MENU_ENTRY"
+  else
+    rm -f "$MENU_ENTRY"
+  fi
+  # x-terminal-emulator ist unter Raspberry Pi OS das LXTerminal; nach „-e“ folgen Programm und Angaben.
   printf '%s\n' \
     '[Desktop Entry]' \
     'Type=Application' \
-    'Name=HeyPi-Monitor' \
-    'Comment=Wochenkalender und laufende Musik im Vollbild' \
-    "Exec=$KIOSK" \
-    'Icon=x-office-calendar' \
-    'Categories=Utility;' > "$MENU_ENTRY"
+    'Name=HeyPi-Monitor (Text)' \
+    'Comment=Wochenkalender und laufende Musik im Terminal – braucht kaum Speicher' \
+    "Exec=x-terminal-emulator -e $KIOSK text" \
+    'Icon=utilities-terminal' \
+    'Categories=Utility;' > "$MENU_TEXT"
+}
+
+# Text-Ansicht: ein kleines Node-Programm aus demselben Release, das HeyPi wie die Monitor-Seite fragt.
+text_view() {
+  local view
+  view="$(dirname "$(readlink -f "$0")")/../server/heypi-monitor-text.mjs"
+  [[ -r $view ]] || fail "Die Text-Ansicht fehlt in dieser Fassung – sudo heypi update"
+  command -v node > /dev/null || fail "Node fehlt – sudo apt install nodejs"
+  exec node --no-warnings "$view" "$@"
 }
 
 open_monitor() {
@@ -49,7 +76,7 @@ open_monitor() {
       break
     fi
   done
-  [[ -n $browser ]] || fail "Chromium fehlt – sudo apt install chromium"
+  [[ -n $browser ]] || fail "Chromium fehlt – sudo apt install chromium (oder ohne Browser: heypi-monitor text)"
 
   # Aus einem Terminal ohne Arbeitsfläche (SSH): die Wayland-Sitzung desselben Benutzers nehmen.
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -114,6 +141,10 @@ case "${1:-}" in
   status)
     if running; then say "Der Monitor ist offen (schließen: heypi-monitor zu)."; else say "Der Monitor ist zu (öffnen: heypi-monitor)."; fi
     ;;
-  menue) write_menu_entry ;;
-  *) fail "heypi-monitor [zu|status]" ;;
+  text)
+    shift
+    text_view "$@"
+    ;;
+  menue) write_menu_entries ;;
+  *) fail "heypi-monitor [zu|status|text]" ;;
 esac

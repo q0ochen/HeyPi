@@ -1,4 +1,5 @@
-// Bündelt den Server samt Abhängigkeiten in eine Datei, damit auf dem Pi `node` genügt.
+// Bündelt den Server samt Abhängigkeiten in eine Datei, damit auf dem Pi `node` genügt; dazu den Lautstärke-Helfer
+// und die Text-Ansicht des Monitors als eigene Programme.
 // Daneben entsteht THIRD-PARTY-LICENSES.txt mit den Lizenzen der eingebündelten Pakete.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -55,6 +56,18 @@ await build({
   absWorkingDir: serverDir,
   entryPoints: [join(serverDir, "src", "volume", "helperMain.ts")],
   outfile: join(distDir, "heypi-lautstaerke.mjs"),
+  bundle: true,
+  platform: "node",
+  target: "node20",
+  format: "esm",
+  legalComments: "none",
+  logLevel: "warning",
+});
+// Die Text-Ansicht des Monitors (`heypi-monitor text`) läuft im Terminal des Benutzers und braucht nur Node.
+await build({
+  absWorkingDir: serverDir,
+  entryPoints: [join(serverDir, "src", "terminal", "main.ts")],
+  outfile: join(distDir, "heypi-monitor-text.mjs"),
   bundle: true,
   platform: "node",
   target: "node20",

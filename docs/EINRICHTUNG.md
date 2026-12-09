@@ -105,6 +105,23 @@ Musik am Monitor: unten **Pause/Weiter** und **Nächstes**, daneben ein Feld fü
 
 Auf einem anderen Bildschirm: den Monitor-Link aus `sudo heypi schluessel` öffnen. Der Monitor hat einen eigenen Schlüssel; `sudo heypi neuer-schluessel monitor` erneuert nur ihn.
 
+### Text-Ansicht im Terminal
+
+Dieselbe Woche als Text: braucht statt gut 400 MB für Chromium nur ein Terminal und ein kleines Node-Programm – am Pi und per SSH von jedem Rechner ohne Browser. Die Monitor-Seite bleibt die Hauptansicht; die Text-Ansicht ist die sparsame Ergänzung. Sie braucht dieselbe Einrichtung (`sudo heypi monitor an`; Chromium muss dafür nicht installiert sein).
+
+```sh
+heypi-monitor text                                   # am Pi, im Terminal
+ssh -t q0ochen@192.168.137.42 heypi-monitor text     # vom Laptop (-t: mit Tasten und Farben)
+ssh q0ochen@192.168.137.42 heypi-monitor text        # ohne -t: die Woche einmal als Liste
+```
+
+Am Pi auch über Startmenü → Zubehör → **HeyPi-Monitor (Text)**; F11 schaltet das Terminal auf Vollbild, Strg und + vergrößert die Schrift.
+
+- Breites Fenster: sieben Spalten. Schmales Fenster (etwa das Handy per SSH): die Termine untereinander, ab heute.
+- Tasten: Pfeil links/rechts (oder Bild↑/↓, n/p, j/k) blättert die Wochen, `t` oder Pos1 springt zu heute, Pfeil hoch/runter verschiebt die Zeilen, wenn nicht alles passt, `r` holt den Kalender sofort neu, Leertaste schaltet Pause/Weiter, `>` spielt das nächste Lied, `/` oder Enter öffnet das Feld für einen Musikwunsch, `q` beendet.
+- Wie die Monitor-Seite: Status alle 15 Sekunden, Kalender alle 5 Minuten, nach 10 Minuten ohne Taste zurück zur aktuellen Woche. Abgelehnte Termine stehen mit ✗ und durchgestrichen da, Vergangenes blass.
+- Ohne Farben: `NO_COLOR=1 heypi-monitor text`. Eine andere Woche: `heypi-monitor text --woche 2026-12-21`.
+
 ## 9. Lautstärke (ab 0.2.0)
 
 „Lauter“, „leiser“ und „Lautstärke 30 Prozent“ regeln die Lautstärke des ganzen Pi – dieselbe, die der Lautsprecher-Regler auf dem Desktop zeigt. Music Assistant spielt immer mit 100 %; HeyPi stellt das beim Abspielen und Weiterspielen sicher. Dafür richtet `install.sh` den kleinen Helfer `heypi-lautstaerke` ein: Er läuft als `q0ochen` (nur der kommt an PipeWire) und kann nur die Lautstärke lesen und setzen. `sudo heypi status` zeigt sie; `sudo heypi lautstaerke 30` setzt sie direkt über den Helfer und sagt, wie lange das gedauert hat.
@@ -124,6 +141,7 @@ Auf einem anderen Bildschirm: den Monitor-Link aus `sudo heypi schluessel` öffn
 | `sudo heypi kalender` | Kalender-Adressen neu eintragen (`kalender pruefen` zeigt, was ankommt; `kalender aus` trägt aus) |
 | `sudo heypi monitor an` / `aus` | Monitor einrichten (Startmenü, Befehl `heypi-monitor`) / austragen |
 | `heypi-monitor` / `heypi-monitor zu` | Monitor öffnen / schließen (ohne sudo, auch per SSH) |
+| `heypi-monitor text` | die Woche als Text im Terminal (auch per `ssh -t`); `--einmal` gibt sie nur aus |
 | `sudo heypi lautstaerke [N]` | Lautstärke des Pi zeigen oder auf N % setzen, mit Dauer |
 | `sudo systemctl restart heypi-lautstaerke` | Lautstärke-Helfer neu starten (macht auch `heypi neustart`) |
 
@@ -146,7 +164,9 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | `/usr/local/bin/heypi-monitor` | Befehl zum Öffnen und Schließen des Monitors |
 | `/etc/systemd/system/heypi-neustart.path` und `.service` | Knopf „Pi neu starten“: HeyPi legt `/run/heypi/neustart` an, systemd startet den Pi neu |
 | `~/.config/heypi/monitor-adresse` | Adresse samt Monitor-Schlüssel für den Kiosk (nur für den Benutzer lesbar) |
-| `~/.local/share/applications/heypi-monitor.desktop` | Eintrag „HeyPi-Monitor“ im Startmenü (legt `heypi monitor an` an) |
+| `~/.local/share/applications/heypi-monitor.desktop` | Eintrag „HeyPi-Monitor“ im Startmenü (legt `heypi monitor an` an, nur mit Chromium) |
+| `~/.local/share/applications/heypi-monitor-text.desktop` | Eintrag „HeyPi-Monitor (Text)“ im Startmenü (öffnet das Terminal mit `heypi-monitor text`) |
+| `/opt/heypi/current/server/heypi-monitor-text.mjs` | die Text-Ansicht (Node, läuft als der Benutzer, der sie öffnet) |
 | `~/.config/heypi-kiosk` | eigenes Chromium-Profil des Kiosks |
 
 ## Wenn es hakt
