@@ -116,8 +116,9 @@ wait_for_url() {
 
 is_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 
+# Name des Programms, das auf dem Port lauscht (aus „users:(("node",pid=…“ wird „node“).
 port_owner() {
-  ss -Hltnp "sport = :$1" 2>/dev/null | grep -oE 'users:\(\("[^"]+"' | head -n 1 | sed 's/users:(("//' || true
+  ss -Hltnp "sport = :$1" 2>/dev/null | grep -oE 'users:\(\("[^"]+"' | head -n 1 | sed -e 's/^users:(("//' -e 's/"$//' || true
 }
 
 desktop_uid() { id -u "$DESKTOP_USER"; }
