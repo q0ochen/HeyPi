@@ -1,7 +1,7 @@
 {
   "name": "@heypi/server",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "HeyPi-Server: nimmt Sätze als Text an und steuert Music Assistant.",
   "license": "CC0-1.0",
   "type": "module",
@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@fastify/static": "11.0.0",
-    "@heypi/core": "0.2.6",
+    "@heypi/core": "0.2.7",
     "fastify": "5.12.8",
     "ical.js": "2.2.1"
   },

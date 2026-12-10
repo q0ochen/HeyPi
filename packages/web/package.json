@@ -1,7 +1,7 @@
 {
   "name": "@heypi/web",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "HeyPi als Web-App (Mikrofon-Knopf, Textfeld, Vorlesen) und Monitor-Seite mit Wochenkalender.",
   "license": "CC0-1.0",
   "type": "module",
@@ -14,7 +14,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@heypi/core": "0.2.6",
+    "@heypi/core": "0.2.7",
     "preact": "10.29.8"
   },
   "devDependencies": {
