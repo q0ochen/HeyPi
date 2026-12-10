@@ -1,3 +1,4 @@
+import { parseCalendarColors, type CalendarColors } from "./calendar/colors";
 import { resolve } from "node:path";
 import { isTimeZone } from "@heypi/core";
 import { isValidLocation } from "./calendar/load";
@@ -25,6 +26,8 @@ export interface Config {
   readonly calendarSelf: readonly string[];
   /** So lange gilt ein Abruf der Kalender. */
   readonly calendarRefreshMinutes: number;
+  /** HEYPI_KALENDER_FARBEN: eigene Farben je Kalendername, wie in Google Kalender. */
+  readonly calendarColors: CalendarColors;
   /** Zeitzone für Tagesgrenzen und Zeiten ohne Zone. */
   readonly timeZone: string;
   /** Kalender-Attrappe (Entwicklung, Tests). */
@@ -124,6 +127,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
     calendarLocations: calendarLocations(env.HEYPI_KALENDER_ICS),
     calendarSelf: calendarSelf(env.HEYPI_KALENDER_ICH),
     calendarRefreshMinutes: minutes,
+    calendarColors: parseCalendarColors(env.HEYPI_KALENDER_FARBEN),
     timeZone,
     fakeCalendar: flag(env.HEYPI_FAKE_KALENDER),
     volumeSocket,

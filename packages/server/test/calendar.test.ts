@@ -2,7 +2,9 @@ import { createServer, type Server } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { CalendarResponse } from "@heypi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { applyCalendarColors, parseCalendarColors, withCalendarColors } from "../src/calendar/colors";
 import { FakeCalendar } from "../src/calendar/fake";
 import { expand, IcalCalendar, parseCalendar, selfFromLocation } from "../src/calendar/ical";
 import { CalendarLoadError, createLoader, isValidLocation } from "../src/calendar/load";
@@ -551,5 +553,35 @@ describe("Kalender holen", () => {
     expect(isValidLocation("file:///var/lib/heypi/ferien.ics")).toBe(true);
     expect(isValidLocation("ferien.ics")).toBe(false);
     expect(isValidLocation("ftp://example.org/x.ics")).toBe(false);
+  });
+});
+
+describe("Eigene Kalenderfarben", () => {
+  const response: CalendarResponse = {
+    erreichbar: true,
+    stand: null,
+    zeitzone: "Europe/Berlin",
+    kalender: [
+      { name: "Termine", farbe: "#3b5bdb" },
+      { name: "Work (fix)", farbe: "#0b7285" },
+      { name: "Zeiträume", farbe: "#b35309" },
+    ],
+    termine: [],
+  };
+
+  it("nimmt die Farben nach Namen, ohne Rücksicht auf Groß- und Kleinschreibung", () => {
+    const { colors } = parseCalendarColors(" termine = #9FC6E7 ;WORK (FIX)=#1b9952;Unbekannt=#000000; ");
+    expect(applyCalendarColors(response, colors).kalender).toEqual([
+      { name: "Termine", farbe: "#9fc6e7" },
+      { name: "Work (fix)", farbe: "#1b9952" },
+      { name: "Zeiträume", farbe: "#b35309" },
+    ]);
+    expect(applyCalendarColors(response, new Map())).toBe(response);
+  });
+
+  it("gilt auch für die Attrappe", async () => {
+    const port = withCalendarColors(new FakeCalendar("Europe/Berlin"), parseCalendarColors("Schule=#fad165").colors);
+    const week = await port.events("2026-12-07", "2026-12-14");
+    expect(week.kalender.map((info) => info.farbe)).toEqual([CALENDAR_COLORS[0], "#fad165"]);
   });
 });

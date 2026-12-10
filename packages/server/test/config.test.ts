@@ -19,6 +19,7 @@ describe("Einstellungen", () => {
       calendarLocations: [],
       calendarSelf: [],
       calendarRefreshMinutes: 10,
+      calendarColors: { colors: new Map(), invalid: [] },
       timeZone: "Europe/Berlin",
       fakeCalendar: false,
       volumeSocket: null,
@@ -48,7 +49,15 @@ describe("Einstellungen", () => {
       HEYPI_KALENDER_MINUTEN: "15",
       HEYPI_ZEITZONE: "Europe/Vienna",
       HEYPI_FAKE_KALENDER: "ja",
+      HEYPI_KALENDER_FARBEN: "Termine=#9FC6E7; Holzmarkt / Bamberg=c2c2c2; Work & Family=#BF9608; kaputt; Lila=#zzz",
     });
+    expect([...config.calendarColors.colors]).toEqual([
+      ["termine", "#9fc6e7"],
+      ["holzmarkt / bamberg", "#c2c2c2"],
+      ["work & family", "#bf9608"],
+    ]);
+    // Ein Tippfehler in den Farben hält HeyPi nicht auf; er wird gemeldet.
+    expect(config.calendarColors.invalid).toEqual(["kaputt", "Lila=#zzz"]);
     expect(config).toMatchObject({
       monitorToken: "monitor-0123456789",
       calendarLocations: [google, "/var/lib/heypi/ferien.ics"],

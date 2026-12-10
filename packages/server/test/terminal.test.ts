@@ -148,6 +148,9 @@ describe("Text-Ansicht: Woche in Spalten", () => {
     // Abgelehnt: blass und durchgestrichen.
     expect(truecolor).toContain(`${ESC}[2;9m✗ 18:00 Abgesagt${ESC}[0m `);
     expect(renderWeek(view({ color: "256" })).lines.join("\n")).toContain(`;48;5;${ansi256("#1f6feb")}m 19:00 Elternabend`);
+    // Helle Farbe wie Hellblau aus Google Kalender: dunkle Schrift.
+    const light = { ...CALENDAR, kalender: [{ name: "Termine", farbe: "#9fc6e7" }, ...CALENDAR.kalender.slice(1)] };
+    expect(renderWeek(view({ color: "truecolor", calendar: light })).lines.join("\n")).toContain(`${ESC}[38;2;31;31;31;48;2;159;198;231m 19:00 Elternabend`);
   });
 
   it("wechselt bei wenig Platz zur Liste", () => {

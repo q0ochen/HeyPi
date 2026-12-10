@@ -7,6 +7,7 @@
 #   sudo heypi neuer-schluessel [monitor]  neuen Zugangsschlüssel (oder Monitor-Schlüssel) erzeugen
 #   sudo heypi kalender          Google-Kalender für den Monitor eintragen (fragt die geheime iCal-Adresse)
 #   sudo heypi kalender pruefen  zeigen, was der Monitor aus dem Kalender bekommt (aus: Kalender austragen)
+#   sudo heypi kalender farben ['Name=#RRGGBB; …'|aus]  Kalenderfarben wie in Google Kalender zeigen oder setzen
 #   sudo heypi monitor an|aus    Monitor einrichten oder austragen – öffnen mit heypi-monitor (als Text: heypi-monitor text)
 #   sudo heypi lautstaerke [N]   Lautstärke des Pi zeigen oder auf N % setzen (mit Dauer, zum Prüfen)
 #   sudo heypi ma-schluessel     HeyPi bei Music Assistant anmelden (fragt Benutzername und Passwort)
@@ -252,6 +253,75 @@ calendar_summary() {
   '
 }
 
+# Farben je Kalender zeigen; mit Einstellung (Argument) auch, welche Namen auf keinen Kalender passen.
+calendar_color_summary() {
+  # shellcheck disable=SC2016 # JavaScript-Vorlagen, keine Shell-Variablen
+  node -e '
+    const setting = process.argv[1] ?? "";
+    const key = (name) => name.normalize("NFC").trim().toLocaleLowerCase("de");
+    const own = new Map(setting.split(";").map((part) => part.trim()).filter(Boolean).map((part) => [key(part.slice(0, part.lastIndexOf("="))), part]));
+    const swatch = (hex) => {
+      if (!process.stdout.isTTY || !/^#[0-9a-f]{6}$/i.test(hex)) return "■";
+      const value = Number.parseInt(hex.slice(1), 16);
+      return `\x1b[38;2;${(value >> 16) & 255};${(value >> 8) & 255};${value & 255}m■\x1b[0m`;
+    };
+    let input = "";
+    process.stdin.on("data", (chunk) => (input += chunk)).on("end", () => {
+      let data;
+      try { data = JSON.parse(input); } catch { console.log("  ✗ HeyPi antwortet nicht wie erwartet"); process.exit(1); }
+      if (data.kalender.length === 0) { console.log(`  ✗ ${data.fehler ?? "Kein Kalender eingetragen: sudo heypi kalender"}`); process.exit(1); }
+      const width = Math.max(...data.kalender.map((calendar) => [...calendar.name].length));
+      for (const calendar of data.kalender) {
+        const mine = own.has(key(calendar.name));
+        own.delete(key(calendar.name));
+        console.log(`  ${swatch(calendar.farbe)} ${calendar.name.padEnd(width)}  ${calendar.farbe}  ${mine ? "eigene Farbe" : "nach der Reihenfolge"}`);
+      }
+      for (const entry of own.values()) console.log(`  ✗ „${entry}“ passt zu keinem Kalender (Name wie in Google Kalender?)`);
+    });
+  ' "${1-}"
+}
+
+calendar_colors_now() {
+  local token monday body
+  wait_for_heypi || fail "HeyPi antwortet nicht – sudo heypi protokoll"
+  token="$(env_get HEYPI_TOKEN)"
+  monday="$(date -d "-$(($(date +%u) - 1)) days" +%F)"
+  body="$(curl -fsS --max-time 90 -H "Authorization: Bearer $token" "http://127.0.0.1:$(port)/api/kalender?von=$monday&bis=$monday" 2> /dev/null || true)"
+  [[ -n $body ]] || fail "HeyPi liefert keine Kalender – sudo heypi protokoll"
+  calendar_color_summary "$(env_get HEYPI_KALENDER_FARBEN)" <<< "$body"
+}
+
+# Die iCal-Adresse nennt keine Farbe (Google merkt sie sich je Nutzer), darum stehen die Farben hier je Kalendername.
+calendar_colors() {
+  local value=${1-} entry wrong=()
+  case "$value" in
+    "")
+      calendar_colors_now
+      printf '\nSetzen:  sudo heypi kalender farben '"'"'Termine=#9FC6E7; Familie=#B3DC6C'"'"'  (Namen wie in Google Kalender)\n'
+      printf 'Zurück zur Reihenfolge:  sudo heypi kalender farben aus\n'
+      ;;
+    aus)
+      env_set HEYPI_KALENDER_FARBEN ""
+      systemctl restart heypi.service
+      ok "Eigene Farben aus – die Farben folgen wieder der Reihenfolge der Kalender"
+      ;;
+    *)
+      local parts=()
+      IFS=';' read -ra parts <<< "$value"
+      for entry in "${parts[@]}"; do
+        entry="$(sed -E 's/^[[:space:]]+|[[:space:]]+$//g' <<< "$entry")"
+        [[ -z $entry ]] && continue
+        [[ $entry =~ ^[^=]*[^=[:space:]][^=]*=[[:space:]]*#?([[:xdigit:]]{6}|[[:xdigit:]]{3})$ ]] || wrong+=("„$entry“")
+      done
+      ((${#wrong[@]} == 0)) || fail "Nicht verstanden: ${wrong[*]} – so geht es: 'Termine=#9FC6E7; Familie=#B3DC6C'"
+      env_set HEYPI_KALENDER_FARBEN "$value"
+      systemctl restart heypi.service
+      ok "Eigene Farben gespeichert – Monitor und Text-Ansicht übernehmen sie beim nächsten Laden"
+      calendar_colors_now
+      ;;
+  esac
+}
+
 calendar_check() {
   local token monday until body
   wait_for_heypi || fail "HeyPi antwortet nicht – sudo heypi protokoll"
@@ -276,11 +346,16 @@ cmd_kalender() {
       ok "Kalender ausgetragen"
       return
       ;;
+    farben)
+      calendar_colors "${2-}"
+      return
+      ;;
     eintragen) ;;
-    *) fail "sudo heypi kalender [eintragen|pruefen|aus]" ;;
+    *) fail "sudo heypi kalender [eintragen|pruefen|farben|aus]" ;;
   esac
   printf 'Google Kalender am Computer: Einstellungen → links den Kalender wählen → „Kalender integrieren“\n'
-  printf '→ „Privatadresse im iCal-Format“ kopieren. Mehrere Kalender nacheinander; die Reihenfolge bestimmt Farbe und Vorrang.\n'
+  printf '→ „Privatadresse im iCal-Format“ kopieren. Mehrere Kalender nacheinander; die Reihenfolge bestimmt den Vorrang\n'
+  printf 'und, solange keine eigenen Farben gesetzt sind (sudo heypi kalender farben), die Farbe.\n'
   printf 'Die Adresse ist geheim: Sie erscheint hier nicht und steht nur in %s.\n\n' "$ENV_FILE"
   local entries=() entry host
   while :; do
@@ -827,7 +902,10 @@ case "${1:-hilfe}" in
   auslastung) cmd_auslastung "${2:-1}" ;;
   schluessel) cmd_schluessel ;;
   neuer-schluessel) cmd_neuer_schluessel "${2:-}" ;;
-  kalender) cmd_kalender "${2:-eintragen}" ;;
+  kalender)
+    shift
+    cmd_kalender "$@"
+    ;;
   monitor) cmd_monitor "${2:-status}" ;;
   lautstaerke) cmd_lautstaerke "${2:-}" ;;
   ma-schluessel) cmd_ma_schluessel ;;

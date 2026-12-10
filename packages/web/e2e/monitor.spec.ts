@@ -154,6 +154,7 @@ test("blendet Kalender über die Legende aus und merkt sich das", async ({ page 
   await expect(own).toHaveAttribute("aria-pressed", "true");
   await expect(showAll).toHaveCount(0);
   await expect(team).toHaveCSS("background-color", "rgb(59, 91, 219)");
+  await expect(team).toHaveCSS("color", "rgb(255, 255, 255)");
 
   // Schule aus: Unterricht und Klassenfahrt verschwinden, die Teamsitzung bleibt.
   await school.click();
@@ -167,7 +168,9 @@ test("blendet Kalender über die Legende aus und merkt sich das", async ({ page 
   await school.click();
   await expect(page.locator(".termin", { hasText: "Training" })).toHaveCount(0);
   await expect(page.locator(".termin", { hasText: "Mathe 9a · KW 50" })).toBeVisible();
-  await expect(team).toHaveCSS("background-color", "rgb(11, 114, 133)");
+  // Schule hat eine eigene, helle Farbe (HEYPI_KALENDER_FARBEN): Die Schrift wird dunkel.
+  await expect(team).toHaveCSS("background-color", "rgb(250, 209, 101)");
+  await expect(team).toHaveCSS("color", "rgb(31, 31, 31)");
 
   // Beide aus; die Auswahl übersteht das Neuladen.
   await school.click();

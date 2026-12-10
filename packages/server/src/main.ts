@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { FastifyBaseLogger } from "fastify";
 import { buildApp } from "./app";
+import { withCalendarColors } from "./calendar/colors";
 import { FakeCalendar } from "./calendar/fake";
 import { IcalCalendar } from "./calendar/ical";
 import { createLoader } from "./calendar/load";
@@ -30,6 +31,10 @@ function createMusic(config: Config): MusicPort {
 }
 
 function createCalendar(config: Config, log: () => FastifyBaseLogger | null): CalendarPort {
+  return withCalendarColors(calendarSource(config, log), config.calendarColors.colors);
+}
+
+function calendarSource(config: Config, log: () => FastifyBaseLogger | null): CalendarPort {
   if (config.fakeCalendar) return new FakeCalendar(config.timeZone);
   if (config.calendarLocations.length === 0) return new NoCalendar(config.timeZone);
   return new IcalCalendar({
@@ -81,12 +86,16 @@ async function main(): Promise<void> {
       lautsprecher: config.playerName,
       webApp: config.webDir ?? "aus",
       kalender: config.fakeCalendar ? "Attrappe" : config.calendarLocations.length,
+      kalenderFarben: config.calendarColors.colors.size,
       monitorSchluessel: config.monitorToken !== null,
       lautstaerke: config.volumeSocket === null ? "Music Assistant" : "Pi (heypi-lautstaerke)",
     },
     "HeyPi läuft",
   );
   if (!config.fakeMusic && config.musicAssistantToken === null) app.log.warn("MA_TOKEN fehlt: Music Assistant verlangt einen Zugangsschlüssel.");
+  if (config.calendarColors.invalid.length > 0) {
+    app.log.warn({ eintraege: config.calendarColors.invalid }, "HEYPI_KALENDER_FARBEN: Einträge ohne „Name=#RRGGBB“ gelten nicht.");
+  }
 }
 
 main().catch((error: unknown) => {

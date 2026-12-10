@@ -34,6 +34,8 @@ export default defineConfig({
       HEYPI_MONITOR_TOKEN: E2E_MONITOR_TOKEN,
       HEYPI_FAKE_MUSIC: "1",
       HEYPI_FAKE_KALENDER: "1",
+      // Eigene Farbe wie aus Google Kalender (hell → dunkle Schrift); „Florian“ behält die Farbe nach der Reihenfolge.
+      HEYPI_KALENDER_FARBEN: "schule=#FAD165; Gibt es nicht=#000000",
       HEYPI_WEB_DIR: "dist",
       HEYPI_LOG_LEVEL: "warn",
       HEYPI_NEUSTART_DATEI: E2E_REBOOT_FILE,

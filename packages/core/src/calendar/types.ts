@@ -5,7 +5,7 @@ export const MAX_CALENDAR_DAYS = 42;
 
 export interface CalendarInfo {
   readonly name: string;
-  /** Farbe als #rrggbb; weiße Schrift muss darauf lesbar sein. */
+  /** Farbe als #rrggbb; die Schrift darauf wählt `textColorOn`. */
   readonly farbe: string;
 }
 

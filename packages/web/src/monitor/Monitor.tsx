@@ -1,4 +1,4 @@
-import { addDays, dayAt, mondayOf, wallClock, type CalendarEntry, type CalendarInfo, type CalendarResponse, type Day } from "@heypi/core";
+import { addDays, dayAt, mondayOf, textColorOn, wallClock, type CalendarEntry, type CalendarInfo, type CalendarResponse, type Day } from "@heypi/core";
 import type { RefObject } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, createApi, UnauthorizedError, type HeyPiApi, type StatusResponse } from "../api";
@@ -60,7 +60,8 @@ function offsetLabel(offset: number): string {
 /** Farbe des Kalenders: Abgelehntes nur umrandet, damit es nicht wie ein aktiver Termin wirkt. */
 function colorStyle(colors: readonly CalendarInfo[], entry: CalendarEntry): Record<string, string> {
   const color = colors[entry.kalender]?.farbe ?? "#3b5bdb";
-  return entry.abgesagt ? { borderColor: color } : { backgroundColor: color, borderColor: color };
+  // Helle Farben (wie Hellblau oder Gelbgrün aus Google Kalender) bekommen dunkle Schrift.
+  return entry.abgesagt ? { borderColor: color } : { backgroundColor: color, borderColor: color, color: textColorOn(color) };
 }
 
 function describeEntry(entry: CalendarEntry, time: string | null): string {

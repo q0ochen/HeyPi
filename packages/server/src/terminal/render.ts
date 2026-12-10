@@ -5,6 +5,7 @@ import {
   dayAt,
   dayParts,
   startOfDay,
+  textColorOn,
   wallClock,
   weekday,
   WEEKDAYS_SHORT_DE,
@@ -268,7 +269,7 @@ function renderItem(item: Item, width: number, info: readonly CalendarInfo[], mo
     const text = shown.replace(/ +$/, "");
     return paint("▌", { fg: own }, mode) + paint(text, { dim: true, strike: entry.abgesagt }, mode) + shown.slice(text.length);
   }
-  return paint(fit(` ${body}`, width), { fg: WHITE, bg: own, bold: item.ongoing, inverse: own === undefined }, mode);
+  return paint(fit(` ${body}`, width), { fg: own === undefined ? WHITE : textColorOn(own), bg: own, bold: item.ongoing, inverse: own === undefined }, mode);
 }
 
 function weekDays(monday: Day): Day[] {

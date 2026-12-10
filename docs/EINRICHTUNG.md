@@ -80,7 +80,15 @@ Der Bildschirm am Pi zeigt die Woche aus dem Google-Kalender und darunter, was g
    sudo heypi kalender
    ```
 
-   Weitere Kalender nacheinander eingeben; der erste bestimmt Farbe und Vorrang bei doppelten Terminen. Den Schnippikeller-Kalender nicht eintragen. Am Ende zeigt der Befehl, wie viele Termine ankommen und ob abgelehnte Termine erkannt werden (sie erscheinen durchgestrichen).
+   Weitere Kalender nacheinander eingeben; der erste hat Vorrang bei doppelten Terminen. Den Schnippikeller-Kalender nicht eintragen. Am Ende zeigt der Befehl, wie viele Termine ankommen und ob abgelehnte Termine erkannt werden (sie erscheinen durchgestrichen).
+
+   Farben wie in Google Kalender: Die iCal-Adresse verrät keine Farbe (Google merkt sie sich je Nutzer), darum stehen sie einmal auf dem Pi, je Kalendername. Ohne diesen Schritt bekommen die Kalender Farben nach ihrer Reihenfolge.
+
+   ```sh
+   sudo heypi kalender farben 'Termine=#9FC6E7; Familie=#B3DC6C'
+   ```
+
+   Ohne Werte zeigt `sudo heypi kalender farben` die Farben, mit `aus` gilt wieder die Reihenfolge. Auf hellen Farben schreibt der Monitor dunkel, sonst weiß – wie Google.
 4. Monitor einrichten (fehlt Chromium, bietet `heypi monitor an` an, es zu installieren) und öffnen:
 
    ```sh
@@ -140,6 +148,7 @@ Am Pi auch über Startmenü → Zubehör → **HeyPi-Monitor (Text)**; F11 schal
 | `sudo heypi neuer-schluessel` | neuer Zugangsschlüssel (Kurzbefehl und Browser brauchen ihn dann neu) |
 | `sudo heypi neuer-schluessel monitor` | neuer Monitor-Schlüssel (der Kiosk am Pi nimmt ihn beim nächsten Start) |
 | `sudo heypi kalender` | Kalender-Adressen neu eintragen (`kalender pruefen` zeigt, was ankommt; `kalender aus` trägt aus) |
+| `sudo heypi kalender farben ['Name=#RRGGBB; …'\|aus]` | Kalenderfarben wie in Google Kalender zeigen oder setzen |
 | `sudo heypi monitor an` / `aus` | Monitor einrichten (Startmenü, Befehl `heypi-monitor`) / austragen |
 | `heypi-monitor` / `heypi-monitor zu` | Monitor öffnen / schließen (ohne sudo, auch per SSH) |
 | `heypi-monitor text` | die Woche als Text im Terminal (auch per `ssh -t`); `--einmal` gibt sie nur aus |
