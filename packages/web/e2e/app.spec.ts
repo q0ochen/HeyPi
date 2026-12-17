@@ -71,6 +71,49 @@ test("nimmt getippte Befehle und Schnellwahl an", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("schaltet mit den Symbolknöpfen Pause, Wiederholen und Zufall", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto(`/#token=${E2E_TOKEN}`);
+  const reply = page.locator(".answer.latest .reply");
+  await page.getByRole("textbox", { name: "Befehl" }).fill("spiel das Album Come Away with Me");
+  await page.keyboard.press("Enter");
+  await expect(reply).toHaveText("Ich spiele das Album Come Away with Me (Remastered) von Norah Jones.");
+
+  // Pause und Weiter teilen sich einen Knopf.
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(reply).toHaveText("Pause.");
+  await page.getByRole("button", { name: "Weiter", exact: true }).click();
+  await expect(reply).toHaveText("Weiter geht's.");
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toHaveAttribute("title", "Pause");
+
+  const repeat = page.getByRole("button", { name: "Lied wiederholen" });
+  const shuffle = page.getByRole("button", { name: "Zufallswiedergabe" });
+  await expect(repeat).toHaveAttribute("aria-pressed", "false");
+  await repeat.click();
+  await expect(reply).toHaveText("Wiederholung an: Das Lied läuft in Dauerschleife.");
+  await expect(repeat).toHaveAttribute("aria-pressed", "true");
+  await expect(repeat).toHaveAttribute("title", "Wiederholung ausschalten");
+  await repeat.click();
+  await expect(reply).toHaveText("Wiederholung aus.");
+  await expect(repeat).toHaveAttribute("aria-pressed", "false");
+  await shuffle.click();
+  await expect(reply).toHaveText("Zufallswiedergabe an.");
+  await expect(shuffle).toHaveAttribute("aria-pressed", "true");
+  await shuffle.click();
+  await expect(reply).toHaveText("Zufallswiedergabe aus.");
+  await expect(shuffle).toHaveAttribute("aria-pressed", "false");
+
+  // Ein Sender mischt selbst: Beide Schalter werden blass, ein Tipp erklärt, warum.
+  await page.getByRole("button", { name: "Don't Know Why – Norah Jones" }).click();
+  await expect(reply).toHaveText("Ich spiele einen Sender zu Don't Know Why von Norah Jones.");
+  await expect(repeat).toHaveClass(/unknown/);
+  await expect(shuffle).toHaveClass(/unknown/);
+  await repeat.click();
+  await expect(reply).toHaveText("Bei einem Sender geht das nicht: Er sucht die Lieder selbst aus.");
+  await expect(repeat).toHaveAttribute("aria-pressed", "false");
+  expect(errors).toEqual([]);
+});
+
 test("fragt nach dem Schlüssel und merkt ihn sich", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByLabel("Zugangsschlüssel")).toBeVisible();
@@ -220,14 +263,23 @@ test("zeigt unter „Befehle“ alle Sätze; ein Klick legt sie ins Feld", async
   expect(errors).toEqual([]);
 });
 
-for (const width of [360, 390, 1000]) {
-  test(`hält Kopf und Fußzeile bei ${width} px knapp`, async ({ page }) => {
+for (const width of [320, 360, 390, 1000]) {
+  test(`hält Kopf, Steuerleiste und Fußzeile bei ${width} px knapp`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.route("**/api/status", (route) =>
       route.fulfill({
         json: {
           version: "0.10.12",
-          musik: { erreichbar: true, zustand: "playing", titel: "Bohemian Rhapsody (Remastered 2011, Live)", kuenstler: "Queen", art: "track", lautstaerke: 100 },
+          musik: {
+            erreichbar: true,
+            zustand: "playing",
+            titel: "Bohemian Rhapsody (Remastered 2011, Live)",
+            kuenstler: "Queen",
+            art: "track",
+            lautstaerke: 100,
+            wiederholen: "one",
+            zufall: false,
+          },
         },
       }),
     );
@@ -240,6 +292,16 @@ for (const width of [360, 390, 1000]) {
         lineHeight: parseFloat(getComputedStyle(element).lineHeight),
       }));
       expect(height).toBeLessThan(lineHeight * 1.6);
+    }
+    // Sieben Symbolknöpfe in einer Reihe, keiner schmaler als ein Finger.
+    const buttons = page.locator(".quick button");
+    await expect(buttons).toHaveCount(7);
+    await expect(page.getByRole("button", { name: "Lied wiederholen" })).toHaveAttribute("aria-pressed", "true");
+    const boxes = await buttons.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().toJSON() as DOMRect));
+    expect(new Set(boxes.map((box) => Math.round(box.top))).size).toBe(1);
+    for (const box of boxes) {
+      expect(box.width).toBeGreaterThanOrEqual(34);
+      expect(box.height).toBeGreaterThanOrEqual(44);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });

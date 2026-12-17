@@ -236,22 +236,56 @@ input:focus-visible {
   font-size: 0.9rem;
 }
 
+/* Steuerleiste: sieben Symbole in einer Reihe, auch auf schmalen Telefonen (320 px). */
 .quick {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 0.4rem;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
 }
 
 .quick button {
-  padding: 0.5rem 0.2rem;
-  font-size: 0.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0.45rem 0;
 }
 
-/* Sehr schmale Telefone: Schnellwahl in zwei Reihen, damit nichts über den Rand ragt. */
-@media (max-width: 359px) {
-  .quick {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+/* Schalter an: Wiederholen oder Zufall läuft. */
+.quick button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+/* Zustand unbekannt (z. B. bei einem Sender): blass, aber antippbar – HeyPi erklärt dann, warum es nicht geht. */
+.quick button.unknown .control-icon {
+  opacity: 0.4;
+}
+
+.control-icon {
+  flex: none;
+  width: 1.45rem;
+  height: 1.45rem;
+}
+
+.control-icon .solid {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.control-icon .line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.control-icon .thin {
+  stroke-width: 1.6;
 }
 
 .answers {

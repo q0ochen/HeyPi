@@ -71,6 +71,14 @@ export const answers = {
   },
   stationWithoutTrack: "Gerade läuft kein Lied, aus dem ich einen Sender machen kann.",
   stationFromRadio: "Aus einem Radiosender kann ich keinen eigenen Sender machen. Das geht nur mit einem Lied.",
+  repeat(on: boolean): string {
+    return on ? "Wiederholung an: Das Lied läuft in Dauerschleife." : "Wiederholung aus.";
+  },
+  shuffle(on: boolean): string {
+    return on ? "Zufallswiedergabe an." : "Zufallswiedergabe aus.";
+  },
+  /** Ein Sender (dynamische Warteschlange) lässt sich weder wiederholen noch mischen. */
+  queueLocked: "Bei einem Sender geht das nicht: Er sucht die Lieder selbst aus.",
   nowPlaying(info: NowPlayingInfo | null): string {
     if (info === null) return "Gerade läuft nichts.";
     return info.artists.length > 0 ? `Gerade läuft ${info.title} von ${listArtists(info.artists)}.` : `Gerade läuft ${info.title}.`;
@@ -78,7 +86,7 @@ export const answers = {
   help:
     "Ich kann Musik spielen, zum Beispiel: Spiel Musik von Norah Jones, spiel das Album Come Away with Me oder spiel Radio Bayern 3. " +
     "Außerdem verstehe ich Pause, weiter, nächstes Lied, zurück, lauter, leiser, Lautstärke 30 Prozent, " +
-    "Sender aus diesem Lied und: Was läuft gerade?",
+    "Sender aus diesem Lied, Lied wiederholen, Zufallswiedergabe an und: Was läuft gerade?",
   unknown(text: string): string {
     return text.length === 0 ? `Ja? ${EXAMPLE}` : `Das habe ich nicht verstanden: „${text}“. ${EXAMPLE}`;
   },

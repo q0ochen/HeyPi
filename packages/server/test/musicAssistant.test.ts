@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { MA_COMMANDS, MA_STATION_PREFIX, MusicAssistantMusic, toMusicItem, type FetchLike } from "../src/music/musicAssistant";
-import { MusicAuthError, MusicCommandError, MusicNotSetUpError, MusicUnavailableError, PlayerNotFoundError, StationSeedError } from "../src/music/port";
+import {
+  MusicAuthError,
+  MusicCommandError,
+  MusicNotSetUpError,
+  MusicUnavailableError,
+  PlayerNotFoundError,
+  QueueLockedError,
+  StationSeedError,
+} from "../src/music/port";
 
 interface Sent {
   readonly url: string;
@@ -28,6 +36,9 @@ const QUEUE = {
   active: true,
   state: "playing",
   items: 12,
+  repeat_mode: "off",
+  shuffle_enabled: false,
+  is_dynamic: false,
   current_item: { name: "Norah Jones - Don't Know Why", media_item: { media_type: "track", name: "Don't Know Why", artists: [{ name: "Norah Jones" }] } },
 };
 
@@ -133,7 +144,44 @@ describe("Music Assistant", () => {
     const music = adapter(server.fetch);
     await music.setVolume(130);
     expect(server.sent[1]).toMatchObject({ command: "players/cmd/volume_set", args: { player_id: "dc:a6:32:00:00:01", volume_level: 100 } });
-    expect(await music.status()).toEqual({ state: "playing", volume: 35, nowPlaying: { title: "Don't Know Why", artists: ["Norah Jones"], kind: "track" } });
+    expect(await music.status()).toEqual({
+      state: "playing",
+      volume: 35,
+      nowPlaying: { title: "Don't Know Why", artists: ["Norah Jones"], kind: "track" },
+      repeat: "off",
+      shuffle: false,
+    });
+  });
+
+  it("schaltet Wiederholung und Zufallswiedergabe der Warteschlange", async () => {
+    const server = fakeServer();
+    const music = adapter(server.fetch);
+    await music.setRepeat("one");
+    await music.setShuffle(true);
+    const commands = server.sent.filter((sent) => sent.command === MA_COMMANDS.repeat || sent.command === MA_COMMANDS.shuffle);
+    expect(commands).toMatchObject([
+      { command: "player_queues/repeat", args: { queue_id: "dc:a6:32:00:00:01", repeat_mode: "one" } },
+      { command: "player_queues/shuffle", args: { queue_id: "dc:a6:32:00:00:01", shuffle_enabled: true } },
+    ]);
+    const repeating = fakeServer({ [MA_COMMANDS.queue]: { body: { ...QUEUE, repeat_mode: "one", shuffle_enabled: true } } });
+    expect(await adapter(repeating.fetch).status()).toMatchObject({ repeat: "one", shuffle: true });
+  });
+
+  it("lässt einen Sender in Ruhe: Wiederholung und Zufall sind dort fest", async () => {
+    // So meldet Music Assistant 2.10 einen „Endless Mix“: gemischt, keine Wiederholung, beides gesperrt.
+    const dynamic = { ...QUEUE, repeat_mode: "off", shuffle_enabled: true, is_dynamic: true };
+    const server = fakeServer({ [MA_COMMANDS.queue]: { body: dynamic } });
+    const music = adapter(server.fetch);
+    expect(await music.status()).toMatchObject({ repeat: null, shuffle: null });
+    await expect(music.setRepeat("one")).rejects.toBeInstanceOf(QueueLockedError);
+    await expect(music.setShuffle(false)).rejects.toBeInstanceOf(QueueLockedError);
+    expect(server.sent.some((sent) => sent.command === MA_COMMANDS.repeat || sent.command === MA_COMMANDS.shuffle)).toBe(false);
+    // Ältere Fassungen ohne diese Felder: unbekannt, aber schaltbar.
+    const { repeat_mode: _repeat, shuffle_enabled: _shuffle, is_dynamic: _dynamic, ...plain } = QUEUE;
+    const old = fakeServer({ [MA_COMMANDS.queue]: { body: plain } });
+    expect(await adapter(old.fetch).status()).toMatchObject({ repeat: null, shuffle: null });
+    await adapter(old.fetch).setRepeat("off");
+    expect(old.sent.map((sent) => sent.command)).toContain(MA_COMMANDS.repeat);
   });
 
   it("sagt, ob ein Radiosender läuft, und fragt notfalls die Warteschlange", async () => {
@@ -159,7 +207,7 @@ describe("Music Assistant", () => {
 
   it("meldet nichts, wenn die Warteschlange steht", async () => {
     const server = fakeServer({ [MA_COMMANDS.queue]: { body: { ...QUEUE, state: "idle" } } });
-    expect(await adapter(server.fetch).status()).toEqual({ state: "idle", volume: 35, nowPlaying: null });
+    expect(await adapter(server.fetch).status()).toEqual({ state: "idle", volume: 35, nowPlaying: null, repeat: "off", shuffle: false });
   });
 
   it("spielt nach einer Pause weiter, setzt nach Stopp fort und meldet eine leere Warteschlange", async () => {

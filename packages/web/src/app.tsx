@@ -1,7 +1,9 @@
 import { COMMAND_GUIDE } from "@heypi/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, authorizationValue, createApi, describeMusic, UnauthorizedError, type HeyPiApi, type MusicLines } from "./api";
+import { controls, type Control } from "./controls";
 import { AT_DRAFT, newer, older, remember, type Recall } from "./history";
+import { ControlIcon } from "./icons";
 import { copyText } from "./platform/clipboard";
 import type { SpeechRecognizer } from "./platform/recognition";
 import type { Speaker } from "./platform/speech";
@@ -25,15 +27,6 @@ export interface AppProps {
 
 /** Kopieren für den Siri-Kurzbefehl: nichts zu zeigen, erledigt, oder Feld zum Abschreiben. */
 type SiriCopy = "idle" | "copied" | "manual";
-
-/** Schnellwahl: schickt dieselben Sätze, die man auch sagen könnte. */
-const QUICK_COMMANDS: readonly { readonly label: string; readonly text: string }[] = [
-  { label: "Pause", text: "Pause" },
-  { label: "Weiter", text: "weiter" },
-  { label: "Nächstes", text: "nächstes Lied" },
-  { label: "Leiser", text: "leiser" },
-  { label: "Lauter", text: "lauter" },
-];
 
 /** Der Satz hinter dem Titel-Link: macht aus dem laufenden Lied einen Sender. */
 const STATION_COMMAND = "Sender aus diesem Lied";
@@ -72,6 +65,8 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   const [speak, setSpeak] = useState(settings.speak);
   const [entries, setEntries] = useState<readonly Entry[]>([]);
   const [music, setMusic] = useState<MusicLines>(() => describeMusic(null));
+  /** Die Steuerleiste; Pause/Weiter, Wiederholen und Zufall richten sich nach dem Status. */
+  const [controlRow, setControlRow] = useState<readonly Control[]>(() => controls(null));
   const [version, setVersion] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
@@ -103,6 +98,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       setKeyPanel(false);
       setNotice(message);
       setMusic(describeMusic(null));
+      setControlRow(controls(null));
     },
     [settings],
   );
@@ -112,10 +108,15 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     try {
       const status = await api.status();
       setMusic(describeMusic(status));
+      setControlRow(controls(status));
       setVersion(status.version);
     } catch (error) {
-      if (error instanceof UnauthorizedError) logout(error.message);
-      else setMusic(messageLines(error instanceof ApiError ? error.message : "Status unbekannt."));
+      if (error instanceof UnauthorizedError) {
+        logout(error.message);
+      } else {
+        setMusic(messageLines(error instanceof ApiError ? error.message : "Status unbekannt."));
+        setControlRow(controls(null));
+      }
     }
   }, [api, logout]);
 
@@ -432,18 +433,22 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
         </button>
       </form>
 
-      <section class="quick" aria-label="Schnellwahl">
-        {QUICK_COMMANDS.map((quick) => (
+      <section class="quick" aria-label="Steuerung">
+        {controlRow.map((control) => (
           <button
             type="button"
-            key={quick.text}
+            key={control.id}
+            class={control.unknown === true ? "unknown" : undefined}
+            aria-label={control.label}
+            aria-pressed={control.pressed}
+            title={control.hint}
             disabled={busy}
             onClick={() => {
               prepareSpeech();
-              void send([quick.text]);
+              void send([control.text]);
             }}
           >
-            {quick.label}
+            <ControlIcon name={control.icon} />
           </button>
         ))}
       </section>

@@ -4,6 +4,7 @@ import {
   MusicNotSetUpError,
   MusicUnavailableError,
   PlayerNotFoundError,
+  QueueLockedError,
   StationSeedError,
   type MusicItem,
   type MusicPort,
@@ -38,6 +39,7 @@ const MAX_SEARCHES = 3;
 /** Übersetzt einen Fehler der Musikquelle in einen Satz für Florian. */
 export function errorAnswer(error: unknown): string {
   if (error instanceof StationSeedError) return error.reason === "nothing" ? answers.stationWithoutTrack : answers.stationFromRadio;
+  if (error instanceof QueueLockedError) return answers.queueLocked;
   if (error instanceof VolumeUnavailableError) return answers.volumeUnavailable;
   if (error instanceof PlayerNotFoundError) return answers.playerMissing(error.playerName);
   if (error instanceof MusicAuthError) return answers.musicUnauthorized;
@@ -71,11 +73,13 @@ export async function executeCommand(command: Command, deps: HandlerDeps): Promi
   const reply = (antwort: string, verstanden = true): CommandResult => ({ verstanden, aktion: command.kind, antwort });
   const isIdle = async () => (await music.status()).state === "idle";
   // Läuft die Lautstärke über den Pi, spielt Music Assistant immer mit 100 % (auch wenn jemand dort den Regler bewegt hat).
-  const fullVolume = async () => {
-    if (deps.fullMusicVolume !== true) return;
+  // Neue Musik beendet „Lied wiederholen“: Es galt dem vorigen Lied, Music Assistant behielte es für die ganze Warteschlange.
+  const settle = async (newMusic: boolean) => {
+    if (deps.fullMusicVolume !== true && !newMusic) return;
     try {
-      const { volume: level } = await music.status();
-      if (level !== null && level !== 100) await music.setVolume(100);
+      const status = await music.status();
+      if (deps.fullMusicVolume === true && status.volume !== null && status.volume !== 100) await music.setVolume(100);
+      if (newMusic && status.repeat === "one") await music.setRepeat("off");
     } catch (error) {
       deps.onError?.(error, command);
     }
@@ -91,13 +95,13 @@ export async function executeCommand(command: Command, deps: HandlerDeps): Promi
         const choice = await findBest(command, music, deps.ranker ?? defaultRanker);
         if (choice === null) return reply(answers.notFound(command.query));
         await music.play(choice.item);
-        await fullVolume();
+        await settle(true);
         const { kind, name, artists } = choice.item;
         return { ...reply(answers.played(choice.item)), gespielt: { art: kind, name, kuenstler: artists } };
       }
       case "resume": {
         if (!(await music.resume())) return reply(answers.nothingToResume);
-        await fullVolume();
+        await settle(false);
         return reply(answers.resumed);
       }
       case "pause":
@@ -130,13 +134,19 @@ export async function executeCommand(command: Command, deps: HandlerDeps): Promi
       }
       case "station": {
         const seed = await music.startStation();
-        await fullVolume();
+        await settle(false);
         return reply(answers.station(seed));
       }
+      case "repeat":
+        await music.setRepeat(command.on ? "one" : "off");
+        return reply(answers.repeat(command.on));
+      case "shuffle":
+        await music.setShuffle(command.on);
+        return reply(answers.shuffle(command.on));
     }
   } catch (error) {
-    // Kein Lied als Grundlage ist kein Fehler der Musikquelle – nur eine Antwort.
-    if (!(error instanceof StationSeedError)) deps.onError?.(error, command);
+    // Kein Lied als Grundlage oder ein Sender, der selbst mischt, ist kein Fehler der Musikquelle – nur eine Antwort.
+    if (!(error instanceof StationSeedError) && !(error instanceof QueueLockedError)) deps.onError?.(error, command);
     return reply(errorAnswer(error));
   }
 }

@@ -6,7 +6,7 @@ import { addDays, answers, daysBetween, isDay, listArtists, MAX_CALENDAR_DAYS, u
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { NoCalendar, type CalendarPort } from "./calendar/port";
 import { errorAnswer, executeCommand, type CommandResult } from "./handler";
-import type { MusicPort, PlaybackState } from "./music/port";
+import type { MusicPort, PlaybackState, RepeatMode } from "./music/port";
 import type { RebootPort } from "./reboot";
 import type { VolumePort } from "./volume/port";
 
@@ -44,6 +44,10 @@ export interface StatusResult {
     /** Lied (`track`) oder Radiosender (`radio`): Nur aus einem Lied lässt sich ein Sender machen. */
     readonly art: MediaKind | null;
     readonly lautstaerke: number | null;
+    /** Wiederholung (`off`, `one` = das Lied, `all`); `null` bei einem Sender oder wenn unbekannt. */
+    readonly wiederholen: RepeatMode | null;
+    /** Zufallswiedergabe; `null` bei einem Sender oder wenn unbekannt. */
+    readonly zufall: boolean | null;
     readonly fehler?: string;
   };
 }
@@ -224,13 +228,25 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             kuenstler: artists.length > 0 ? artists : null,
             art: status.nowPlaying?.kind ?? null,
             lautstaerke: level === undefined ? status.volume : level,
+            wiederholen: status.repeat,
+            zufall: status.shuffle,
           },
         };
       } catch (error) {
         request.log.debug({ err: error }, "Status der Musikquelle nicht abrufbar");
         return {
           version,
-          musik: { erreichbar: false, zustand: "unknown", titel: null, kuenstler: null, art: null, lautstaerke: null, fehler: errorAnswer(error) },
+          musik: {
+            erreichbar: false,
+            zustand: "unknown",
+            titel: null,
+            kuenstler: null,
+            art: null,
+            lautstaerke: null,
+            wiederholen: null,
+            zufall: null,
+            fehler: errorAnswer(error),
+          },
         };
       }
     });

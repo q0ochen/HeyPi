@@ -6,12 +6,14 @@ import {
   MusicNotSetUpError,
   MusicUnavailableError,
   PlayerNotFoundError,
+  QueueLockedError,
   StationSeedError,
   type MusicItem,
   type MusicPort,
   type NowPlaying,
   type PlaybackState,
   type PlayerStatus,
+  type RepeatMode,
 } from "./port";
 
 /**
@@ -30,6 +32,8 @@ export const MA_COMMANDS = {
   next: "player_queues/next",
   previous: "player_queues/previous",
   volumeSet: "players/cmd/volume_set",
+  repeat: "player_queues/repeat",
+  shuffle: "player_queues/shuffle",
 } as const;
 
 /**
@@ -80,6 +84,10 @@ interface Queue {
   readonly state: PlaybackState;
   readonly items: number;
   readonly current: NowPlaying | null;
+  readonly repeat: RepeatMode | null;
+  readonly shuffle: boolean | null;
+  /** Ein Sender („Endless Mix“): Music Assistant mischt selbst und lehnt Wiederholen und Mischen ab. */
+  readonly dynamic: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -102,6 +110,10 @@ function number(value: unknown): number | null {
 
 function playbackState(value: unknown): PlaybackState {
   return value === "playing" || value === "paused" || value === "idle" ? value : "unknown";
+}
+
+function repeatMode(value: unknown): RepeatMode | null {
+  return value === "off" || value === "one" || value === "all" ? value : null;
 }
 
 /** Art aus `media_type` von Music Assistant; was HeyPi nicht kennt (Hörbuch, Podcast …), wird `null`. */
@@ -230,6 +242,18 @@ export class MusicAssistantMusic implements MusicPort {
     return { title: string(media.name) ?? string(current?.name) ?? "", artists: artistNames(media.artists), kind: "track" };
   }
 
+  async setRepeat(mode: RepeatMode): Promise<void> {
+    const player = await this.player();
+    if ((await this.queue(player.id))?.dynamic === true) throw new QueueLockedError("repeat");
+    await this.call(MA_COMMANDS.repeat, { queue_id: player.id, repeat_mode: mode });
+  }
+
+  async setShuffle(on: boolean): Promise<void> {
+    const player = await this.player();
+    if ((await this.queue(player.id))?.dynamic === true) throw new QueueLockedError("shuffle");
+    await this.call(MA_COMMANDS.shuffle, { queue_id: player.id, shuffle_enabled: on });
+  }
+
   async status(): Promise<PlayerStatus> {
     const player = await this.player();
     const queue = await this.queue(player.id);
@@ -237,7 +261,15 @@ export class MusicAssistantMusic implements MusicPort {
     const media = state === "idle" ? null : (player.media ?? queue?.current ?? null);
     // Sagt der Lautsprecher nicht, was es ist, weiß es die Warteschlange.
     const nowPlaying = media === null ? null : { ...media, kind: media.kind ?? queue?.current?.kind ?? null };
-    return { state, volume: player.volume, nowPlaying };
+    // Ein Sender meldet „gemischt, keine Wiederholung“, lässt beides aber nicht ändern: darum unbekannt.
+    const settable = queue !== null && !queue.dynamic;
+    return {
+      state,
+      volume: player.volume,
+      nowPlaying,
+      repeat: settable ? queue.repeat : null,
+      shuffle: settable ? queue.shuffle : null,
+    };
   }
 
   /** Sucht den Lautsprecher bei jedem Befehl neu: Music Assistant kann ihn umbenennen oder neu anlegen. */
@@ -282,6 +314,9 @@ export class MusicAssistantMusic implements MusicPort {
       items: number(queue.items) ?? 0,
       current:
         title === null ? null : { title: string(mediaItem?.name) ?? title, artists: artistNames(mediaItem?.artists), kind: mediaKind(mediaItem?.media_type) },
+      repeat: repeatMode(queue.repeat_mode),
+      shuffle: typeof queue.shuffle_enabled === "boolean" ? queue.shuffle_enabled : null,
+      dynamic: queue.is_dynamic === true,
     };
   }
 

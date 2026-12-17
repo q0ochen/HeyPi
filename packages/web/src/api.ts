@@ -11,6 +11,8 @@ export interface CommandResponse {
 
 export type PlaybackState = "playing" | "paused" | "idle" | "unknown";
 
+export type RepeatMode = "off" | "one" | "all";
+
 /** Antwort von `GET /api/status`. */
 export interface StatusResponse {
   readonly version: string;
@@ -22,6 +24,10 @@ export interface StatusResponse {
     /** Lied (`track`) oder Radiosender (`radio`); ältere Fassungen von HeyPi schicken das nicht. */
     readonly art?: string | null;
     readonly lautstaerke: number | null;
+    /** Wiederholung: `off`, `one` (das Lied), `all`; `null` bei einem Sender. Erst ab 0.2.8. */
+    readonly wiederholen?: RepeatMode | null;
+    /** Zufallswiedergabe; `null` bei einem Sender. Erst ab 0.2.8. */
+    readonly zufall?: boolean | null;
     readonly fehler?: string;
   };
 }

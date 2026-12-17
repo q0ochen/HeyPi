@@ -11,7 +11,10 @@ describe("Befehlsübersicht", () => {
 
   it("nennt jeden Befehl, den HeyPi kennt", () => {
     const shown = new Set(examples.map(([, , kind]) => kind));
-    const all = ["play", "station", "resume", "pause", "stop", "next", "previous", "volumeUp", "volumeDown", "volumeSet", "nowPlaying", "help"];
+    const all = [
+      "play", "station", "resume", "pause", "stop", "next", "previous", "repeat", "shuffle", "volumeUp", "volumeDown", "volumeSet",
+      "nowPlaying", "help",
+    ];
     expect([...shown].sort()).toEqual(all.sort());
   });
 

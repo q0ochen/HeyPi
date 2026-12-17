@@ -63,6 +63,77 @@ function isStation(t: readonly string[]): boolean {
   return t.some((word) => STATION_VERBS.has(word)) && after.every((word) => STATION_VERBS.has(word) || STATION_TAIL.has(word));
 }
 
+/** Schalter in „Wiederholung an“, „schalte die Zufallswiedergabe ein“. */
+const SWITCH_ON = new Set(["an", "ein", "einschalten", "anschalten", "anmachen", "aktivieren", "aktiviere", "starten", "starte"]);
+/** „… aus“, „nicht mehr …“, „keine …“: ausschalten. */
+const SWITCH_OFF = new Set([
+  "aus", "ausschalten", "abschalten", "ausmachen", "deaktivieren", "deaktiviere", "beenden", "beende", "stoppen", "stoppe", "stopp",
+  "stop", "aufhoeren", "weg", "nicht", "kein", "keine", "keinen", "ohne",
+]);
+/** Was um einen Schalter herum stehen darf: „schalte die … ein“, „hör auf zu …“, „kannst du … “. */
+const SWITCH_FRAME = new Set([
+  "schalte", "schalt", "schalten", "mach", "mache", "machen", "stell", "stelle", "stellen", "setz", "setze", "kannst", "du", "bitte", "mal",
+  "mehr", "wieder", "jetzt", "doch", "der", "die", "das", "den", "dem", "modus", "hoer", "hoere", "auf", "zu", "ab",
+]);
+/** „Lied wiederholen“, „Dauerschleife“, „Repeat“. */
+const REPEAT_WORDS = new Set([
+  "wiederholen", "wiederhole", "wiederhol", "wiederholung", "wiederholungs", "wiederholungsmodus", "dauerschleife", "endlosschleife",
+  "schleife", "repeat", "loop",
+]);
+const REPEAT_FRAME = new Set([
+  "lied", "song", "titel", "stueck", "track", "dieses", "diesen", "dieser", "aktuelle", "aktuellen", "es", "in", "immer", "lass", "lasse",
+  "laufen", "spielen",
+]);
+/** „Zufallswiedergabe“, „mischen“, „Shuffle“. */
+const SHUFFLE_WORDS = new Set([
+  "zufallswiedergabe", "zufallsmodus", "zufallsreihenfolge", "zufalls", "zufall", "zufaellig", "zufaellige", "zufaelliger",
+  "zufaelligen", "shuffle", "shuffel", "mischen", "misch", "mische", "gemischt", "durchmischen", "durchmischt", "durcheinander",
+]);
+/** Nach „spiel“ nur diese: „spiel zufällig“ mischt, „spiel Shuffle“ sucht ein Lied. */
+const SHUFFLE_ADVERBS = new Set(["zufaellig", "zufaellige", "zufaelliger", "zufaelligen", "gemischt", "durcheinander", "durchmischt"]);
+/** „in der normalen Reihenfolge“: Zufallswiedergabe aus. */
+const ORDER_WORDS = new Set([
+  "normale", "normaler", "normalen", "richtige", "richtiger", "richtigen", "urspruengliche", "urspruenglicher", "urspruenglichen",
+  "originale", "originalen", "gewohnten",
+]);
+const SHUFFLE_FRAME = new Set([
+  "wiedergabe", "abspielen", "spielen", "in", "im", "mit", "reihenfolge", "reihe", "nach", "lieder", "songs", "titel", "stuecke",
+  "playlist", "wiedergabeliste", "album", "warteschlange", "alles", "alle", "es", "sie", "durch", ...ORDER_WORDS,
+]);
+
+type QueueModeCommand = Extract<Command, { kind: "repeat" | "shuffle" }>;
+
+/**
+ * Wiederholen oder Zufallswiedergabe? „Lied wiederholen“, „Wiederholung aus“, „Zufallswiedergabe an“, „der Reihe nach“.
+ * Steht nichts anderes im Satz, ist es ein Schalter; „spiel Endlosschleife“ und „spiel Shuffle“ suchen dagegen ein Lied.
+ */
+function queueMode(t: readonly string[]): QueueModeCommand | null {
+  if (t.length === 0) return null;
+  const has = (word: string) => t.includes(word);
+  const hasAny = (words: ReadonlySet<string>) => t.some((word) => words.has(word));
+  const playFirst = PLAY_VERBS.has(t[0]);
+  const rest = playFirst ? t.slice(1) : t;
+  const fits = (...frames: readonly ReadonlySet<string>[]) =>
+    rest.every((word) => SWITCH_FRAME.has(word) || SWITCH_ON.has(word) || SWITCH_OFF.has(word) || frames.some((frame) => frame.has(word)));
+  const off =
+    hasAny(SWITCH_OFF) ||
+    ((has("hoer") || has("hoere")) && has("auf")) ||
+    (has("ab") && ["stell", "stelle", "schalt", "schalte"].some(has));
+
+  const again = has("immer") && has("wieder");
+  if ((hasAny(REPEAT_WORDS) || again) && fits(REPEAT_WORDS, REPEAT_FRAME)) {
+    // „spiel das Lied in Dauerschleife“ wiederholt; „spiel Endlosschleife“ sucht ein Lied dieses Namens.
+    if (!playFirst || has("in") || has("auf") || again) return { kind: "repeat", on: !off };
+  }
+
+  const inOrder = (has("reihe") && has("nach")) || (has("reihenfolge") && hasAny(ORDER_WORDS));
+  const shuffled = hasAny(SHUFFLE_WORDS);
+  if ((shuffled || inOrder) && fits(SHUFFLE_WORDS, SHUFFLE_FRAME)) {
+    if (!playFirst || inOrder || hasAny(SHUFFLE_ADVERBS)) return { kind: "shuffle", on: shuffled && !inOrder && !off };
+  }
+  return null;
+}
+
 const RESUME: Command = { kind: "resume" };
 const NEXT: Command = { kind: "next" };
 const PREVIOUS: Command = { kind: "previous" };
@@ -289,7 +360,12 @@ function rephrased(words: readonly Word[]): Word[] | null {
 export function parseCommand(text: string): Command {
   const words = trimFillers(stripWakeWord(toWords(text)), LEADING_FILLERS, TRAILING_FILLERS);
   if (words.length === 0) return { kind: "unknown", text: "" };
+  // Vor dem Umformulieren: „mach die Wiederholung an“ hieße sonst „spiel die Wiederholung“.
+  const mode = queueMode(norms(words));
+  if (mode !== null) return mode;
   const phrased = rephrased(words) ?? words;
+  const phrasedMode = phrased === words ? null : queueMode(norms(phrased));
+  if (phrasedMode !== null) return phrasedMode;
   if (isStation(norms(phrased))) return { kind: "station" };
   if (PLAY_VERBS.has(phrased[0].norm)) return parsePlayRest(phrased.slice(1));
   const control = controlCommand(norms(phrased));

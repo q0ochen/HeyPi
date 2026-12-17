@@ -18,11 +18,18 @@ export interface NowPlaying {
   readonly kind: MediaKind | null;
 }
 
+/** Wiederholung: aus, das laufende Lied (`one`) oder die ganze Warteschlange (`all`). */
+export type RepeatMode = "off" | "one" | "all";
+
 export interface PlayerStatus {
   readonly state: PlaybackState;
   /** Lautstärke 0–100, `null`, wenn unbekannt. */
   readonly volume: number | null;
   readonly nowPlaying: NowPlaying | null;
+  /** Wiederholung; `null`, wenn unbekannt oder bei einem Sender, der sie nicht zulässt. */
+  readonly repeat: RepeatMode | null;
+  /** Zufallswiedergabe; `null`, wenn unbekannt oder bei einem Sender, der selbst mischt. */
+  readonly shuffle: boolean | null;
 }
 
 /** Was HeyPi von einer Musikquelle braucht. Adapter: Music Assistant; Attrappe für Tests. */
@@ -44,6 +51,16 @@ export interface MusicPort {
    * @throws StationSeedError, wenn kein Lied läuft oder ein Radiosender.
    */
   startStation(): Promise<NowPlaying>;
+  /**
+   * Wiederholung setzen; `one` spielt das laufende Lied immer wieder.
+   * @throws QueueLockedError bei einem Sender.
+   */
+  setRepeat(mode: RepeatMode): Promise<void>;
+  /**
+   * Zufallswiedergabe an oder aus.
+   * @throws QueueLockedError bei einem Sender.
+   */
+  setShuffle(on: boolean): Promise<void>;
 }
 
 export class MusicError extends Error {
@@ -83,6 +100,14 @@ export class StationSeedError extends MusicError {
   override readonly name = "StationSeedError";
   constructor(readonly reason: "nothing" | "notTrack") {
     super(reason === "nothing" ? "Kein Titel, aus dem ein Sender werden kann." : "Ein Radiosender taugt nicht als Grundlage für einen Sender.");
+  }
+}
+
+/** Ein Sender (in Music Assistant eine dynamische Warteschlange) mischt selbst und lässt sich nicht wiederholen. */
+export class QueueLockedError extends MusicError {
+  override readonly name = "QueueLockedError";
+  constructor(readonly setting: "repeat" | "shuffle") {
+    super(setting === "repeat" ? "Ein Sender lässt sich nicht wiederholen." : "Ein Sender lässt sich nicht mischen.");
   }
 }
 

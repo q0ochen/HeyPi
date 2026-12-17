@@ -1,5 +1,15 @@
 import { germanTokens, type MediaKind } from "@heypi/core";
-import { MusicCommandError, StationSeedError, type MusicItem, type MusicPort, type NowPlaying, type PlaybackState, type PlayerStatus } from "./port";
+import {
+  MusicCommandError,
+  QueueLockedError,
+  StationSeedError,
+  type MusicItem,
+  type MusicPort,
+  type NowPlaying,
+  type PlaybackState,
+  type PlayerStatus,
+  type RepeatMode,
+} from "./port";
 
 /** Ein kleiner Katalog für Entwicklung und Tests. */
 export const FAKE_CATALOG: readonly MusicItem[] = [
@@ -27,6 +37,10 @@ export class FakeMusic implements MusicPort {
   state: PlaybackState = "idle";
   volume = 30;
   current: MusicItem | null = null;
+  repeat: RepeatMode = "off";
+  shuffle = false;
+  /** Ein Sender läuft: Wie Music Assistant mischt die Attrappe dann selbst und lehnt Wiederholen und Mischen ab. */
+  dynamic = false;
   readonly calls: string[] = [];
   /** Wird gesetzt, damit der nächste Aufruf mit diesem Fehler scheitert. */
   failure: Error | null = null;
@@ -52,6 +66,9 @@ export class FakeMusic implements MusicPort {
     this.record(`play ${item.uri}`);
     this.current = item;
     this.state = "playing";
+    // Wie Music Assistant: Endet ein Sender, endet auch sein Mischen.
+    if (this.dynamic) this.shuffle = false;
+    this.dynamic = false;
   }
 
   async pause(): Promise<void> {
@@ -94,12 +111,33 @@ export class FakeMusic implements MusicPort {
     const track = this.catalog.find((item) => item.kind === "track" && item.name === seed.title);
     this.current = { kind: "track", name: seed.title, artists: seed.artists, uri: `radio_playlist://playlist/${track?.uri ?? this.current.uri}` };
     this.state = "playing";
+    this.dynamic = true;
+    this.shuffle = true;
+    this.repeat = "off";
     return seed;
+  }
+
+  async setRepeat(mode: RepeatMode): Promise<void> {
+    this.record(`repeat ${mode}`);
+    if (this.dynamic) throw new QueueLockedError("repeat");
+    this.repeat = mode;
+  }
+
+  async setShuffle(on: boolean): Promise<void> {
+    this.record(`shuffle ${on ? "an" : "aus"}`);
+    if (this.dynamic) throw new QueueLockedError("shuffle");
+    this.shuffle = on;
   }
 
   async status(): Promise<PlayerStatus> {
     this.record("status");
-    return { state: this.state, volume: this.volume, nowPlaying: this.state === "idle" ? null : this.describeCurrent() };
+    return {
+      state: this.state,
+      volume: this.volume,
+      nowPlaying: this.state === "idle" ? null : this.describeCurrent(),
+      repeat: this.dynamic ? null : this.repeat,
+      shuffle: this.dynamic ? null : this.shuffle,
+    };
   }
 
   private describeCurrent(): NowPlaying | null {

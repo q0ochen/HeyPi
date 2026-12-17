@@ -31,6 +31,63 @@ describe("Sender aus dem laufenden Titel", () => {
   });
 });
 
+describe("Wiederholen und Zufall", () => {
+  it("wiederholt das Lied und mischt, auch per Sprache", async () => {
+    const music = new FakeMusic();
+    await say(music, "spiel das Album Come Away with Me");
+    expect(await say(music, "Hey Pi, wiederhole das Lied")).toEqual({
+      verstanden: true,
+      aktion: "repeat",
+      antwort: "Wiederholung an: Das Lied läuft in Dauerschleife.",
+    });
+    expect(music.repeat).toBe("one");
+    expect((await say(music, "Wiederholung aus")).antwort).toBe("Wiederholung aus.");
+    expect(music.repeat).toBe("off");
+    expect(await say(music, "Zufallswiedergabe an")).toEqual({ verstanden: true, aktion: "shuffle", antwort: "Zufallswiedergabe an." });
+    expect(music.shuffle).toBe(true);
+    expect((await say(music, "der Reihe nach")).antwort).toBe("Zufallswiedergabe aus.");
+    expect(music.shuffle).toBe(false);
+    expect(music.calls).toEqual(expect.arrayContaining(["repeat one", "repeat off", "shuffle an", "shuffle aus"]));
+  });
+
+  it("hört mit dem Wiederholen auf, wenn neue Musik kommt, und lässt das Mischen an", async () => {
+    const music = new FakeMusic();
+    await say(music, "spiel das Album Come Away with Me");
+    await say(music, "Lied wiederholen");
+    await say(music, "Zufallswiedergabe an");
+    await say(music, "nächstes Lied");
+    expect(music.repeat).toBe("one");
+    await say(music, "spiel Musik von Queen");
+    expect(music.repeat).toBe("off");
+    expect(music.shuffle).toBe(true);
+  });
+
+  it("erklärt beim Sender, warum es nicht geht, ohne einen Fehler zu melden", async () => {
+    const errors: unknown[] = [];
+    const music = new FakeMusic();
+    await say(music, "spiel Musik von Norah Jones");
+    await say(music, "Sender aus diesem Lied");
+    const deps = { music, onError: (error: unknown) => errors.push(error) };
+    for (const command of [{ kind: "repeat", on: true }, { kind: "shuffle", on: false }] as const) {
+      expect((await executeCommand(command, deps)).antwort).toBe("Bei einem Sender geht das nicht: Er sucht die Lieder selbst aus.");
+    }
+    expect(errors).toEqual([]);
+    // Ein neues Album ist kein Sender mehr: Dann geht es wieder, und das Mischen des Senders ist vorbei.
+    await say(music, "spiel das Album Come Away with Me");
+    expect((await say(music, "Lied wiederholen")).antwort).toBe("Wiederholung an: Das Lied läuft in Dauerschleife.");
+    expect((await music.status()).shuffle).toBe(false);
+  });
+
+  it("meldet Fehler der Musikquelle", async () => {
+    const errors: unknown[] = [];
+    const music = new FakeMusic();
+    music.failure = new MusicUnavailableError("weg");
+    const result = await executeCommand({ kind: "shuffle", on: true }, { music, onError: (error) => errors.push(error) });
+    expect(result.antwort).toBe("Music Assistant antwortet gerade nicht.");
+    expect(errors).toHaveLength(1);
+  });
+});
+
 describe("Befehle ausführen", () => {
   it("spielt einen Künstler und sagt, was läuft", async () => {
     const music = new FakeMusic();

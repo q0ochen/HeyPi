@@ -49,6 +49,18 @@ export const COMMAND_GUIDE: readonly GuideSection[] = [
     ],
   },
   {
+    title: "Wiederholen und Zufall",
+    examples: [
+      { text: "Lied wiederholen", kind: "repeat" },
+      { text: "Wiederholung aus", kind: "repeat" },
+      { text: "Zufallswiedergabe an", kind: "shuffle" },
+      { text: "Zufallswiedergabe aus", kind: "shuffle" },
+    ],
+    note:
+      "Dasselbe schalten die Knöpfe mit der Schleife und den gekreuzten Pfeilen. Ein Sender sucht die Lieder selbst aus: " +
+      "Dort geht beides nicht.",
+  },
+  {
     title: "Lautstärke",
     examples: [
       { text: "Lauter", kind: "volumeUp" },

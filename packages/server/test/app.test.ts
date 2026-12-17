@@ -108,11 +108,45 @@ describe("Schnittstelle", () => {
     const response = await server.inject({ method: "GET", url: "/api/status", headers: auth });
     expect(response.json()).toEqual({
       version: "9.9.9",
-      musik: { erreichbar: true, zustand: "playing", titel: "Hallelujah", kuenstler: "Jeff Buckley", art: "track", lautstaerke: 30 },
+      musik: {
+        erreichbar: true,
+        zustand: "playing",
+        titel: "Hallelujah",
+        kuenstler: "Jeff Buckley",
+        art: "track",
+        lautstaerke: 30,
+        wiederholen: "off",
+        zufall: false,
+      },
     });
     await server.inject({ method: "POST", url: "/api/befehl", headers: auth, payload: { text: "spiel Radio Bayern 3" } });
     const radio = await server.inject({ method: "GET", url: "/api/status", headers: auth });
     expect(radio.json()).toMatchObject({ musik: { titel: "BAYERN 3", kuenstler: null, art: "radio" } });
+  });
+
+  it("schaltet Wiederholung und Zufall und meldet beides im Status", async () => {
+    const music = new FakeMusic();
+    const server = await app(music);
+    const say = (text: string) => server.inject({ method: "POST", url: "/api/befehl", headers: auth, payload: { text } });
+    const status = async () => (await server.inject({ method: "GET", url: "/api/status", headers: auth })).json().musik;
+    await say("spiel Hallelujah von Jeff Buckley");
+    expect((await say("Lied wiederholen")).json()).toMatchObject({
+      verstanden: true,
+      aktion: "repeat",
+      antwort: "Wiederholung an: Das Lied läuft in Dauerschleife.",
+    });
+    expect((await say("Zufallswiedergabe an")).json()).toMatchObject({ aktion: "shuffle", antwort: "Zufallswiedergabe an." });
+    expect(await status()).toMatchObject({ wiederholen: "one", zufall: true });
+    await say("Wiederholung aus");
+    await say("Zufallswiedergabe aus");
+    expect(await status()).toMatchObject({ wiederholen: "off", zufall: false });
+    // Ein Sender mischt selbst: unbekannt im Status, und Schalten erklärt, warum es nicht geht.
+    await say("Sender aus diesem Lied");
+    expect(await status()).toMatchObject({ wiederholen: null, zufall: null });
+    expect((await say("Lied wiederholen")).json()).toMatchObject({
+      verstanden: true,
+      antwort: "Bei einem Sender geht das nicht: Er sucht die Lieder selbst aus.",
+    });
   });
 
   it("meldet im Status, wenn Music Assistant fehlt", async () => {
@@ -129,6 +163,8 @@ describe("Schnittstelle", () => {
         kuenstler: null,
         art: null,
         lautstaerke: null,
+        wiederholen: null,
+        zufall: null,
         fehler: "Music Assistant antwortet gerade nicht.",
       },
     });

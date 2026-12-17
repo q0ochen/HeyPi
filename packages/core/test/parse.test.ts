@@ -166,6 +166,67 @@ describe("Sender aus dem laufenden Titel", () => {
   });
 });
 
+describe("Wiederholen und Zufall", () => {
+  const cases: [string, Command][] = [
+    ["Lied wiederholen", { kind: "repeat", on: true }],
+    ["Hey Pi, wiederhole das Lied", { kind: "repeat", on: true }],
+    ["Wiederholung an", { kind: "repeat", on: true }],
+    ["Wiederholen", { kind: "repeat", on: true }],
+    ["Schalte die Wiederholung ein", { kind: "repeat", on: true }],
+    ["Mach die Wiederholung an", { kind: "repeat", on: true }],
+    ["Kannst du dieses Lied wiederholen?", { kind: "repeat", on: true }],
+    ["Dauerschleife", { kind: "repeat", on: true }],
+    ["Das Lied auf Repeat", { kind: "repeat", on: true }],
+    ["Spiel das Lied in Dauerschleife", { kind: "repeat", on: true }],
+    ["Spiel es immer wieder", { kind: "repeat", on: true }],
+    ["Lass das Lied in Endlosschleife laufen", { kind: "repeat", on: true }],
+    ["Ich will das Lied in Dauerschleife hören", { kind: "repeat", on: true }],
+    ["Wiederholung aus", { kind: "repeat", on: false }],
+    ["Hey Pi, Wiederholung aus bitte", { kind: "repeat", on: false }],
+    ["Nicht mehr wiederholen", { kind: "repeat", on: false }],
+    ["Keine Wiederholung", { kind: "repeat", on: false }],
+    ["Hör auf zu wiederholen", { kind: "repeat", on: false }],
+    ["Stell die Wiederholung ab", { kind: "repeat", on: false }],
+    ["Wiederholung beenden", { kind: "repeat", on: false }],
+    ["Endlosschleife aus", { kind: "repeat", on: false }],
+    ["Repeat aus", { kind: "repeat", on: false }],
+    ["Zufallswiedergabe an", { kind: "shuffle", on: true }],
+    ["Zufallswiedergabe", { kind: "shuffle", on: true }],
+    ["Zufalls Wiedergabe ein", { kind: "shuffle", on: true }],
+    ["Hey Pi, mischen", { kind: "shuffle", on: true }],
+    ["Misch die Lieder", { kind: "shuffle", on: true }],
+    ["Shuffle an", { kind: "shuffle", on: true }],
+    ["Mach Shuffle an", { kind: "shuffle", on: true }],
+    ["Spiel zufällig", { kind: "shuffle", on: true }],
+    ["Spiel die Lieder durcheinander", { kind: "shuffle", on: true }],
+    ["Spiel in zufälliger Reihenfolge", { kind: "shuffle", on: true }],
+    ["Kannst du die Playlist gemischt abspielen?", { kind: "shuffle", on: true }],
+    ["Zufallswiedergabe aus", { kind: "shuffle", on: false }],
+    ["Schalte die Zufallswiedergabe aus", { kind: "shuffle", on: false }],
+    ["Nicht mehr mischen", { kind: "shuffle", on: false }],
+    ["Zufall aus", { kind: "shuffle", on: false }],
+    ["Shuffle aus", { kind: "shuffle", on: false }],
+    ["Der Reihe nach", { kind: "shuffle", on: false }],
+    ["Spiel wieder der Reihe nach", { kind: "shuffle", on: false }],
+    ["In der normalen Reihenfolge", { kind: "shuffle", on: false }],
+  ];
+  it.each(cases)("„%s“", (text, expected) => {
+    expect(parseCommand(text)).toEqual(expected);
+  });
+
+  it("verwechselt Schalter nicht mit Liedern, Stopp oder „nochmal“", () => {
+    expect(asPlay(parseCommand("Spiel Endlosschleife"))).toMatchObject({ mediaKind: null, query: "Endlosschleife" });
+    expect(asPlay(parseCommand("spiel das Lied Endlosschleife"))).toMatchObject({ mediaKind: "track", query: "Endlosschleife" });
+    expect(asPlay(parseCommand("Spiel Shuffle"))).toMatchObject({ query: "Shuffle" });
+    expect(asPlay(parseCommand("Spiel Repeat"))).toMatchObject({ query: "Repeat" });
+    expect(parseCommand("Musik aus")).toEqual({ kind: "stop" });
+    expect(parseCommand("beenden")).toEqual({ kind: "stop" });
+    expect(parseCommand("das Lied nochmal")).toEqual({ kind: "previous" });
+    expect(parseCommand("Spiel das Lied nochmal")).toEqual({ kind: "previous" });
+    expect(parseCommand("Wiederholung an und Zufall aus").kind).toBe("unknown");
+  });
+});
+
 describe("Unverstandenes", () => {
   it("meldet Unbekanntes mit dem bereinigten Text", () => {
     expect(parseCommand("Hey Pi, wie wird das Wetter?")).toEqual({ kind: "unknown", text: "wie wird das Wetter" });

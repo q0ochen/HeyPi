@@ -20,13 +20,15 @@ Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als W
 | „Sender aus diesem Lied“, „Spiel was Ähnliches“ | macht aus dem laufenden Lied einen Sender, wie „Sender erstellen“ in Apple Music (in der Web-App: Klick auf den Titel) |
 | „Pause“, „weiter“, „stopp“ | steuert die Wiedergabe |
 | „Nächstes Lied“, „zurück“ | springt |
+| „Lied wiederholen“, „Wiederholung aus“ | spielt das laufende Lied in Dauerschleife bzw. hört damit auf; neue Musik („Spiel …“) beendet die Wiederholung |
+| „Zufallswiedergabe an“, „Zufallswiedergabe aus“ | mischt die Warteschlange bzw. spielt wieder der Reihe nach (bei einem Sender geht beides nicht: Er sucht die Lieder selbst aus) |
 | „Lauter“, „leiser“, „Lautstärke 30 Prozent“ | ändert die Lautstärke |
 | „Was läuft gerade?“ | sagt Titel und Künstler |
 | „Hilfe“ | zählt das hier auf |
 
 „Hey Pi“ und Höflichkeiten („bitte“, „mal“) dürfen davorstehen; Umformulierungen wie „Kannst du Queen spielen?“, „Ich will Radio Bayern 3 hören“ oder „Mach die Musik aus“ klappen auch. Erkennungsfehler wie „Nora Jones“ gleicht HeyPi über den Klang aus (Kölner Phonetik).
 
-Die Web-App zeigt die Sätze unten unter **Befehle**; ein Klick legt einen Satz ins Eingabefeld. Das Feld bedient sich wie eine Befehlszeile: ↑ und ↓ holen frühere Eingaben zurück, Esc leert es, und am Rechner kann man einfach lostippen.
+Die Web-App zeigt die Sätze unten unter **Befehle**; ein Klick legt einen Satz ins Eingabefeld. Das Feld bedient sich wie eine Befehlszeile: ↑ und ↓ holen frühere Eingaben zurück, Esc leert es, und am Rechner kann man einfach lostippen. Darunter liegt eine Steuerleiste aus Symbolen: zurück, Pause/Weiter, nächstes Lied, Lied wiederholen, Zufallswiedergabe, leiser, lauter. Die beiden Schalter sind hervorgehoben, solange sie an sind; bei einem Sender sind sie blass.
 
 ## Aufbau
 

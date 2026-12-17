@@ -35,6 +35,10 @@ export type Command =
   | { readonly kind: "nowPlaying" }
   /** Ein Sender aus dem laufenden Titel – wie „Sender erstellen“ in Apple Music. */
   | { readonly kind: "station" }
+  /** Das laufende Lied immer wieder spielen (`on`) oder die Wiederholung ausschalten. */
+  | { readonly kind: "repeat"; readonly on: boolean }
+  /** Zufallswiedergabe an oder aus. */
+  | { readonly kind: "shuffle"; readonly on: boolean }
   | { readonly kind: "help" }
   | { readonly kind: "unknown"; readonly text: string };
 
