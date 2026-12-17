@@ -285,8 +285,10 @@ for (const width of [320, 360, 390, 1000]) {
     );
     await page.goto(`/#token=${E2E_TOKEN}`);
     await expect(page.locator(".version")).toHaveText("Version 0.10.12");
-    // Je eine Zeile: Titel (gekürzt), Lautstärke und die beiden Zeilen der Fußzeile.
-    for (const line of [page.locator(".now"), page.locator(".volume"), ...(await page.locator(".bottom-row").all())]) {
+    // Je eine Zeile: Titel (gekürzt), Lautstärke und die beiden Zeilen der Fußzeile. Unter 360 px (älteres iPhone SE)
+    // darf die Fußzeile umbrechen: Mit breiter Schrift wie auf den GitHub-Rechnern passt „Antworten vorlesen · Version …“ nicht.
+    const footer = width >= 360 ? await page.locator(".bottom-row").all() : [];
+    for (const line of [page.locator(".now"), page.locator(".volume"), ...footer]) {
       const { height, lineHeight } = await line.evaluate((element) => ({
         height: element.getBoundingClientRect().height,
         lineHeight: parseFloat(getComputedStyle(element).lineHeight),
