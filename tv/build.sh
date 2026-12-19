@@ -53,6 +53,13 @@ mapfile -t classes < <(find "$OUT/classes" -name '*.class')
 (cd "$OUT/dex" && zip -q -X ../app.apk classes.dex)
 "$TOOLS/zipalign" -p -f 4 "$OUT/app.apk" "$OUT/aligned.apk"
 
+echo "· Starteinträge prüfen"
+badging=$("$TOOLS/aapt2" dump badging "$OUT/aligned.apk")
+grep -q '^leanback-launchable-activity:' <<< "$badging" ||
+  { echo "✗ Starteintrag für Google TV fehlt (LEANBACK_LAUNCHER im Manifest)" >&2; exit 1; }
+grep -q '^launchable-activity:' <<< "$badging" ||
+  { echo "✗ Starteintrag für Fire TV fehlt (LAUNCHER im Manifest)" >&2; exit 1; }
+
 echo "· Signieren"
 if [[ -n ${KONSOLE_KEYSTORE:-} ]]; then
   [[ -f $KONSOLE_KEYSTORE && -n ${KONSOLE_KEYSTORE_PASSWORT:-} && -n ${KONSOLE_KEY_ALIAS:-} ]] ||

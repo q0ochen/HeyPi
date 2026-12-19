@@ -2,7 +2,7 @@
 
 Sprachsteuerung für den Raspberry Pi: „Hey Pi, spiel Musik von Norah Jones“ – und die Lautsprecher am Pi spielen. Bedienung über einen Siri-Kurzbefehl oder eine Web-App mit großem Mikrofon-Knopf. Die Spracherkennung läuft auf dem iPhone bzw. im Browser; der Pi bekommt nur Text, versteht ihn mit festen deutschen Satzmustern und steuert [Music Assistant](https://www.music-assistant.io/). Keine Cloud, keine Kosten.
 
-Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche. Dieselbe Woche gibt es als sparsame **Text-Ansicht** fürs Terminal, auch per SSH (`heypi-monitor text`), und als **Konsole für den Fernseher** (`/konsole`): eine kleine App für den Chromecast mit Google TV zeigt sie im Vollbild, bedient mit der Fernbedienung – [docs/FERNSEHER.md](docs/FERNSEHER.md).
+Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche. Dieselbe Woche gibt es als sparsame **Text-Ansicht** fürs Terminal, auch per SSH (`heypi-monitor text`), und als **Konsole für den Fernseher** (`/konsole`): eine kleine App für den Chromecast mit Google TV oder einen Fire TV Stick zeigt sie im Vollbild, bedient mit der Fernbedienung – [docs/FERNSEHER.md](docs/FERNSEHER.md).
 
 Im Kopf der Web-App steht in einer Zeile, **wie es dem Pi geht**: grün, orange oder rot. Sie kommt von einer eigenen kleinen Statusseite außerhalb des Heimnetzes (auch als RSS-Feed) und erscheint deshalb auch dann, wenn der Pi weg ist – [status/README.md](status/README.md).
 
@@ -42,7 +42,7 @@ Browser (Web-App)  ───────┼─ HTTPS ─► nginx ─► HeyPi (
 später Claude (MCP) ──────┘                         │          (Apple Music, Radio)
 Kiosk-Chromium am Pi (/monitor) ── http://127.0.0.1 ─┤
 Terminal (heypi-monitor text) ──── http://127.0.0.1 ─┤
-Chromecast, TV-App (/konsole) ──── HTTPS über nginx ─┤
+Chromecast/Fire TV (/konsole) ──── HTTPS über nginx ─┤
                                                     ├──► Google Kalender (Privatadresse im iCal-Format)
                                                     └──► heypi-lautstaerke (als Desktop-Benutzer) ─► PipeWire (Lautstärke des Pi)
 
@@ -55,7 +55,7 @@ statusmelder auf dem Pi ── alle 2 Minuten ──► Statusseite beim Webhost
 | `packages/server` | Schnittstelle (Fastify), Adapter für Music Assistant und iCal-Kalender (ical.js), Attrappen; dazu der Lautstärke-Helfer und die Text-Ansicht fürs Terminal (`src/terminal/`) als eigene kleine Programme |
 | `packages/web` | Web-App und Monitor-Seite (Vite + Preact), Konsole für den Fernseher (`src/konsole/`, ohne Preact) |
 | `status` | Statusmonitor: Statusseite (PHP, beim Webhoster), Melder auf dem Pi (Python) und Einrichtungsskript |
-| `tv` | TV-App „HeyPi“ für Android TV / Google TV: eine Activity mit WebView, gebaut ohne Gradle (`tv/build.sh`) |
+| `tv` | TV-App „HeyPi“ für Google TV und Fire TV: eine Activity mit WebView, gebaut ohne Gradle (`tv/build.sh`) |
 
 ## Schnittstelle
 

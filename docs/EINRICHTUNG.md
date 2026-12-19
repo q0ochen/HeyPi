@@ -132,7 +132,7 @@ Am Pi auch über Startmenü → Zubehör → **HeyPi-Monitor (Text)**; F11 schal
 
 ### Konsole am Fernseher (ab 0.2.10)
 
-Dieselbe Woche groß auf dem Fernseher, bedient mit der Fernbedienung des Chromecast mit Google TV: eine kleine App zeigt die Seite `/konsole` des Pi im Vollbild. Einrichten (einmal per adb vom Pi aus) und Tasten: [FERNSEHER.md](FERNSEHER.md). Auf dem Pi braucht es dafür nur `sudo heypi konsole` (Link und `adb`-Befehl) und, wenn langes OK einen Kalender ausblenden soll, `sudo heypi konsole ausblenden 'Name'`.
+Dieselbe Woche groß auf dem Fernseher, bedient mit der Fernbedienung des Chromecast mit Google TV oder eines Fire TV Sticks: eine kleine App zeigt die Seite `/konsole` des Pi im Vollbild. Einrichten (einmal per adb vom Pi aus) und Tasten: [FERNSEHER.md](FERNSEHER.md). Auf dem Pi braucht es dafür nur `sudo heypi konsole` (Link und `adb`-Befehl) und, wenn langes OK einen Kalender ausblenden soll, `sudo heypi konsole ausblenden 'Name'`.
 
 ## 9. Lautstärke (ab 0.2.0)
 

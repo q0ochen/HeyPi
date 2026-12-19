@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- HeyPi-Konsole für Android TV / Google TV: eine Activity mit WebView, gebaut von build.sh (ohne Gradle). -->
+<!-- HeyPi-Konsole für Google TV und Fire TV: eine Activity mit WebView, gebaut von build.sh (ohne Gradle). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="eu.e_ip.heypi">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -22,8 +22,10 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="landscape">
+            <!-- Google TV listet Apps mit LEANBACK_LAUNCHER, Fire TV nur mit LAUNCHER; build.sh prüft beide. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
