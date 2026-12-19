@@ -1,5 +1,5 @@
 #!/bin/bash
-# statusmonitor-einrichten.sh, Fassung 1.0 (19.12.2026): der Statusmonitor für den 1337-Pi
+# statusmonitor-einrichten.sh, Fassung 1.1 (19.12.2026): der Statusmonitor für den 1337-Pi
 #   Statusseite bei lima-city (Ordner /status): eine Zeile in Grün, Orange oder Rot, dazu RSS
 #   Melder am Pi (Benutzerdienst statusmelder): schickt ihr alle 2 Minuten Auslastung, Internet und Stabilität
 # Aufruf ohne sudo:
@@ -43,7 +43,9 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 sag() { echo "$*" | tee -a "$B"; }
 gut() { sag "  ok      $*"; }
 aus() { sag "  FEHLER  $*"; sag "Ergebnis: ABGEBROCHEN (ein neuer Lauf macht dort weiter)"; echo "Bericht: $B"; exit 1; }
-S=(ssh -F "$K/ssh_config" lima); R=(rsync "--chmod=D755,F644" --timeout=60 -e "ssh -F $K/ssh_config")
+# LogLevel=ERROR: Der Server von lima-city schickt beim Anmelden eine Meldung mit; zu sehen sein sollen nur Fehler.
+S=(ssh -F "$K/ssh_config" -o LogLevel=ERROR lima)
+R=(rsync "--chmod=D755,F644" --timeout=60 -e "ssh -F $K/ssh_config -o LogLevel=ERROR")
 
 auspacken() {
   # @EINBETTEN@ Im fertigen Skript stehen hier die Dateien selbst (packen.sh).
@@ -51,7 +53,7 @@ auspacken() {
   cp -r "$hier/web" "$hier/pi" "$T/"
 }
 
-sag "== Statusmonitor einrichten, $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
+sag "== Statusmonitor einrichten (Skript 1.1), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
 for p in python3 rsync ssh ssh-keygen curl systemctl journalctl; do command -v $p >/dev/null || aus "$p fehlt"; done
 auspacken && [ -f "$T/web/kern.php" ] && [ -f "$T/web/daten/.htaccess" ] && python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$T/pi/statusmelder" || aus "Das Skript ist beschädigt"
 FASSUNG="$(sed -n "s/^const FASSUNG = '\(.*\)';/\1/p" "$T/web/kern.php")"
@@ -67,7 +69,10 @@ if [ ! -s "$E/kopf" ]; then
 fi
 sed -n 's/^X-Statusmelder-Schluessel: //p' "$E/kopf" | tr -d '\n' | sha256sum | cut -c1-64 > "$T/web/daten/schluessel.txt"
 "${S[@]}" 'mkdir -p status/daten' && "${R[@]}" -rt "$T/web/" lima:status/ 2>"$T/fehler" || aus "Hochladen: $(tail -1 "$T/fehler")"
-if "${R[@]}" -rcn --out-format=%n "$T/web/" lima:status/ 2>&1 | grep -qv '/$'; then aus "Online liegt etwas anderes als hier"; fi
+# Nur die Dateiliste zählt, nicht, was der Server sonst noch sagt.
+ANDERS="$("${R[@]}" -rcn --out-format=%n "$T/web/" lima:status/ 2>"$T/fehler")" || aus "Vergleich: $(tail -1 "$T/fehler")"
+ANDERS="$(grep -v '/$' <<<"$ANDERS" | head -3 | tr '\n' ' ')"
+[ -z "${ANDERS// }" ] || aus "Online liegt etwas anderes als hier: $ANDERS"
 gut "Seite liegt im Ordner status bei lima-city, Prüfsummen stimmen"
 
 da() { [ "$(seite "$WEB?json" | feld fassung)" = "$FASSUNG" ]; }
