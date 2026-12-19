@@ -244,7 +244,7 @@ console_link_lines() {
   [[ -n $monitor ]] || fail "Kein Monitor-Schlüssel – sudo heypi neuer-schluessel monitor"
   link="https://$SERVER_NAME/konsole#token=$monitor"
   printf 'Konsole am Fernseher (TV-App, eigener Monitor-Schlüssel):\n  %s\n' "$link"
-  printf 'Einmal vom Laptop an den Chromecast geben (USB-Debugging an, adb connect …):\n'
+  printf 'Einmal per adb an den Chromecast geben (Anleitung: docs/FERNSEHER.md):\n'
   printf "  adb shell am start -n %s -d '%s'\n" "$TV_APP" "$link"
 }
 

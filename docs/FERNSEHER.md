@@ -19,6 +19,8 @@ Am Rechner geht die Konsole auch im Browser: `https://hey.pi.e-ip.eu/konsole#tok
 
 ## Einmal einrichten
 
+Alles geht im Terminal am Pi (direkt oder per SSH) und mit der Fernbedienung. Einen Laptop braucht es nicht.
+
 ### 1. Auf dem Pi
 
 HeyPi muss mindestens Fassung 0.2.10 haben (`sudo heypi update`). Dann:
@@ -28,47 +30,67 @@ sudo heypi konsole ausblenden 'Work & Family'
 sudo heypi konsole
 ```
 
-Die erste Zeile legt fest, welchen Kalender langes OK schaltet. Mehrere Kalender trennt ein Semikolon. Die Namen schreibst du wie in Google Kalender. Der Befehl zeigt danach, welcher Name zu welchem Kalender passt. Die zweite Zeile zeigt den Link mit dem Monitor-Schlüssel und den fertigen `adb`-Befehl für Schritt 4. Den Schlüssel nicht weitergeben.
+Die erste Zeile legt fest, welchen Kalender langes OK schaltet. Mehrere Kalender trennt ein Semikolon. Die Namen schreibst du wie in Google Kalender. Der Befehl zeigt danach, welcher Name zu welchem Kalender passt. Die zweite Zeile zeigt den Link mit dem Monitor-Schlüssel und den fertigen `adb`-Befehl für Schritt 5. Den Schlüssel nicht weitergeben, auch nicht in einen Chat. Ist das passiert: `sudo heypi neuer-schluessel monitor`, das zeigt dieselben Zeilen mit dem neuen Schlüssel.
 
-### 2. adb auf dem Laptop
-
-- **Windows:** „SDK Platform-Tools“ von https://developer.android.com/tools/releases/platform-tools laden und entpacken. Im entpackten Ordner eine PowerShell öffnen, dann `.\adb.exe` statt `adb` schreiben.
-- **Linux:** `sudo apt install adb`
-
-### 3. Am Chromecast: USB-Debugging einschalten
-
-1. Einstellungen → System → Info → siebenmal auf „Android TV OS-Build“ drücken, bis „Du bist jetzt Entwickler“ erscheint.
-2. Einstellungen → System → Entwickleroptionen → „USB-Debugging“ einschalten.
-3. Die IP-Adresse des Chromecast nachsehen: Einstellungen → Netzwerk und Internet → das WLAN → IP-Adresse.
-
-Die Wege können je nach Android-Fassung leicht anders heißen.
-
-### 4. Installieren
+Dazu einmal adb (aus Debian, kann das Koppeln ab Android 11) und die App:
 
 ```sh
-adb connect 192.168.137.XX:5555
+sudo apt update && sudo apt install adb
+cd /tmp
+curl -fLO https://github.com/q0ochen/HeyPi/releases/download/v0.2.10/heypi-konsole-0.2.10.apk
+curl -fLO https://github.com/q0ochen/HeyPi/releases/download/v0.2.10/heypi-konsole-0.2.10.apk.sha256
+sha256sum -c heypi-konsole-0.2.10.apk.sha256
 ```
 
-Am Fernseher fragt der Chromecast „USB-Debugging zulassen?“. Wähle „Immer von diesem Computer zulassen“, dann OK. Danach:
+Am Ende muss „OK“ stehen. Für eine neuere Fassung die Versionsnummer in beiden Adressen ändern.
+
+### 2. Am Chromecast: Entwickleroptionen freischalten
+
+Einstellungen → System → Info → siebenmal auf „Android TV OS-Build“ drücken, bis „Du bist jetzt Entwickler“ erscheint. Auf derselben Seite stehen Modell und Android-Version.
+
+### 3. Am Chromecast: Kabelloses Debugging
+
+Seit Android 14 (auf dem Chromecast mit Google TV seit 2025) öffnet „USB-Debugging“ keinen Zugang übers Netz mehr. Stattdessen:
+
+1. Einstellungen → System → Entwickleroptionen → „Kabelloses Debugging“ einschalten und für dieses WLAN zulassen. Angezeigt wird eine Adresse mit Port, etwa `192.168.137.57:41567`: die *Verbinden-Adresse*.
+2. „Gerät mit Kopplungscode koppeln“ wählen. Es erscheinen ein sechsstelliger Code und die *Koppel-Adresse* mit einem anderen Port. Den Bildschirm offen lassen.
+
+Die Menünamen können je nach Fassung leicht abweichen. Kabelloses Debugging geht nur im WLAN, nicht an einem LAN-Adapter.
+
+**Noch Android 12** (kein „Kabelloses Debugging“): „USB-Debugging“ einschalten, die IP-Adresse unter Einstellungen → Netzwerk und Internet → das WLAN nachsehen. In Schritt 4 dann nur `adb connect 192.168.137.XX:5555` und am Fernseher „Immer von diesem Computer zulassen“ → OK.
+
+### 4. Auf dem Pi: koppeln und verbinden
 
 ```sh
-adb install heypi-konsole-0.2.10.apk
+adb pair 192.168.137.57:37099      # Koppel-Adresse, dann den Code eintippen
+adb connect 192.168.137.57:41567   # Verbinden-Adresse
+```
+
+`adb pair` meldet „Successfully paired“, `adb connect` meldet „connected to …“. Gekoppelt wird nur einmal: Der Pi steht danach am Chromecast unter „Gekoppelte Geräte“. Der Port der Verbinden-Adresse wechselt aber jedes Mal, wenn Kabelloses Debugging neu angeht.
+
+### 5. Installieren und starten
+
+```sh
+adb install /tmp/heypi-konsole-0.2.10.apk
 adb shell am start -n eu.e_ip.heypi/.KonsoleActivity -d 'https://hey.pi.e-ip.eu/konsole#token=…'
 ```
 
-Die APK liegt am Release auf GitHub. Die zweite Zeile kopierst du fertig aus `sudo heypi konsole`. Sie übergibt der App einmal den Schlüssel, danach merkt ihn sich die Seite. Jetzt erscheint die Woche.
+Fragt der Fernseher nach Play Protect: installieren lassen. Die zweite Zeile kopierst du fertig aus `sudo heypi konsole`. Sie übergibt der App einmal den Schlüssel, danach merkt ihn sich die Seite. Jetzt erscheint die Woche.
 
-### 5. Aufräumen
+### 6. Aufräumen
 
-- Entwickleroptionen → „USB-Debugging“ wieder ausschalten. Am Laptop `adb disconnect`.
+- Auf dem Pi `adb kill-server`, sonst läuft der adb-Dienst weiter.
+- Am Chromecast „Kabelloses Debugging“ (bzw. „USB-Debugging“) wieder ausschalten.
 - Die App heißt **HeyPi** und steht unter den Apps von Google TV.
+
+Vom Laptop aus geht es genauso. Unter Windows: „SDK Platform-Tools“ von https://developer.android.com/tools/releases/platform-tools laden und entpacken, im Ordner eine PowerShell öffnen und `.\adb.exe` statt `adb` schreiben. Die APK dann vom Release auf GitHub laden.
 
 ## Neue Fassung der App
 
-Meist ist keine nötig: Die Seite kommt vom Pi und wird mit jedem HeyPi-Update neu. Nur wenn die Versionshinweise eine neue TV-App nennen:
+Meist ist keine nötig: Die Seite kommt vom Pi und wird mit jedem HeyPi-Update neu. Nur wenn die Versionshinweise eine neue TV-App nennen: die APK wie in Schritt 1 holen, Kabelloses Debugging einschalten und `adb connect` mit der neuen Verbinden-Adresse (koppeln nicht noch einmal). Dann:
 
-- **Ohne festen Signaturschlüssel** (so baut GitHub die App, solange keiner hinterlegt ist): erst `adb uninstall eu.e_ip.heypi`, dann Schritt 4 ganz. Der Fernseher vergisst dabei den Schlüssel und den ausgeblendeten Kalender.
-- **Mit festem Signaturschlüssel:** `adb install -r heypi-konsole-<Version>.apk` – alles bleibt.
+- **Ohne festen Signaturschlüssel** (so baut GitHub die App, solange keiner hinterlegt ist): erst `adb uninstall eu.e_ip.heypi`, dann Schritt 5 ganz. Der Fernseher vergisst dabei den Schlüssel und den ausgeblendeten Kalender.
+- **Mit festem Signaturschlüssel:** `adb install -r /tmp/heypi-konsole-<Version>.apk` – alles bleibt.
 
 ## Fester Signaturschlüssel (freiwillig)
 
@@ -97,6 +119,8 @@ Die Datei `heypi-konsole.p12` gut aufheben, sonst geht es später nur wieder mit
 |---|---|
 | „HeyPi ist nicht erreichbar“ | Ist der Pi an und per Kabel im Netz? Im WLAN-Notbetrieb hat er eine andere Adresse. Die App versucht es alle 30 Sekunden neu. |
 | „Auf dem Pi läuft eine HeyPi-Fassung ohne Konsole“ | `sudo heypi update` |
+| `adb connect …:5555` meldet „Connection refused“ | Android 14: kabellos koppeln (Schritt 3 und 4) |
+| `adb pair` meldet „Failed“ | Der Bildschirm mit dem Code war schon zu, oder ein Port war vertauscht: noch einmal „Gerät mit Kopplungscode koppeln“ |
 | „Kein Schlüssel …“ oder „Der Monitor-Schlüssel gilt nicht (mehr)“ | den `adb shell am start …`-Befehl aus `sudo heypi konsole` noch einmal (nach `sudo heypi neuer-schluessel monitor` immer) |
 | „Langes OK blendet nichts aus“ | `sudo heypi konsole ausblenden 'Name'` |
 | Eine Taste wirkt nicht, oder der Bildschirmschoner kommt trotzdem | Am echten Chromecast ist das noch nicht geprüft. Bitte melden, welche Taste was tut. |
