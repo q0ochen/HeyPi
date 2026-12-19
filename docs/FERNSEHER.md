@@ -87,21 +87,21 @@ Vom Laptop aus geht es genauso. Unter Windows: „SDK Platform-Tools“ von http
 
 ## Fire TV
 
-Ab Fassung 0.2.12 steht die App auch auf einem Fire TV Stick mit Fire OS in der App-Liste, etwa dem Fire TV Stick 4K Max der 2. Generation (Fire OS 8). Sticks mit Vega OS nehmen keine fremden Apps an. Am echten Stick ist das noch nicht ausprobiert.
+Ab Fassung 0.2.12 steht die App auch auf einem Fire TV Stick mit Fire OS in der App-Liste, etwa dem Fire TV Stick 4K Max der 2. Generation (Fire OS 8). Sticks mit Vega OS nehmen keine fremden Apps an. Ausprobiert an einem Fire TV Stick 4K Max im gekoppelten Heimnetz: vom Pi aus installiert, die Konsole läuft. Die Tasten sind dort noch nicht geprüft.
 
 Steht der Stick im anderen Heimnetz (Bamberg), kommt die Konsole über die Kopplung der beiden Fritzboxen. Ist die Kopplung weg, meldet die App „HeyPi ist nicht erreichbar“ und versucht es alle 30 Sekunden neu. Die Musikzeile zeigt, was am Pi läuft.
 
-1. Am Stick: Einstellungen → Mein Fire TV → Info → siebenmal OK auf den Gerätenamen (etwa „Fire TV Stick 4K Max“), bis die Entwickleroptionen frei sind. Dann Mein Fire TV → Entwickleroptionen → „ADB-Debugging“ einschalten. Die IP-Adresse steht unter Mein Fire TV → Info → Netzwerk.
+1. Am Stick: Einstellungen → Mein Fire TV → Info → siebenmal OK auf den Gerätenamen (etwa „Fire TV Stick 4K Max“), bis die Entwickleroptionen frei sind. Dann Mein Fire TV → Entwickleroptionen → „ADB-Debugging“ einschalten. Die IP-Adresse steht unter Mein Fire TV → Info → Netzwerk (am LAN-Adapter eine andere als im WLAN).
 2. Auf dem Pi (aus dem anderen Heimnetz per `ssh q0ochen@192.168.137.42`): die APK holen wie in Schritt 1, dann
 
    ```sh
    adb connect 192.168.178.XX:5555
    ```
 
-   Der Stick fragt, ob er USB-Debugging zulassen soll: „Immer von diesem Computer zulassen“ anhaken, dann OK. Koppeln mit Code braucht es beim Fire TV nicht.
+   Der Stick fragt, ob er USB-Debugging zulassen soll: „Immer von diesem Computer zulassen“ anhaken, dann OK. Bis dahin meldet `adb connect` „failed to authenticate“. Koppeln mit Code braucht es beim Fire TV nicht.
 3. Installieren und starten wie in Schritt 5, aufräumen wie in Schritt 6 (am Stick „ADB-Debugging“ aus).
 
-Kommt `adb connect` über die Kopplung nicht durch, geht es vom Laptop im selben Netz wie der Stick (siehe Ende von Schritt 6). Meldet die App „nicht erreichbar“, obwohl die Kopplung steht: in der Fritzbox dieses Netzes `hey.pi.e-ip.eu` bei den DNS-Rebind-Ausnahmen eintragen.
+`adb connect` kommt über die Kopplung durch. Klappt es einmal nicht, geht es vom Laptop im selben Netz wie der Stick (siehe Ende von Schritt 6). Meldet die App „nicht erreichbar“, obwohl die Kopplung steht: in der Fritzbox dieses Netzes `hey.pi.e-ip.eu` bei den DNS-Rebind-Ausnahmen eintragen.
 
 ## Neue Fassung der App
 
@@ -137,12 +137,13 @@ Die Datei `heypi-konsole.p12` gut aufheben, sonst geht es später nur wieder mit
 |---|---|
 | „HeyPi ist nicht erreichbar“ | Ist der Pi an und per Kabel im Netz? Im WLAN-Notbetrieb hat er eine andere Adresse. Die App versucht es alle 30 Sekunden neu. |
 | „Auf dem Pi läuft eine HeyPi-Fassung ohne Konsole“ | `sudo heypi update` |
-| `adb connect …:5555` meldet „Connection refused“ | Android 14: kabellos koppeln (Schritt 3 und 4) |
+| `adb connect …:5555` meldet „Connection refused“ | Chromecast mit Android 14: kabellos koppeln (Schritt 3 und 4). Fire TV: „ADB-Debugging“ ist noch nicht an – einschalten (oder aus und wieder ein), dann noch einmal |
+| `adb connect` meldet „failed to authenticate“ | Am Fernseher „USB-Debugging zulassen?“ bestätigen. Keine Abfrage zu sehen: `adb disconnect`, dann `adb connect …` noch einmal und dabei auf den Bildschirm schauen |
 | HeyPi fehlt in der App-Liste des Fire TV | Fassung vor 0.2.12 ohne Starteintrag für Fire TV: `adb uninstall eu.e_ip.heypi`, dann die neue Fassung installieren |
 | `adb pair` meldet „Failed“ | Der Bildschirm mit dem Code war schon zu, oder ein Port war vertauscht: noch einmal „Gerät mit Kopplungscode koppeln“ |
 | „Kein Schlüssel …“ oder „Der Monitor-Schlüssel gilt nicht (mehr)“ | den `adb shell am start …`-Befehl aus `sudo heypi konsole` noch einmal (nach `sudo heypi neuer-schluessel monitor` immer) |
 | „Langes OK blendet nichts aus“ | `sudo heypi konsole ausblenden 'Name'` |
-| Eine Taste wirkt nicht, oder der Bildschirmschoner kommt trotzdem | Am echten Chromecast ist das noch nicht geprüft. Bitte melden, welche Taste was tut. |
+| Eine Taste wirkt nicht, oder der Bildschirmschoner kommt trotzdem | Am echten Chromecast und Fire TV ist das noch nicht geprüft. Bitte melden, welche Taste was tut. |
 
 ## Gut zu wissen
 
