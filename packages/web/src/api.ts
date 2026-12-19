@@ -16,6 +16,8 @@ export type RepeatMode = "off" | "one" | "all";
 /** Antwort von `GET /api/status`. */
 export interface StatusResponse {
   readonly version: string;
+  /** Adresse der Statusseite, von der die Statuszeile kommt; `null`: keine. Erst ab 0.2.11. */
+  readonly statusseite?: string | null;
   readonly musik: {
     readonly erreichbar: boolean;
     readonly zustand: PlaybackState;
@@ -72,6 +74,8 @@ export interface HeyPiApi {
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 const OFFLINE = "HeyPi ist gerade nicht erreichbar. Bist du im Heimnetz oder im VPN?";
+/** Ohne VPN läuft eine Anfrage an den Pi ins Leere, und der Browser wartet sonst bis zu einer Minute, bevor er das sagt. */
+const STATUS_TIMEOUT_MS = 10_000;
 
 /** Wert des Headers „Authorization“ – so schickt ihn die Web-App, und so gehört er in den Siri-Kurzbefehl. */
 export function authorizationValue(token: string): string {
@@ -105,7 +109,11 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kandidaten: candidates }),
       }),
-    status: (options) => request<StatusResponse>(options?.volume === false ? "/api/status?lautstaerke=nein" : "/api/status", { method: "GET" }),
+    status: (options) =>
+      request<StatusResponse>(options?.volume === false ? "/api/status?lautstaerke=nein" : "/api/status", {
+        method: "GET",
+        signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+      }),
     calendar: (from, to, options) =>
       request<CalendarResponse>(
         `/api/kalender?von=${encodeURIComponent(from)}&bis=${encodeURIComponent(to)}${options?.fresh === true ? "&neu=ja" : ""}`,

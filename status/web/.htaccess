@@ -1,0 +1,6 @@
+# Statusmonitor für den 1337-Pi: eine öffentliche Zeile, alles andere bleibt zu.
+Options -Indexes
+DirectoryIndex index.php
+<FilesMatch "^(\.|kern\.php$)">
+  Require all denied
+</FilesMatch>

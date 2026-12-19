@@ -10,6 +10,7 @@ export interface KeyValueStore {
 const TOKEN_KEY = "heypi.zugang";
 const SPEAK_KEY = "heypi.vorlesen";
 const HISTORY_KEY = "heypi.verlauf";
+const STATUS_PAGE_KEY = "heypi.statusseite";
 
 /** localStorage kann fehlen oder gesperrt sein (privates Surfen); dann gilt nur die laufende Sitzung. */
 export function browserStore(): KeyValueStore | null {
@@ -62,6 +63,7 @@ export class Settings {
   private memoryToken: string | null = null;
   private memorySpeak = true;
   private memoryHistory: readonly string[] = [];
+  private memoryStatusPage: string | null = null;
 
   constructor(private readonly store: KeyValueStore | null) {}
 
@@ -96,6 +98,25 @@ export class Settings {
     this.memorySpeak = value;
     try {
       this.store?.setItem(SPEAK_KEY, value ? "ja" : "nein");
+    } catch {
+      // nur für diese Sitzung
+    }
+  }
+
+  /** Adresse der Statusseite. Der Pi nennt sie; gemerkt, damit die Statuszeile auch ohne ihn kommt. */
+  get statusPage(): string | null {
+    try {
+      return this.store?.getItem(STATUS_PAGE_KEY) ?? this.memoryStatusPage;
+    } catch {
+      return this.memoryStatusPage;
+    }
+  }
+
+  set statusPage(value: string | null) {
+    this.memoryStatusPage = value;
+    try {
+      if (value === null) this.store?.removeItem(STATUS_PAGE_KEY);
+      else this.store?.setItem(STATUS_PAGE_KEY, value);
     } catch {
       // nur für diese Sitzung
     }

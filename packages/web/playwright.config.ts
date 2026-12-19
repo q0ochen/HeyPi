@@ -5,6 +5,8 @@ import { defineConfig } from "@playwright/test";
 export const E2E_PORT = 8931;
 export const E2E_TOKEN = "e2e-zugang-0123456789";
 export const E2E_MONITOR_TOKEN = "e2e-monitor-0123456789";
+/** Attrappe der Statusseite (e2e/statusseite.mjs): liefert die Statuszeile und lässt sich im Test umstellen. */
+export const E2E_STATUS_PORT = 8932;
 /** Vermerk für „Pi neu starten“: Der Test sieht nach, ob der Server ihn anlegt (auf dem Pi startet dann systemd neu). */
 // Fester Name: Die Tests laufen in einem anderen Prozess als der Server, der diese Datei auch liest.
 export const E2E_REBOOT_FILE = join(tmpdir(), `heypi-e2e-neustart-${E2E_PORT}`);
@@ -23,24 +25,35 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${E2E_PORT}`,
     channel: "chrome",
     locale: "de-DE",
+    // page.route sieht sonst nicht alles; nur die Tests in offline.spec.ts lassen den Service Worker zu.
+    serviceWorkers: "block",
   },
-  webServer: {
-    command: "node ../server/dist/heypi-server.mjs",
-    url: `http://127.0.0.1:${E2E_PORT}/api/gesund`,
-    reuseExistingServer: false,
-    env: {
-      HEYPI_TOKEN: E2E_TOKEN,
-      HEYPI_PORT: String(E2E_PORT),
-      HEYPI_MONITOR_TOKEN: E2E_MONITOR_TOKEN,
-      HEYPI_FAKE_MUSIC: "1",
-      HEYPI_FAKE_KALENDER: "1",
-      // Eigene Farbe wie aus Google Kalender (hell → dunkle Schrift); „Florian“ behält die Farbe nach der Reihenfolge.
-      HEYPI_KALENDER_FARBEN: "schule=#FAD165; Gibt es nicht=#000000",
-      HEYPI_WEB_DIR: "dist",
-      HEYPI_LOG_LEVEL: "warn",
-      HEYPI_NEUSTART_DATEI: E2E_REBOOT_FILE,
-      // Langes OK an der Konsole blendet diesen Kalender aus und wieder ein.
-      HEYPI_KONSOLE_AUSBLENDEN: "schule",
+  webServer: [
+    {
+      command: "node e2e/statusseite.mjs",
+      url: `http://127.0.0.1:${E2E_STATUS_PORT}/?json`,
+      reuseExistingServer: false,
+      env: { PORT: String(E2E_STATUS_PORT) },
     },
-  },
+    {
+      command: "node ../server/dist/heypi-server.mjs",
+      url: `http://127.0.0.1:${E2E_PORT}/api/gesund`,
+      reuseExistingServer: false,
+      env: {
+        HEYPI_TOKEN: E2E_TOKEN,
+        HEYPI_PORT: String(E2E_PORT),
+        HEYPI_MONITOR_TOKEN: E2E_MONITOR_TOKEN,
+        HEYPI_FAKE_MUSIC: "1",
+        HEYPI_FAKE_KALENDER: "1",
+        // Eigene Farbe wie aus Google Kalender (hell → dunkle Schrift); „Florian“ behält die Farbe nach der Reihenfolge.
+        HEYPI_KALENDER_FARBEN: "schule=#FAD165; Gibt es nicht=#000000",
+        HEYPI_WEB_DIR: "dist",
+        HEYPI_LOG_LEVEL: "warn",
+        HEYPI_NEUSTART_DATEI: E2E_REBOOT_FILE,
+        // Langes OK an der Konsole blendet diesen Kalender aus und wieder ein.
+        HEYPI_KONSOLE_AUSBLENDEN: "schule",
+        HEYPI_STATUSSEITE: `http://127.0.0.1:${E2E_STATUS_PORT}/`,
+      },
+    },
+  ],
 });

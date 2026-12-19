@@ -24,7 +24,14 @@ jobs:
         run: npm ci
 
       - name: Shell-Skripte prüfen (shellcheck)
-        run: shellcheck -s bash deploy/install.sh deploy/heypi deploy/heypi-kiosk packages/web/scripts/icons.sh packages/web/scripts/schrift.sh tv/build.sh tv/grafik/erzeugen.sh
+        run: shellcheck -s bash deploy/install.sh deploy/heypi deploy/heypi-kiosk packages/web/scripts/icons.sh packages/web/scripts/schrift.sh tv/build.sh tv/grafik/erzeugen.sh status/einrichten.sh status/packen.sh
+
+      - name: Statusmonitor prüfen (PHP, Python, fertiges Skript)
+        run: |
+          php status/test/kern.test.php
+          python3 status/test/test_statusmelder.py
+          bash status/packen.sh
+          shellcheck -s bash release/statusmonitor-einrichten.sh
 
       # Google Chrome ist auf den GitHub-Rechnern installiert; Playwright nutzt ihn direkt.
       - name: npm run check

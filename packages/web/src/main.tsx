@@ -14,6 +14,9 @@ if (fromHash !== null) {
   history.replaceState(null, "", `${location.pathname}${location.search}`);
 }
 
+// Merkt sich die Oberfläche (public/sw.js): HeyPi geht dann auch auf, wenn der Pi weg ist, und zeigt die Statuszeile.
+if (import.meta.env.PROD && "serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+
 const root = document.getElementById("app");
 if (root !== null) {
   root.replaceChildren();

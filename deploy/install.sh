@@ -367,6 +367,17 @@ EOF
     printf '# Lautstärke des ganzen Pi über den Helfer heypi-lautstaerke (leer: Lautstärke in Music Assistant)\nHEYPI_LAUTSTAERKE_SOCKET=%s\n' "$VOLUME_SOCKET" >> "$ENV_FILE"
     ok "Lautstärke läuft über den Pi"
   fi
+  # Seit 0.2.11: Statuszeile in der Web-App. Zu hey.pi.e-ip.eu gehört status.pi.e-ip.eu; gibt es die Seite (noch) nicht, sieht
+  # das nächste Update wieder nach. Eine leere Einstellung („sudo heypi statusseite aus“) bleibt leer.
+  if ! grep -q '^HEYPI_STATUSSEITE=' "$ENV_FILE" && [[ $SERVER_NAME == hey.?* ]]; then
+    local status_page="https://status.${SERVER_NAME#hey.}/"
+    if curl -fsS --max-time 10 "$status_page?json" 2> /dev/null | grep -q '"stufe"'; then
+      printf '# Statusseite des Pi: ihre Zeile steht in der Web-App (leer: keine Statuszeile)\nHEYPI_STATUSSEITE=%s\n' "$status_page" >> "$ENV_FILE"
+      ok "Statuszeile in der Web-App: $status_page"
+    else
+      info "Keine Statusseite unter $status_page – später eintragen: sudo heypi statusseite $status_page"
+    fi
+  fi
   chown root:heypi "$ENV_FILE"
   chmod 0640 "$ENV_FILE"
 }

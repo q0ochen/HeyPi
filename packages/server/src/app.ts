@@ -30,6 +30,8 @@ export interface AppOptions {
   readonly reboot?: RebootPort;
   /** Kalender (Namen), die langes OK an der Konsole am Fernseher aus- und einblendet. */
   readonly consoleHide?: readonly string[];
+  /** Adresse der Statusseite, deren Zeile die Web-App zeigt (mit Schrägstrich am Ende). */
+  readonly statusPage?: string | null;
   /** Ordner mit der gebauten Web-App; ohne `index.html` darin gibt es nur die Schnittstelle. */
   readonly webDir?: string | null;
   readonly logger?: FastifyServerOptions["logger"];
@@ -44,6 +46,8 @@ export interface ConsoleSettings {
 
 export interface StatusResult {
   readonly version: string;
+  /** Statusseite des Pi; die Web-App holt sich die Zeile dort selbst, auch wenn der Pi weg ist. `null`: keine. */
+  readonly statusseite: string | null;
   readonly musik: {
     readonly erreichbar: boolean;
     readonly zustand: PlaybackState;
@@ -101,18 +105,20 @@ const calendarSchema = {
   },
 } as const;
 
-/** Nur eigene Dateien, keine fremden Quellen, nicht einbettbar. */
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "connect-src 'self'",
-  "img-src 'self' data:",
-  "style-src 'self'",
-  "script-src 'self'",
-  "manifest-src 'self'",
-  "base-uri 'none'",
-  "form-action 'none'",
-  "frame-ancestors 'none'",
-].join("; ");
+/** Nur eigene Dateien, keine fremden Quellen, nicht einbettbar; einzige Ausnahme ist die eigene Statusseite. */
+function contentSecurityPolicy(statusPage: string | null): string {
+  return [
+    "default-src 'self'",
+    `connect-src 'self'${statusPage === null ? "" : ` ${new URL(statusPage).origin}`}`,
+    "img-src 'self' data:",
+    "style-src 'self'",
+    "script-src 'self'",
+    "manifest-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
 
 function digest(value: string): Buffer {
   return createHash("sha256").update(value, "utf8").digest();
@@ -141,13 +147,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const expectedMonitorToken = monitorToken === null ? null : digest(monitorToken);
   const music = options.music;
   const calendar = options.calendar ?? new NoCalendar("Europe/Berlin");
+  const statusPage = options.statusPage ?? null;
+  const securityPolicy = contentSecurityPolicy(statusPage);
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("Referrer-Policy", "no-referrer");
     const type = String(reply.getHeader("content-type") ?? "");
     if (type.startsWith("text/html")) {
-      reply.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+      reply.header("Content-Security-Policy", securityPolicy);
       reply.header("Cache-Control", "no-cache");
     }
     return payload;
@@ -233,6 +241,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const artists = status.nowPlaying === null ? "" : listArtists(status.nowPlaying.artists);
         return {
           version,
+          statusseite: statusPage,
           musik: {
             erreichbar: true,
             zustand: status.state,
@@ -250,6 +259,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         request.log.debug({ err: error }, "Status der Musikquelle nicht abrufbar");
         return {
           version,
+          statusseite: statusPage,
           musik: {
             erreichbar: false,
             zustand: "unknown",

@@ -108,6 +108,7 @@ describe("Schnittstelle", () => {
     const response = await server.inject({ method: "GET", url: "/api/status", headers: auth });
     expect(response.json()).toEqual({
       version: "9.9.9",
+      statusseite: null,
       musik: {
         erreichbar: true,
         zustand: "playing",
@@ -158,6 +159,7 @@ describe("Schnittstelle", () => {
     const response = await server.inject({ method: "GET", url: "/api/status", headers: auth });
     expect(response.json()).toEqual({
       version: "9.9.9",
+      statusseite: null,
       musik: {
         erreichbar: false,
         zustand: "unknown",

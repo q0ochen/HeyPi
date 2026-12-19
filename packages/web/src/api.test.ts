@@ -40,6 +40,15 @@ describe("Schnittstelle zum Pi", () => {
     expect((error as ApiError).message).toBe("HeyPi ist gerade nicht erreichbar. Bist du im Heimnetz oder im VPN?");
   });
 
+  it("wartet beim Status nicht endlos (ohne VPN käme nie eine Antwort)", async () => {
+    let signal: AbortSignal | null | undefined;
+    await createApi("x", async (_url, init) => {
+      signal = init.signal;
+      return new Response("{}");
+    }).status();
+    expect(signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("behandelt eine Antwort ohne JSON wie Nichterreichbarkeit", async () => {
     await expect(createApi("x", respond(200, "<html>Fritzbox</html>")).status()).rejects.toMatchObject({ status: 200 });
   });

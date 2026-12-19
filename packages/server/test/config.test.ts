@@ -25,7 +25,19 @@ describe("Einstellungen", () => {
       fakeCalendar: false,
       volumeSocket: null,
       rebootFile: null,
+      statusPage: null,
     });
+  });
+
+  it("nimmt als Statusseite nur eine https-Adresse (http nur auf demselben Rechner)", () => {
+    const page = (value: string) => loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_STATUSSEITE: value }).statusPage;
+    expect(page(" https://status.pi.e-ip.eu ")).toBe("https://status.pi.e-ip.eu/");
+    expect(page("https://example.org/pi/status/")).toBe("https://example.org/pi/status/");
+    expect(page("http://127.0.0.1:8934/")).toBe("http://127.0.0.1:8934/");
+    expect(page("")).toBeNull();
+    for (const bad of ["http://status.pi.e-ip.eu/", "status.pi.e-ip.eu", "javascript:alert(1)", "https://status.pi.e-ip.eu/?json", "https://a:b@example.org/"]) {
+      expect(() => page(bad), bad).toThrow("HEYPI_STATUSSEITE");
+    }
   });
 
   it("nimmt die Lautstärke des Pi über den Helfer", () => {

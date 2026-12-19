@@ -1,0 +1,14 @@
+# Benutzerdienst (~/.config/systemd/user/), ohne sudo; startet mit dem Pi, weil für den Benutzer „linger“ an ist.
+[Unit]
+Description=Statusmelder: sagt der Statusseite, wie es dem Pi geht
+
+[Service]
+ExecStart=%h/.local/bin/statusmelder dienst
+Restart=always
+RestartSec=30
+Nice=10
+MemoryMax=100M
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

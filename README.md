@@ -4,6 +4,8 @@ Sprachsteuerung für den Raspberry Pi: „Hey Pi, spiel Musik von Norah Jones“
 
 Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche. Dieselbe Woche gibt es als sparsame **Text-Ansicht** fürs Terminal, auch per SSH (`heypi-monitor text`), und als **Konsole für den Fernseher** (`/konsole`): eine kleine App für den Chromecast mit Google TV zeigt sie im Vollbild, bedient mit der Fernbedienung – [docs/FERNSEHER.md](docs/FERNSEHER.md).
 
+Im Kopf der Web-App steht in einer Zeile, **wie es dem Pi geht**: grün, orange oder rot. Sie kommt von einer eigenen kleinen Statusseite außerhalb des Heimnetzes (auch als RSS-Feed) und erscheint deshalb auch dann, wenn der Pi weg ist – [status/README.md](status/README.md).
+
 „Lauter“, „leiser“ und „Lautstärke 30 Prozent“ regeln die **Lautstärke des ganzen Pi** (dieselbe wie der Lautsprecher-Regler auf dem Desktop); Music Assistant spielt immer mit 100 %.
 
 > Stand: Version 0.2 – Musik per Text und Sprache, Web-App, Monitor mit Wochenkalender, Konsole für den Fernseher, Einrichtungsskript für den Pi. Getestet gegen Music Assistant 2.10.15 mit squeezelite.
@@ -43,6 +45,8 @@ Terminal (heypi-monitor text) ──── http://127.0.0.1 ─┤
 Chromecast, TV-App (/konsole) ──── HTTPS über nginx ─┤
                                                     ├──► Google Kalender (Privatadresse im iCal-Format)
                                                     └──► heypi-lautstaerke (als Desktop-Benutzer) ─► PipeWire (Lautstärke des Pi)
+
+statusmelder auf dem Pi ── alle 2 Minuten ──► Statusseite beim Webhoster ──► Statuszeile in der Web-App, RSS
 ```
 
 | Paket | Inhalt |
@@ -50,6 +54,7 @@ Chromecast, TV-App (/konsole) ──── HTTPS über nginx ─┤
 | `packages/core` | Satzmuster, unscharfer Abgleich, Antwortsätze, Kalendertage und Zeitzonen, der Zeichner der Text-Ansicht (`src/textview/`) – ohne Ein- und Ausgabe |
 | `packages/server` | Schnittstelle (Fastify), Adapter für Music Assistant und iCal-Kalender (ical.js), Attrappen; dazu der Lautstärke-Helfer und die Text-Ansicht fürs Terminal (`src/terminal/`) als eigene kleine Programme |
 | `packages/web` | Web-App und Monitor-Seite (Vite + Preact), Konsole für den Fernseher (`src/konsole/`, ohne Preact) |
+| `status` | Statusmonitor: Statusseite (PHP, beim Webhoster), Melder auf dem Pi (Python) und Einrichtungsskript |
 | `tv` | TV-App „HeyPi“ für Android TV / Google TV: eine Activity mit WebView, gebaut ohne Gradle (`tv/build.sh`) |
 
 ## Schnittstelle
@@ -67,7 +72,7 @@ Content-Type: application/json
 { "verstanden": true, "aktion": "play", "antwort": "Ich spiele Musik von Norah Jones.", "erkannt": "Spiel Musik von Norah Jones", "gespielt": { "art": "artist", "name": "Norah Jones", "kuenstler": [] } }
 ```
 
-Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrscheinlichste zuerst). `GET /api/status` meldet Musik, Lautstärke, Wiederholen, Zufall, endlos, ob das laufende Lied ein Favorit ist (`favorit`) und ob Music Assistant erreichbar ist.
+Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrscheinlichste zuerst). `GET /api/status` meldet Musik, Lautstärke, Wiederholen, Zufall, endlos, ob das laufende Lied ein Favorit ist (`favorit`), ob Music Assistant erreichbar ist und welche Statusseite eingetragen ist (`statusseite`).
 
 `GET /api/kalender?von=2026-12-07&bis=2026-12-13` liefert die Termine der Tage (höchstens sechs Wochen, `bis` einschließlich): Wiederholungen aufgeklappt, abgesagte Termine weggelassen, eigene Absagen als `"abgesagt": true`, doppelte Termine aus mehreren Kalendern nur einmal.
 
@@ -98,6 +103,7 @@ Der Server liest seine Einstellungen aus der Umgebung (auf dem Pi aus `/etc/heyp
 | `HEYPI_KALENDER_ICH` | aus der Kalender-Adresse | eigene E-Mail-Adressen, um eigene Absagen zu erkennen |
 | `HEYPI_KALENDER_MINUTEN` | `10` | so lange gilt ein Abruf der Kalender |
 | `HEYPI_ZEITZONE` | `Europe/Berlin` | Tagesgrenzen und Zeiten ohne Zone |
+| `HEYPI_STATUSSEITE` | – | Adresse der Statusseite (https), deren Zeile die Web-App zeigt (setzt `sudo heypi statusseite`); leer: keine Statuszeile |
 | `HEYPI_KONSOLE_AUSBLENDEN` | – | Kalender (Namen wie in Google Kalender, mehrere durch `;`), die langes OK an der Konsole aus- und einblendet (setzt `sudo heypi konsole ausblenden`) |
 
 ## Entwickeln

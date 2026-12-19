@@ -138,6 +138,14 @@ Dieselbe Woche groß auf dem Fernseher, bedient mit der Fernbedienung des Chrome
 
 „Lauter“, „leiser“ und „Lautstärke 30 Prozent“ regeln die Lautstärke des ganzen Pi – dieselbe, die der Lautsprecher-Regler auf dem Desktop zeigt. Music Assistant spielt immer mit 100 %; HeyPi stellt das beim Abspielen und Weiterspielen sicher. Dafür richtet `install.sh` den kleinen Helfer `heypi-lautstaerke` ein: Er läuft als `q0ochen` (nur der kommt an PipeWire) und kann nur die Lautstärke lesen und setzen. `sudo heypi status` zeigt sie; `sudo heypi lautstaerke 30` setzt sie direkt über den Helfer und sagt, wie lange das gedauert hat.
 
+## 10. Statuszeile (ab 0.2.11)
+
+Unter der Lautstärke steht in der Web-App, wie es dem Pi geht: „Pi: Alles in Ordnung“ in Grün, sonst in Orange mit dem Grund oder in Rot, wenn er sich nicht mehr meldet. Antippen öffnet die Statusseite. Einrichtung und Grenzwerte: [status/README.md](../status/README.md).
+
+- `sudo heypi update` trägt `https://status.pi.e-ip.eu` von selbst ein, sobald es die Seite gibt. `sudo heypi statusseite` zeigt, was eingetragen ist und was die Seite gerade sagt, `sudo heypi statusseite aus` schaltet die Zeile ab.
+- Damit auch Rot zu sehen ist, merkt sich das Gerät die Oberfläche von HeyPi beim ersten Öffnen. Danach geht die Web-App auch auf, wenn der Pi aus ist oder das VPN fehlt. Solange der Pi antwortet, gilt immer seine Fassung.
+- HeyPi nicht erreichbar, aber die Zeile grün: Dem Pi geht es gut, nur dieses Gerät kommt nicht hin. Dann fehlt das Heimnetz oder das VPN.
+
 ## Im Betrieb
 
 | Befehl | Wofür |
@@ -158,6 +166,7 @@ Dieselbe Woche groß auf dem Fernseher, bedient mit der Fernbedienung des Chrome
 | `heypi-monitor text` | die Woche als Text im Terminal (auch per `ssh -t`); `--einmal` gibt sie nur aus |
 | `sudo heypi konsole` | Link und `adb`-Befehl für die Konsole am Fernseher ([FERNSEHER.md](FERNSEHER.md)) |
 | `sudo heypi konsole ausblenden ['Name; …'\|aus]` | welchen Kalender langes OK an der Konsole aus- und einblendet |
+| `sudo heypi statusseite [ADRESSE\|aus]` | Statuszeile der Web-App: Statusseite zeigen, setzen oder abschalten |
 | `sudo heypi lautstaerke [N]` | Lautstärke des Pi zeigen oder auf N % setzen, mit Dauer |
 | `sudo systemctl restart heypi-lautstaerke` | Lautstärke-Helfer neu starten (macht auch `heypi neustart`) |
 

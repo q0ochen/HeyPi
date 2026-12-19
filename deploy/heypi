@@ -11,6 +11,7 @@
 #   sudo heypi monitor an|aus    Monitor einrichten oder austragen – öffnen mit heypi-monitor (als Text: heypi-monitor text)
 #   sudo heypi konsole           Link und adb-Befehl für die Konsole am Fernseher (TV-App) zeigen
 #   sudo heypi konsole ausblenden ['Name; …'|aus]  Kalender, die langes OK an der Konsole aus- und einblendet
+#   sudo heypi statusseite [ADRESSE|aus]  Statuszeile der Web-App: Adresse der Statusseite zeigen, setzen oder abschalten
 #   sudo heypi lautstaerke [N]   Lautstärke des Pi zeigen oder auf N % setzen (mit Dauer, zum Prüfen)
 #   sudo heypi ma-schluessel     HeyPi bei Music Assistant anmelden (fragt Benutzername und Passwort)
 #   sudo heypi smart-fades-aus   die rechenhungrigen KI-Überblendungen von Music Assistant abschalten
@@ -320,6 +321,47 @@ cmd_konsole() {
     "") console_link_lines ;;
     ausblenden) console_hide "${2-}" ;;
     *) fail "sudo heypi konsole [ausblenden ['Name; …'|aus]]" ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Statusseite
+
+# Was die Statusseite gerade sagt („gruen: Alles in Ordnung“); leer, wenn dort keine antwortet.
+status_page_line() {
+  local body
+  body="$(curl -fsS --proto '=https' --max-time 15 "$1?json" 2> /dev/null || true)"
+  [[ -n $body ]] || return 0
+  json_get stufe <<< "$body" 2> /dev/null && printf ': ' && json_get text <<< "$body" 2> /dev/null || true
+}
+
+cmd_statusseite() {
+  need_root statusseite
+  local value=${1-} line
+  case "$value" in
+    "")
+      value="$(env_get HEYPI_STATUSSEITE)"
+      if [[ -z $value ]]; then
+        info "Keine Statusseite eingetragen. So geht es: sudo heypi statusseite https://status.pi.e-ip.eu"
+        return
+      fi
+      line="$(status_page_line "$value")"
+      [[ -n $line ]] && ok "$value sagt „$line“" || bad "$value antwortet nicht als Statusseite"
+      ;;
+    aus)
+      env_set HEYPI_STATUSSEITE ""
+      systemctl restart heypi.service
+      ok "Die Web-App zeigt keine Statuszeile mehr"
+      ;;
+    *)
+      [[ $value =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] || fail "Das ist keine https-Adresse: $value"
+      value="${value%/}/"
+      line="$(status_page_line "$value")"
+      [[ -n $line ]] || fail "$value antwortet nicht als Statusseite (Einrichtung: status/README.md im Repo)"
+      env_set HEYPI_STATUSSEITE "$value"
+      systemctl restart heypi.service
+      ok "Gespeichert, die Seite sagt gerade „$line“. Die Web-App zeigt die Zeile nach dem nächsten Laden"
+      ;;
   esac
 }
 
@@ -1006,6 +1048,7 @@ case "${1:-hilfe}" in
     shift
     cmd_konsole "$@"
     ;;
+  statusseite) cmd_statusseite "${2:-}" ;;
   lautstaerke) cmd_lautstaerke "${2:-}" ;;
   ma-schluessel) cmd_ma_schluessel ;;
   smart-fades-aus) cmd_smart_fades_aus ;;

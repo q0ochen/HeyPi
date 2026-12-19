@@ -52,12 +52,23 @@ describe("Einstellungen im Browser", () => {
     expect(new Settings(store).history).toEqual([]);
   });
 
+  it("merkt sich die Statusseite, damit die Zeile auch ohne den Pi kommt", () => {
+    const store = memoryStore();
+    expect(new Settings(store).statusPage).toBeNull();
+    new Settings(store).statusPage = "https://status.pi.e-ip.eu/";
+    expect(new Settings(store).statusPage).toBe("https://status.pi.e-ip.eu/");
+    new Settings(store).statusPage = null;
+    expect(store.data.size).toBe(0);
+  });
+
   it("kommt ohne nutzbaren Speicher aus", () => {
     for (const store of [null, brokenStore]) {
       const settings = new Settings(store);
       settings.token = "0123456789abcdef";
       settings.speak = false;
       settings.history = ["Pause"];
+      settings.statusPage = "https://status.pi.e-ip.eu/";
+      expect(settings.statusPage).toBe("https://status.pi.e-ip.eu/");
       expect(settings.token).toBe("0123456789abcdef");
       expect(settings.speak).toBe(false);
       expect(settings.history).toEqual(["Pause"]);

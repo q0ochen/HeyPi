@@ -38,6 +38,8 @@ export interface Config {
   readonly rebootFile: string | null;
   /** HEYPI_KONSOLE_AUSBLENDEN: Kalender (Namen), die langes OK an der Konsole am Fernseher aus- und wieder einblendet. */
   readonly consoleHide: readonly string[];
+  /** HEYPI_STATUSSEITE: Adresse der Statusseite (Ordner status/) mit Schrägstrich am Ende; `null`: keine Statuszeile. */
+  readonly statusPage: string | null;
 }
 
 export class ConfigError extends Error {
@@ -77,6 +79,18 @@ function consoleHide(value: string | undefined): string[] {
   }
   if (names.length > MAX_CONSOLE_HIDE) throw new ConfigError(`HEYPI_KONSOLE_AUSBLENDEN: höchstens ${MAX_CONSOLE_HIDE} Kalender.`);
   return names;
+}
+
+/** Nur https, damit niemand unterwegs die Zeile fälscht; http nur auf demselben Rechner (Tests, Entwicklung). */
+function statusPage(value: string | undefined): string | null {
+  const address = text(value);
+  if (address === null) return null;
+  const url = URL.canParse(address) ? new URL(address) : null;
+  const local = url?.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+  if (url === null || (url.protocol !== "https:" && !local) || url.search !== "" || url.hash !== "" || url.username !== "") {
+    throw new ConfigError(`HEYPI_STATUSSEITE ist keine https-Adresse: ${address}`);
+  }
+  return url.href.endsWith("/") ? url.href : `${url.href}/`;
 }
 
 /** Die Adressen sind Geheimnisse: Fehlermeldungen nennen nur ihre Nummer. */
@@ -154,5 +168,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
     volumeSocket,
     rebootFile,
     consoleHide: consoleHide(env.HEYPI_KONSOLE_AUSBLENDEN),
+    statusPage: statusPage(env.HEYPI_STATUSSEITE),
   };
 }

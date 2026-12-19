@@ -4,6 +4,7 @@ import { ApiError, authorizationValue, createApi, describeMusic, UnauthorizedErr
 import { controls, type Control } from "./controls";
 import { AT_DRAFT, newer, older, remember, type Recall } from "./history";
 import { ControlIcon, StarIcon } from "./icons";
+import { describePi, loadPiReport, type PiReport } from "./pistatus";
 import { copyText } from "./platform/clipboard";
 import type { SpeechRecognizer } from "./platform/recognition";
 import type { Speaker } from "./platform/speech";
@@ -56,6 +57,8 @@ function hasFinePointer(): boolean {
 }
 
 const STATUS_INTERVAL_MS = 5_000;
+/** Der Pi meldet sich alle 2 Minuten bei der Statusseite; öfter nachzusehen brächte nichts. */
+const PI_INTERVAL_MS = 60_000;
 const MAX_ENTRIES = 6;
 const MIN_TOKEN_LENGTH = 16;
 const COPIED_NOTE_MS = 8_000;
@@ -77,6 +80,11 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   /** Die Steuerleiste; Pause/Weiter, Wiederholen und Zufall richten sich nach dem Status. */
   const [controlRow, setControlRow] = useState<readonly Control[]>(() => controls(null));
   const [version, setVersion] = useState<string | null>(null);
+  /** Statusseite des Pi (`null`: keine, dann gibt es keine Statuszeile) und was sie zuletzt gesagt hat. */
+  const [statusPage, setStatusPage] = useState<string | null>(settings.statusPage);
+  const [piReport, setPiReport] = useState<PiReport | null | undefined>(undefined);
+  /** Erreicht dieses Gerät den Pi gerade selbst? */
+  const [reachable, setReachable] = useState<boolean | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -119,15 +127,41 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       setMusic(describeMusic(status));
       setControlRow(controls(status));
       setVersion(status.version);
+      setReachable(true);
+      // Ältere Fassungen von HeyPi nennen keine Statusseite.
+      settings.statusPage = status.statusseite ?? null;
+      setStatusPage(status.statusseite ?? null);
     } catch (error) {
       if (error instanceof UnauthorizedError) {
         logout(error.message);
       } else {
+        // Auch eine Fehlermeldung (etwa 502 von nginx) kommt vom Pi; keine Antwort oder eine fremde Seite nicht.
+        setReachable(error instanceof ApiError && error.status >= 400);
         setMusic(messageLines(error instanceof ApiError ? error.message : "Status unbekannt."));
         setControlRow(controls(null));
       }
     }
-  }, [api, logout]);
+  }, [api, logout, settings]);
+
+  // Die Statuszeile: gleich, dann jede Minute – und sofort, wenn der Pi auftaucht oder verschwindet.
+  useEffect(() => {
+    if (token === null || statusPage === null) return undefined;
+    let current = true;
+    const load = async () => {
+      if (document.visibilityState !== "visible") return;
+      const report = await loadPiReport(statusPage);
+      if (current) setPiReport(report);
+    };
+    void load();
+    const timer = setInterval(() => void load(), PI_INTERVAL_MS);
+    const whenVisible = () => void load();
+    document.addEventListener("visibilitychange", whenVisible);
+    return () => {
+      current = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", whenVisible);
+    };
+  }, [token, statusPage, reachable]);
 
   useEffect(() => {
     if (api === null) return;
@@ -386,6 +420,9 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   }
 
   const [latest, ...earlier] = entries;
+  const pi = statusPage === null ? null : describePi(piReport, reachable);
+  // Ist der Pi weg, wäre die Frage nach Heimnetz und VPN eine falsche Fährte.
+  const lead = reachable === false && pi?.level === "rot" ? "HeyPi ist gerade nicht erreichbar." : music.lead;
   const hint = listening ? "Ich höre zu …" : busy ? "Einen Moment …" : recognizer !== null ? "Tippen und sprechen" : "Tippe unten deinen Wunsch ein";
 
   return (
@@ -394,10 +431,10 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
         <h1>HeyPi</h1>
         <p class="now" aria-live="polite">
           {music.title === null ? (
-            <span class="message">{music.lead}</span>
+            <span class="message">{lead}</span>
           ) : (
             <>
-              <span class="lead">{music.lead}</span>
+              <span class="lead">{lead}</span>
               {music.station ? (
                 <button type="button" class="link title" title="Sender aus diesem Lied erstellen" disabled={busy} onClick={onStation}>
                   {music.title}
@@ -421,6 +458,13 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
           )}
         </p>
         <p class="volume">{music.volume}</p>
+        {pi !== null && statusPage !== null && (
+          <p class="pi">
+            <a class={pi.level} href={statusPage} target="_blank" rel="noopener noreferrer" title={`Pi: ${pi.text}`}>
+              Pi: {pi.text}
+            </a>
+          </p>
+        )}
       </header>
 
       <section class="talk">

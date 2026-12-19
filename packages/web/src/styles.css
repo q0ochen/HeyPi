@@ -9,6 +9,9 @@
   --mic: #3730a3;
   --listening: #c2410c;
   --warn: #9a3412;
+  --gruen: #15803d;
+  --orange: #b45309;
+  --rot: #b91c1c;
   --border: #d9d8e6;
   --radius: 14px;
   color-scheme: light dark;
@@ -30,6 +33,9 @@
     --mic: #5148d8;
     --listening: #ea580c;
     --warn: #fdba74;
+    --gruen: #4ade80;
+    --orange: #fb923c;
+    --rot: #f87171;
     --border: #36344a;
   }
 }
@@ -127,6 +133,32 @@ body {
   margin: 0.1rem 0 0;
   color: var(--muted);
   font-size: 0.95rem;
+}
+
+/* Zeile 3: wie es dem Pi geht, in Grün, Orange oder Rot (dieselben Farben wie auf der Statusseite); antippen öffnet sie. */
+.pi {
+  margin: 0.1rem 0 0;
+  font-size: 0.95rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pi a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.pi .gruen {
+  color: var(--gruen);
+}
+
+.pi .orange {
+  color: var(--orange);
+}
+
+.pi .rot {
+  color: var(--rot);
 }
 
 button,

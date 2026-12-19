@@ -1,0 +1,398 @@
+<?php
+/*
+ * Statusmonitor für den 1337-Pi – der Kern: Werte deuten, Verlauf führen, Ausgaben bauen.
+ *
+ * Der Pi meldet sich alle 2 Minuten bei melden.php. Umgekehrt geht es nicht: Der Webspace kommt nicht ins Heimnetz.
+ * index.php macht daraus eine Zeile in Grün, Orange oder Rot, dazu JSON für HeyPi (?json) und einen RSS-Feed (?feed).
+ *   grün    alles in Ordnung
+ *   orange  der Pi meldet sich, aber etwas stimmt nicht (deuten() sagt, was)
+ *   rot     seit GRENZE Sekunden keine Meldung
+ *
+ * Läuft ab PHP 7.4. Quelle: https://github.com/q0ochen/HeyPi, Ordner status/ (CC0).
+ */
+declare(strict_types=1);
+
+if (isset($_SERVER['SCRIPT_FILENAME']) && realpath((string) $_SERVER['SCRIPT_FILENAME']) === __FILE__) {
+    http_response_code(404);
+    exit;
+}
+
+const FASSUNG = '1.0';
+const PI_NAME = '1337-Pi';
+/** So alt darf die letzte Meldung sein (Sekunden). Der Pi meldet sich alle 120 s; ein Neustart oder der Wechsel ins WLAN passt hinein. */
+const GRENZE = 360;
+const VERLAUF_LAENGE = 40;
+
+// Ab hier wird es orange
+const HEISS = 80.0;              // °C, drei Meldungen hintereinander; dort nimmt der Pi den Takt zurück
+const LAST_VOLL = 1.0;           // Last (15 Minuten) je Prozessorkern
+const RAM_KNAPP = 0.08;          // Anteil des freien Arbeitsspeichers
+const SD_KNAPP_MB = 1500;        // freier Platz auf der SD-Karte
+const STOERUNGEN_VIELE = 3;      // Netzstörungen in den letzten 6 Stunden
+const NEUSTART_MELDEN = 43200;   // unerwarteten Neustart 12 Stunden lang zeigen
+const ANLAUF = 600;              // so lange nach dem Start dürfen Dienste noch fehlen
+
+/** Überwachte Dienste und wie sie in der Zeile heißen. */
+const DIENSTE = [
+    'heypi' => 'HeyPi',
+    'music-assistant' => 'Music Assistant',
+    'heypi-squeezelite' => 'Lautsprecher',
+    'cups' => 'Druckserver',
+    'nginx' => 'Webserver',
+    'radicale' => 'Kontakte-Server',
+    'gmx2gmail' => 'Mail-Abgleich',
+];
+
+const PUNKT = ['gruen' => '🟢', 'orange' => '🟠', 'rot' => '🔴'];
+
+date_default_timezone_set('Europe/Berlin');
+
+/** Ordner für den Stand; in den Tests ein anderer. */
+function daten_ordner(): string
+{
+    $test = getenv('STATUS_DATEN');
+    return is_string($test) && $test !== '' && PHP_SAPI === 'cli' ? $test : __DIR__ . '/daten';
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Texte
+
+function komma(float $zahl, int $stellen = 0): string
+{
+    return number_format($zahl, $stellen, ',', '.');
+}
+
+/** „17:05 Uhr“, „gestern, 17:05 Uhr“ oder „18.12.2026, 17:05 Uhr“; ohne $jetzt immer mit Datum. */
+function zeitpunkt(int $zeit, ?int $jetzt = null): string
+{
+    $uhr = date('H:i', $zeit) . ' Uhr';
+    if ($jetzt !== null && date('Y-m-d', $zeit) === date('Y-m-d', $jetzt)) {
+        return $uhr;
+    }
+    if ($jetzt !== null && date('Y-m-d', $zeit) === date('Y-m-d', (int) strtotime('yesterday noon', $jetzt))) {
+        return 'gestern, ' . $uhr;
+    }
+    return date('d.m.Y', $zeit) . ', ' . $uhr;
+}
+
+function dauer(int $sekunden): string
+{
+    $minuten = (int) round($sekunden / 60);
+    if ($minuten < 120) {
+        return max(1, $minuten) . ' Min.';
+    }
+    $stunden = intdiv($minuten, 60);
+    if ($stunden < 48) {
+        return $stunden . ' Std.' . ($minuten % 60 > 0 ? ' ' . $minuten % 60 . ' Min.' : '');
+    }
+    return intdiv($stunden, 24) . ' Tage';
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Deuten
+
+/**
+ * Nimmt nur bekannte Felder in der erwarteten Form; alles andere fällt weg.
+ *
+ * @param array<mixed> $roh
+ * @return array<string, mixed>
+ */
+function werte_saeubern(array $roh): array
+{
+    $werte = [];
+    foreach (['laeuft', 'last', 'kerne', 'temperatur', 'temperatur_dauer', 'drossel', 'ram_gesamt', 'ram_frei', 'sd_gesamt',
+        'sd_frei', 'fehler_sd', 'fehler_platte', 'fehler_speicher', 'netz_alter', 'stoerungen', 'ausgefallen'] as $name) {
+        if (isset($roh[$name]) && (is_int($roh[$name]) || is_float($roh[$name])) && is_finite((float) $roh[$name])) {
+            $werte[$name] = $roh[$name];
+        }
+    }
+    foreach (['sauber', 'sd_schreibbar'] as $name) {
+        if (isset($roh[$name]) && is_bool($roh[$name])) {
+            $werte[$name] = $roh[$name];
+        }
+    }
+    if (isset($roh['netz']) && in_array($roh['netz'], ['kabel', 'heim', 'notweg', 'ausweich', 'fehlt'], true)) {
+        $werte['netz'] = $roh['netz'];
+    }
+    $werte['dienste'] = [];
+    foreach (DIENSTE as $dienst => $_) {
+        $zustand = $roh['dienste'][$dienst] ?? null;
+        if (is_string($zustand) && preg_match('/^[a-z-]{1,20}$/', $zustand) === 1) {
+            $werte['dienste'][$dienst] = $zustand;
+        }
+    }
+    return $werte;
+}
+
+/**
+ * Was nicht stimmt, das Wichtigste zuerst; leer heißt: alles in Ordnung.
+ * `id` bleibt gleich, solange es derselbe Hinweis ist, auch wenn sich eine Zahl im Text ändert.
+ *
+ * @param array<string, mixed> $w
+ * @return list<array{id: string, text: string}>
+ */
+function deuten(array $w, int $jetzt): array
+{
+    $hinweise = [];
+    $neu = function (string $id, string $text) use (&$hinweise): void {
+        $hinweise[] = ['id' => $id, 'text' => $text];
+    };
+    $laeuft = isset($w['laeuft']) ? (int) $w['laeuft'] : PHP_INT_MAX;
+    $angelaufen = $laeuft >= ANLAUF;
+    $drossel = (int) ($w['drossel'] ?? 0);
+
+    // Stabilität: SD-Karte und Strom gehen vor, daran hängt alles andere.
+    if (($w['sd_schreibbar'] ?? true) === false) {
+        $neu('sd-gesperrt', 'SD-Karte lässt sich nicht mehr beschreiben');
+    } elseif (($w['fehler_sd'] ?? 0) > 0) {
+        $neu('sd-fehler', 'SD-Karte meldet Fehler');
+    }
+    if (($drossel & 0x1) !== 0) {
+        $neu('unterspannung', 'Unterspannung, Netzteil prüfen');
+    } elseif (($drossel & 0x10000) !== 0) {
+        $neu('unterspannung', 'Unterspannung aufgetreten, Netzteil prüfen');
+    }
+
+    // Internetstabilität: sagt der Wächter „internetstabilitaet“.
+    $netz = $w['netz'] ?? null;
+    if ($netz === 'fehlt' || ($w['netz_alter'] ?? 0) > 300) {
+        if ($angelaufen) {
+            $neu('waechter', 'Internet-Wächter läuft nicht');
+        }
+    } elseif ($netz === 'ausweich') {
+        $neu('vodafone', 'Internet gestört, läuft über Vodafone');
+    } elseif ($netz === 'notweg') {
+        $neu('notweg', 'Kabel gestört, läuft über WLAN');
+    } elseif (($w['stoerungen'] ?? 0) >= STOERUNGEN_VIELE) {
+        $neu('netz-wackelt', 'Netz wackelt: ' . (int) $w['stoerungen'] . ' Störungen in 6 Stunden');
+    }
+
+    // Dienste
+    $fehlen = [];
+    foreach ($w['dienste'] ?? [] as $dienst => $zustand) {
+        $fehlt = !in_array($zustand, ['active', 'reloading'], true) && ($angelaufen || $zustand === 'failed');
+        if ($fehlt && isset(DIENSTE[$dienst])) {
+            $fehlen[$dienst] = DIENSTE[$dienst];
+        }
+    }
+    if (count($fehlen) === 1) {
+        $neu('dienst-' . key($fehlen), current($fehlen) . ' läuft nicht');
+    } elseif (count($fehlen) > 1) {
+        $neu('dienste-' . implode('-', array_keys($fehlen)), count($fehlen) . ' Dienste laufen nicht: ' . implode(', ', $fehlen));
+    }
+    $weitere = (int) ($w['ausgefallen'] ?? 0);
+    if ($weitere > 0) {
+        $neu('dienst-andere', $weitere === 1 ? 'Ein Hintergrunddienst ist ausgefallen' : $weitere . ' Hintergrunddienste sind ausgefallen');
+    }
+    if (($w['sauber'] ?? true) === false && $laeuft < NEUSTART_MELDEN) {
+        $neu('absturz', 'Unerwarteter Neustart: ' . zeitpunkt($jetzt - $laeuft, $jetzt));
+    }
+    if (($w['fehler_platte'] ?? 0) > 0) {
+        $neu('platte', 'USB-Platte meldet Fehler');
+    }
+
+    // Auslastung
+    $heiss = $w['temperatur_dauer'] ?? null;
+    if ($heiss !== null && $heiss >= HEISS) {
+        $neu('heiss', 'Zu heiß: ' . komma((float) ($w['temperatur'] ?? $heiss)) . ' °C');
+    }
+    $last = isset($w['last'], $w['kerne']) && $w['kerne'] > 0 ? (float) $w['last'] / (float) $w['kerne'] : 0.0;
+    if ($last >= LAST_VOLL) {
+        $neu('last', 'Stark ausgelastet: ' . komma($last * 100) . ' %');
+    }
+    if (isset($w['ram_frei'], $w['ram_gesamt']) && $w['ram_gesamt'] > 0 && $w['ram_frei'] / $w['ram_gesamt'] < RAM_KNAPP) {
+        $neu('ram', 'Arbeitsspeicher knapp: ' . komma((float) $w['ram_frei']) . ' MB frei');
+    } elseif (($w['fehler_speicher'] ?? 0) > 0) {
+        $neu('ram-voll', 'Speicher war voll, Programm beendet');
+    }
+    if (isset($w['sd_frei']) && $w['sd_frei'] < SD_KNAPP_MB) {
+        $neu('sd-voll', 'SD-Karte fast voll: ' . komma($w['sd_frei'] / 1000, 1) . ' GB frei');
+    }
+    return $hinweise;
+}
+
+/** @param list<array{id: string, text: string}> $hinweise */
+function zeile(array $hinweise): string
+{
+    if ($hinweise === []) {
+        return 'Alles in Ordnung';
+    }
+    $weitere = count($hinweise) - 1;
+    return $hinweise[0]['text'] . ($weitere > 0 ? ' (+' . $weitere . ')' : '');
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Stand und Verlauf
+
+/**
+ * Neuer Stand nach einer Meldung. Im Verlauf steht ein Eintrag, sobald sich Stufe oder Hinweise ändern;
+ * war der Pi länger als GRENZE still, kommt der Ausfall nachträglich dazu.
+ *
+ * @param array<string, mixed>|null $alt
+ * @param array<string, mixed> $werte
+ * @return array<string, mixed>
+ */
+function aufnehmen(?array $alt, array $werte, int $jetzt): array
+{
+    $hinweise = deuten($werte, $jetzt);
+    $stufe = $hinweise === [] ? 'gruen' : 'orange';
+    $kennung = $stufe . ':' . implode(',', array_column($hinweise, 'id'));
+    $verlauf = $alt['verlauf'] ?? [];
+    $still = $alt === null ? 0 : $jetzt - (int) $alt['empfangen'];
+    $ausfall = $still > GRENZE;
+    if ($ausfall) {
+        $verlauf[] = ausfall_eintrag((int) $alt['empfangen']);
+    }
+    $wechsel = $alt === null || $ausfall || $alt['kennung'] !== $kennung;
+    if ($wechsel) {
+        $verlauf[] = ['zeit' => $jetzt, 'stufe' => $stufe, 'text' => zeile($hinweise), 'alle' => array_column($hinweise, 'text')];
+    }
+    return [
+        'empfangen' => $jetzt,
+        'stufe' => $stufe,
+        'kennung' => $kennung,
+        'text' => zeile($hinweise),
+        'alle' => array_column($hinweise, 'text'),
+        'seit' => $wechsel ? $jetzt : (int) $alt['seit'],
+        'verlauf' => array_slice($verlauf, -VERLAUF_LAENGE),
+        'werte' => $werte,
+    ];
+}
+
+/** @return array<string, mixed> */
+function ausfall_eintrag(int $zuletzt): array
+{
+    // `ab`: Der Ausfall begann nach der letzten Meldung, rot wurde es erst GRENZE später.
+    return ['zeit' => $zuletzt + GRENZE, 'ab' => $zuletzt, 'stufe' => 'rot', 'text' => 'Nicht erreichbar seit ' . zeitpunkt($zuletzt), 'alle' => []];
+}
+
+/**
+ * Der Status in diesem Moment: die letzte Meldung oder Rot, wenn sie zu alt ist.
+ *
+ * @param array<string, mixed>|null $stand
+ * @return array{stufe: string, text: string, alle: list<string>, seit: ?int, stand: ?int}
+ */
+function status_jetzt(?array $stand, int $jetzt): array
+{
+    if ($stand === null) {
+        return ['stufe' => 'rot', 'text' => 'Noch keine Meldung vom Pi', 'alle' => [], 'seit' => null, 'stand' => null];
+    }
+    $zuletzt = (int) $stand['empfangen'];
+    if ($jetzt - $zuletzt > GRENZE) {
+        return ['stufe' => 'rot', 'text' => 'Nicht erreichbar seit ' . zeitpunkt($zuletzt, $jetzt), 'alle' => [], 'seit' => $zuletzt, 'stand' => $zuletzt];
+    }
+    return ['stufe' => $stand['stufe'], 'text' => $stand['text'], 'alle' => $stand['alle'], 'seit' => (int) $stand['seit'], 'stand' => $zuletzt];
+}
+
+/** @return array<string, mixed>|null */
+function stand_lesen(): ?array
+{
+    $text = @file_get_contents(daten_ordner() . '/stand.json');
+    $stand = is_string($text) ? json_decode($text, true) : null;
+    return is_array($stand) && isset($stand['empfangen'], $stand['stufe'], $stand['verlauf']) ? $stand : null;
+}
+
+/**
+ * Nimmt eine Meldung auf und speichert sie (gesperrt und in einem Zug ersetzt, damit nie eine halbe Datei zu lesen ist).
+ *
+ * @param array<string, mixed> $werte
+ * @return array<string, mixed>
+ */
+function meldung_speichern(array $werte, int $jetzt): array
+{
+    $ordner = daten_ordner();
+    $sperre = @fopen($ordner . '/sperre', 'c');
+    if ($sperre === false || !flock($sperre, LOCK_EX)) {
+        throw new RuntimeException('Der Ordner daten/ ist nicht beschreibbar.');
+    }
+    try {
+        $stand = aufnehmen(stand_lesen(), $werte, $jetzt);
+        $text = json_encode($stand, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $neu = $ordner . '/stand.neu';
+        if (@file_put_contents($neu, $text) !== strlen($text) || !@rename($neu, $ordner . '/stand.json')) {
+            throw new RuntimeException('Der Stand ließ sich nicht speichern.');
+        }
+        return $stand;
+    } finally {
+        flock($sperre, LOCK_UN);
+        fclose($sperre);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Ausgaben
+
+/** Adresse dieser Seite, mit Schrägstrich am Ende. */
+function seiten_adresse(): string
+{
+    $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
+    if (preg_match('/^[a-z0-9.-]+(:\d+)?$/i', $host) !== 1) {
+        $host = 'status.pi.e-ip.eu';
+    }
+    $sicher = ($_SERVER['HTTPS'] ?? '') !== '' && strtolower((string) $_SERVER['HTTPS']) !== 'off';
+    $lokal = preg_match('/^(127\.0\.0\.1|localhost)(:|$)/', $host) === 1;
+    $pfad = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/'))), '/');
+    return ($sicher || !$lokal ? 'https://' : 'http://') . $host . $pfad . '/';
+}
+
+/**
+ * @param array<string, mixed>|null $stand
+ * @return array<string, mixed>
+ */
+function als_json(?array $stand, int $jetzt): array
+{
+    $s = status_jetzt($stand, $jetzt);
+    return [
+        'name' => PI_NAME,
+        'stufe' => $s['stufe'],
+        'text' => $s['text'],
+        'alle' => $s['alle'],
+        'seit' => $s['seit'] === null ? null : date(DATE_ATOM, $s['seit']),
+        'stand' => $s['stand'] === null ? null : date(DATE_ATOM, $s['stand']),
+        'fassung' => FASSUNG,
+    ];
+}
+
+function x(string $text): string
+{
+    return htmlspecialchars($text, ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+/**
+ * RSS 2.0: ein Eintrag je Änderung, der neueste zuerst. Ein laufender Ausfall steht schon oben,
+ * obwohl der Pi ihn nicht melden kann.
+ *
+ * @param array<string, mixed>|null $stand
+ */
+function als_feed(?array $stand, int $jetzt, string $adresse): string
+{
+    $verlauf = $stand['verlauf'] ?? [];
+    if ($stand !== null && $jetzt - (int) $stand['empfangen'] > GRENZE) {
+        $verlauf[] = ausfall_eintrag((int) $stand['empfangen']);
+    }
+    $eintraege = [];
+    foreach ($verlauf as $i => $e) {
+        $saetze = count($e['alle']) > 1 ? $e['alle'] : [$e['text']];
+        if ($i > 0) {
+            $vorher = $verlauf[$i - 1];
+            $saetze[] = 'Vorher ' . dauer((int) $e['zeit'] - (int) ($vorher['ab'] ?? $vorher['zeit'])) . ': ' . $vorher['text'];
+        }
+        $eintraege[] = '<item><title>' . x(PUNKT[$e['stufe']] . ' ' . PI_NAME . ': ' . $e['text']) . '</title>'
+            . '<link>' . x($adresse) . '</link>'
+            . '<guid isPermaLink="false">' . x(PI_NAME . '-' . $e['stufe'] . '-' . $e['zeit']) . '</guid>'
+            . '<pubDate>' . date(DATE_RSS, (int) $e['zeit']) . '</pubDate>'
+            . '<description>' . x(implode('. ', $saetze) . '.') . '</description></item>';
+    }
+    $stand_zeit = $verlauf === [] ? $jetzt : (int) end($verlauf)['zeit'];
+    return '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
+        . '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>'
+        . '<title>' . x(PI_NAME . ': Status') . '</title>'
+        . '<link>' . x($adresse) . '</link>'
+        . '<atom:link href="' . x($adresse . '?feed') . '" rel="self" type="application/rss+xml"/>'
+        . '<description>' . x('Wie es dem Raspberry Pi geht: ein Eintrag, sobald sich der Status ändert.') . '</description>'
+        . '<language>de-de</language>'
+        . '<lastBuildDate>' . date(DATE_RSS, $stand_zeit) . '</lastBuildDate>'
+        . '<ttl>5</ttl>' . "\n"
+        . implode("\n", array_reverse($eintraege)) . "\n"
+        . '</channel></rss>' . "\n";
+}
