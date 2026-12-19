@@ -77,6 +77,13 @@ export const answers = {
   shuffle(on: boolean): string {
     return on ? "Zufallswiedergabe an." : "Zufallswiedergabe aus.";
   },
+  endless(on: boolean): string {
+    return on
+      ? "Endloswiedergabe an: Nach dem letzten Lied geht die Musik weiter."
+      : "Endloswiedergabe aus: Nach dem letzten Lied ist Schluss.";
+  },
+  /** Endlos weiterspielen bei einem Sender: Der hört ohnehin nicht auf. */
+  endlessStation: "Ein Sender spielt sowieso endlos weiter.",
   /** Ein Sender (dynamische Warteschlange) lässt sich weder wiederholen noch mischen. */
   queueLocked: "Bei einem Sender geht das nicht: Er sucht die Lieder selbst aus.",
   nowPlaying(info: NowPlayingInfo | null): string {
@@ -86,7 +93,7 @@ export const answers = {
   help:
     "Ich kann Musik spielen, zum Beispiel: Spiel Musik von Norah Jones, spiel das Album Come Away with Me oder spiel Radio Bayern 3. " +
     "Außerdem verstehe ich Pause, weiter, nächstes Lied, zurück, lauter, leiser, Lautstärke 30 Prozent, " +
-    "Sender aus diesem Lied, Lied wiederholen, Zufallswiedergabe an und: Was läuft gerade?",
+    "Sender aus diesem Lied, Lied wiederholen, endlos weiterspielen, Zufallswiedergabe an und: Was läuft gerade?",
   unknown(text: string): string {
     return text.length === 0 ? `Ja? ${EXAMPLE}` : `Das habe ich nicht verstanden: „${text}“. ${EXAMPLE}`;
   },

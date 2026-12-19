@@ -209,6 +209,20 @@ describe("Wiederholen und Zufall", () => {
     ["Der Reihe nach", { kind: "shuffle", on: false }],
     ["Spiel wieder der Reihe nach", { kind: "shuffle", on: false }],
     ["In der normalen Reihenfolge", { kind: "shuffle", on: false }],
+    ["Endlos weiterspielen", { kind: "endless", on: true }],
+    ["Hey Pi, endlos", { kind: "endless", on: true }],
+    ["Endloswiedergabe an", { kind: "endless", on: true }],
+    ["Unendliche Wiedergabe", { kind: "endless", on: true }],
+    ["Spiel endlos weiter", { kind: "endless", on: true }],
+    ["Lass die Musik endlos laufen", { kind: "endless", on: true }],
+    ["Mach den Endlosmodus an", { kind: "endless", on: true }],
+    ["Don't stop the music", { kind: "endless", on: true }],
+    ["Autoplay an", { kind: "endless", on: true }],
+    ["Endlos aus", { kind: "endless", on: false }],
+    ["Nicht mehr endlos weiterspielen", { kind: "endless", on: false }],
+    ["Schalte die Endloswiedergabe aus", { kind: "endless", on: false }],
+    ["Don't stop the music aus", { kind: "endless", on: false }],
+    ["Endlos Schleife", { kind: "repeat", on: true }],
   ];
   it.each(cases)("„%s“", (text, expected) => {
     expect(parseCommand(text)).toEqual(expected);
@@ -224,6 +238,9 @@ describe("Wiederholen und Zufall", () => {
     expect(parseCommand("das Lied nochmal")).toEqual({ kind: "previous" });
     expect(parseCommand("Spiel das Lied nochmal")).toEqual({ kind: "previous" });
     expect(parseCommand("Wiederholung an und Zufall aus").kind).toBe("unknown");
+    expect(asPlay(parseCommand("Spiel Endlos"))).toMatchObject({ mediaKind: null, query: "Endlos" });
+    expect(parseCommand("weiterspielen")).toEqual({ kind: "resume" });
+    expect(parseCommand("Endlosschleife")).toEqual({ kind: "repeat", on: true });
   });
 });
 

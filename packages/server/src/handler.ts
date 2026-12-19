@@ -39,7 +39,7 @@ const MAX_SEARCHES = 3;
 /** Übersetzt einen Fehler der Musikquelle in einen Satz für Florian. */
 export function errorAnswer(error: unknown): string {
   if (error instanceof StationSeedError) return error.reason === "nothing" ? answers.stationWithoutTrack : answers.stationFromRadio;
-  if (error instanceof QueueLockedError) return answers.queueLocked;
+  if (error instanceof QueueLockedError) return error.setting === "endless" ? answers.endlessStation : answers.queueLocked;
   if (error instanceof VolumeUnavailableError) return answers.volumeUnavailable;
   if (error instanceof PlayerNotFoundError) return answers.playerMissing(error.playerName);
   if (error instanceof MusicAuthError) return answers.musicUnauthorized;
@@ -137,9 +137,15 @@ export async function executeCommand(command: Command, deps: HandlerDeps): Promi
         await settle(false);
         return reply(answers.station(seed));
       }
+      // „Lied wiederholen“ und „endlos weiterspielen“ schließen sich aus: Ein wiederholtes Lied endet nie.
       case "repeat":
         await music.setRepeat(command.on ? "one" : "off");
+        if (command.on) await music.setEndless(false);
         return reply(answers.repeat(command.on));
+      case "endless":
+        await music.setEndless(command.on);
+        if (command.on) await music.setRepeat("off");
+        return reply(answers.endless(command.on));
       case "shuffle":
         await music.setShuffle(command.on);
         return reply(answers.shuffle(command.on));

@@ -40,6 +40,13 @@ function shapes(name: ControlIconName) {
           <path class="line thin" d="M10.9 10.6l1.6-1.2v5.2" />
         </>
       );
+    case "endless":
+      return (
+        <path
+          class="line"
+          d="M12 12c-1.9-2.5-3.5-3.8-5.2-3.8a3.8 3.8 0 0 0 0 7.6c1.7 0 3.3-1.3 5.2-3.8zm0 0c1.9 2.5 3.5 3.8 5.2 3.8a3.8 3.8 0 0 0 0-7.6c-1.7 0-3.3 1.3-5.2 3.8z"
+        />
+      );
     case "shuffle":
       return (
         <>

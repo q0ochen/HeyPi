@@ -39,6 +39,7 @@ export class FakeMusic implements MusicPort {
   current: MusicItem | null = null;
   repeat: RepeatMode = "off";
   shuffle = false;
+  endless = false;
   /** Ein Sender läuft: Wie Music Assistant mischt die Attrappe dann selbst und lehnt Wiederholen und Mischen ab. */
   dynamic = false;
   readonly calls: string[] = [];
@@ -129,6 +130,12 @@ export class FakeMusic implements MusicPort {
     this.shuffle = on;
   }
 
+  async setEndless(on: boolean): Promise<void> {
+    this.record(`endlos ${on ? "an" : "aus"}`);
+    if (this.dynamic) throw new QueueLockedError("endless");
+    this.endless = on;
+  }
+
   async status(): Promise<PlayerStatus> {
     this.record("status");
     return {
@@ -137,6 +144,7 @@ export class FakeMusic implements MusicPort {
       nowPlaying: this.state === "idle" ? null : this.describeCurrent(),
       repeat: this.dynamic ? null : this.repeat,
       shuffle: this.dynamic ? null : this.shuffle,
+      endless: this.dynamic ? null : this.endless,
     };
   }
 

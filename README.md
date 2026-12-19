@@ -21,6 +21,7 @@ Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als W
 | „Pause“, „weiter“, „stopp“ | steuert die Wiedergabe |
 | „Nächstes Lied“, „zurück“ | springt |
 | „Lied wiederholen“, „Wiederholung aus“ | spielt das laufende Lied in Dauerschleife bzw. hört damit auf; neue Musik („Spiel …“) beendet die Wiederholung |
+| „Endlos weiterspielen“, „Endlos aus“ | nach dem letzten Lied der Warteschlange geht die Musik weiter (in Music Assistant „Autoplay“, früher „Don't stop the music“); schließt „Lied wiederholen“ aus und bleibt bei neuer Musik an |
 | „Zufallswiedergabe an“, „Zufallswiedergabe aus“ | mischt die Warteschlange bzw. spielt wieder der Reihe nach (bei einem Sender geht beides nicht: Er sucht die Lieder selbst aus) |
 | „Lauter“, „leiser“, „Lautstärke 30 Prozent“ | ändert die Lautstärke |
 | „Was läuft gerade?“ | sagt Titel und Künstler |
@@ -28,7 +29,7 @@ Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als W
 
 „Hey Pi“ und Höflichkeiten („bitte“, „mal“) dürfen davorstehen; Umformulierungen wie „Kannst du Queen spielen?“, „Ich will Radio Bayern 3 hören“ oder „Mach die Musik aus“ klappen auch. Erkennungsfehler wie „Nora Jones“ gleicht HeyPi über den Klang aus (Kölner Phonetik).
 
-Die Web-App zeigt die Sätze unten unter **Befehle**; ein Klick legt einen Satz ins Eingabefeld. Das Feld bedient sich wie eine Befehlszeile: ↑ und ↓ holen frühere Eingaben zurück, Esc leert es, und am Rechner kann man einfach lostippen. Darunter liegt eine Steuerleiste aus Symbolen: zurück, Pause/Weiter, nächstes Lied, Lied wiederholen, Zufallswiedergabe, leiser, lauter. Die beiden Schalter sind hervorgehoben, solange sie an sind; bei einem Sender sind sie blass.
+Die Web-App zeigt die Sätze unten unter **Befehle**; ein Klick legt einen Satz ins Eingabefeld. Das Feld bedient sich wie eine Befehlszeile: ↑ und ↓ holen frühere Eingaben zurück, Esc leert es, und am Rechner kann man einfach lostippen. Darunter liegt eine Steuerleiste aus Symbolen: zurück, Pause/Weiter, nächstes Lied, Wiederholen, Zufallswiedergabe, leiser, lauter. Der Wiederholen-Knopf schaltet reihum: Lied wiederholen, endlos weiterspielen (∞), aus. Was an ist, ist hervorgehoben; bei einem Sender sind Wiederholen und Zufall blass.
 
 ## Aufbau
 

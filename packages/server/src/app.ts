@@ -48,6 +48,8 @@ export interface StatusResult {
     readonly wiederholen: RepeatMode | null;
     /** Zufallswiedergabe; `null` bei einem Sender oder wenn unbekannt. */
     readonly zufall: boolean | null;
+    /** Endlos weiterspielen (Autoplay); `null` bei einem Sender oder wenn unbekannt. */
+    readonly endlos: boolean | null;
     readonly fehler?: string;
   };
 }
@@ -230,6 +232,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             lautstaerke: level === undefined ? status.volume : level,
             wiederholen: status.repeat,
             zufall: status.shuffle,
+            endlos: status.endless,
           },
         };
       } catch (error) {
@@ -245,6 +248,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             lautstaerke: null,
             wiederholen: null,
             zufall: null,
+            endlos: null,
             fehler: errorAnswer(error),
           },
         };

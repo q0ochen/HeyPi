@@ -49,16 +49,18 @@ export const COMMAND_GUIDE: readonly GuideSection[] = [
     ],
   },
   {
-    title: "Wiederholen und Zufall",
+    title: "Wiederholen, endlos, Zufall",
     examples: [
       { text: "Lied wiederholen", kind: "repeat" },
       { text: "Wiederholung aus", kind: "repeat" },
+      { text: "Endlos weiterspielen", kind: "endless" },
+      { text: "Endlos aus", kind: "endless" },
       { text: "Zufallswiedergabe an", kind: "shuffle" },
       { text: "Zufallswiedergabe aus", kind: "shuffle" },
     ],
     note:
-      "Dasselbe schalten die Knöpfe mit der Schleife und den gekreuzten Pfeilen. Ein Sender sucht die Lieder selbst aus: " +
-      "Dort geht beides nicht.",
+      "Der Knopf mit der Schleife schaltet reihum: Lied wiederholen, endlos weiterspielen, aus – beides zugleich gibt es nicht. " +
+      "Die gekreuzten Pfeile schalten die Zufallswiedergabe. Ein Sender sucht die Lieder selbst aus: Dort geht nichts davon.",
   },
   {
     title: "Lautstärke",

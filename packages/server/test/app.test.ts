@@ -117,6 +117,7 @@ describe("Schnittstelle", () => {
         lautstaerke: 30,
         wiederholen: "off",
         zufall: false,
+        endlos: false,
       },
     });
     await server.inject({ method: "POST", url: "/api/befehl", headers: auth, payload: { text: "spiel Radio Bayern 3" } });
@@ -142,7 +143,7 @@ describe("Schnittstelle", () => {
     expect(await status()).toMatchObject({ wiederholen: "off", zufall: false });
     // Ein Sender mischt selbst: unbekannt im Status, und Schalten erklärt, warum es nicht geht.
     await say("Sender aus diesem Lied");
-    expect(await status()).toMatchObject({ wiederholen: null, zufall: null });
+    expect(await status()).toMatchObject({ wiederholen: null, zufall: null, endlos: null });
     expect((await say("Lied wiederholen")).json()).toMatchObject({
       verstanden: true,
       antwort: "Bei einem Sender geht das nicht: Er sucht die Lieder selbst aus.",
@@ -165,6 +166,7 @@ describe("Schnittstelle", () => {
         lautstaerke: null,
         wiederholen: null,
         zufall: null,
+        endlos: null,
         fehler: "Music Assistant antwortet gerade nicht.",
       },
     });

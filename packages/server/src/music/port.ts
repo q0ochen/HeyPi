@@ -30,6 +30,8 @@ export interface PlayerStatus {
   readonly repeat: RepeatMode | null;
   /** Zufallswiedergabe; `null`, wenn unbekannt oder bei einem Sender, der selbst mischt. */
   readonly shuffle: boolean | null;
+  /** Endlos weiterspielen (Music Assistant: Autoplay); `null`, wenn unbekannt oder bei einem Sender. */
+  readonly endless: boolean | null;
 }
 
 /** Was HeyPi von einer Musikquelle braucht. Adapter: Music Assistant; Attrappe für Tests. */
@@ -61,6 +63,11 @@ export interface MusicPort {
    * @throws QueueLockedError bei einem Sender.
    */
   setShuffle(on: boolean): Promise<void>;
+  /**
+   * Endlos weiterspielen an oder aus: Ist die Warteschlange zu Ende, hängt die Musikquelle passende Musik an.
+   * @throws QueueLockedError bei einem Sender.
+   */
+  setEndless(on: boolean): Promise<void>;
 }
 
 export class MusicError extends Error {
@@ -106,8 +113,14 @@ export class StationSeedError extends MusicError {
 /** Ein Sender (in Music Assistant eine dynamische Warteschlange) mischt selbst und lässt sich nicht wiederholen. */
 export class QueueLockedError extends MusicError {
   override readonly name = "QueueLockedError";
-  constructor(readonly setting: "repeat" | "shuffle") {
-    super(setting === "repeat" ? "Ein Sender lässt sich nicht wiederholen." : "Ein Sender lässt sich nicht mischen.");
+  constructor(readonly setting: "repeat" | "shuffle" | "endless") {
+    super(
+      setting === "repeat"
+        ? "Ein Sender lässt sich nicht wiederholen."
+        : setting === "shuffle"
+          ? "Ein Sender lässt sich nicht mischen."
+          : "Ein Sender spielt ohnehin endlos.",
+    );
   }
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StatusResponse } from "./api";
-import { controls } from "./controls";
+import { controls, loopMode } from "./controls";
 
 function status(musik: Partial<StatusResponse["musik"]>): StatusResponse {
   return {
@@ -33,29 +33,49 @@ describe("Steuerleiste", () => {
     expect(byId(controls(null), "playPause").label).toBe("Weiter");
   });
 
-  it("schaltet Wiederholen und Zufall um und zeigt, was an ist", () => {
+  it("schaltet den Wiederholen-Knopf reihum: aus, Lied, endlos, aus", () => {
+    const off = byId(controls(status({ wiederholen: "off", zufall: false, endlos: false })), "repeat");
+    expect(off).toMatchObject({ icon: "repeat", label: "Wiederholen: aus", text: "Lied wiederholen", active: false, unknown: false });
+    expect(off.pressed).toBeUndefined();
+    const song = byId(controls(status({ wiederholen: "one", endlos: false })), "repeat");
+    expect(song).toMatchObject({ icon: "repeat", label: "Wiederholen: Lied", text: "Endlos weiterspielen", active: true });
+    const endless = byId(controls(status({ wiederholen: "off", endlos: true })), "repeat");
+    expect(endless).toMatchObject({ icon: "endless", label: "Wiederholen: endlos", text: "Endlos aus", active: true });
+    // Kommt beides zugleich aus Music Assistant, gilt das Wiederholen: Ein wiederholtes Lied endet nie.
+    expect(byId(controls(status({ wiederholen: "one", endlos: true })), "repeat").label).toBe("Wiederholen: Lied");
+    // „Alles wiederholen“ lässt sich nur in Music Assistant einstellen und zählt hier als Wiederholen.
+    expect(byId(controls(status({ wiederholen: "all", endlos: false })), "repeat")).toMatchObject({ active: true, text: "Endlos weiterspielen" });
+    // Ein älterer HeyPi meldet `endlos` nicht: dann aus.
+    expect(byId(controls(status({ wiederholen: "off" })), "repeat").label).toBe("Wiederholen: aus");
+  });
+
+  it("liest die Stellung aus dem Status", () => {
+    expect(loopMode(null)).toBeNull();
+    expect(loopMode(status({ wiederholen: null, endlos: null }).musik)).toBeNull();
+    expect(loopMode(status({ wiederholen: "off", endlos: false }).musik)).toBe("off");
+    expect(loopMode(status({ wiederholen: "one", endlos: false }).musik)).toBe("song");
+    expect(loopMode(status({ wiederholen: "off", endlos: true }).musik)).toBe("endless");
+  });
+
+  it("schaltet die Zufallswiedergabe an und aus", () => {
     const off = controls(status({ wiederholen: "off", zufall: false }));
-    expect(byId(off, "repeat")).toMatchObject({ label: "Lied wiederholen", pressed: false, unknown: false, text: "Lied wiederholen" });
-    expect(byId(off, "shuffle")).toMatchObject({ label: "Zufallswiedergabe", pressed: false, unknown: false, text: "Zufallswiedergabe an" });
-    const on = controls(status({ wiederholen: "one", zufall: true }));
-    expect(byId(on, "repeat")).toMatchObject({ label: "Lied wiederholen", pressed: true, text: "Wiederholung aus" });
-    expect(byId(on, "shuffle")).toMatchObject({ label: "Zufallswiedergabe", pressed: true, text: "Zufallswiedergabe aus" });
-    // „Alles wiederholen“ aus Music Assistant gilt auch als an; der Knopf schaltet es aus.
-    expect(byId(controls(status({ wiederholen: "all" })), "repeat")).toMatchObject({ pressed: true, text: "Wiederholung aus" });
+    expect(byId(off, "shuffle")).toMatchObject({ label: "Zufallswiedergabe", pressed: false, active: false, unknown: false, text: "Zufallswiedergabe an" });
+    const on = controls(status({ wiederholen: "off", zufall: true }));
+    expect(byId(on, "shuffle")).toMatchObject({ label: "Zufallswiedergabe", pressed: true, active: true, text: "Zufallswiedergabe aus" });
   });
 
   it("macht Wiederholen und Zufall beim Sender blass, lässt sie aber antippen", () => {
-    const station = controls(status({ wiederholen: null, zufall: null }));
+    const station = controls(status({ wiederholen: null, zufall: null, endlos: null }));
     for (const id of ["repeat", "shuffle"]) {
-      expect(byId(station, id)).toMatchObject({ pressed: false, unknown: true });
+      expect(byId(station, id)).toMatchObject({ unknown: true, active: false });
       expect(byId(station, id).hint).toContain("Bei einem Sender geht das nicht");
     }
-    expect(byId(station, "repeat").text).toBe("Lied wiederholen");
+    expect(byId(station, "repeat")).toMatchObject({ label: "Wiederholen", text: "Lied wiederholen" });
   });
 
   it("weiß ohne Status oder bei einem älteren HeyPi nichts über die Schalter", () => {
     for (const row of [controls(null), controls(status({})), controls(status({ erreichbar: false, wiederholen: "one", zufall: true }))]) {
-      expect(byId(row, "repeat")).toMatchObject({ pressed: false, unknown: true, hint: "Lied wiederholen" });
+      expect(byId(row, "repeat")).toMatchObject({ unknown: true, active: false, hint: "Lied wiederholen" });
       expect(byId(row, "shuffle")).toMatchObject({ pressed: false, unknown: true, hint: "Zufallswiedergabe einschalten" });
     }
   });

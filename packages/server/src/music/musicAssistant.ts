@@ -34,6 +34,8 @@ export const MA_COMMANDS = {
   volumeSet: "players/cmd/volume_set",
   repeat: "player_queues/repeat",
   shuffle: "player_queues/shuffle",
+  /** „Don't stop the music“, seit 2.10 „Autoplay“ (der alte Name `player_queues/dont_stop_the_music` ist nur noch ein Alias). */
+  endless: "player_queues/autoplay",
 } as const;
 
 /**
@@ -86,6 +88,7 @@ interface Queue {
   readonly current: NowPlaying | null;
   readonly repeat: RepeatMode | null;
   readonly shuffle: boolean | null;
+  readonly endless: boolean | null;
   /** Ein Sender („Endless Mix“): Music Assistant mischt selbst und lehnt Wiederholen und Mischen ab. */
   readonly dynamic: boolean;
 }
@@ -254,6 +257,13 @@ export class MusicAssistantMusic implements MusicPort {
     await this.call(MA_COMMANDS.shuffle, { queue_id: player.id, shuffle_enabled: on });
   }
 
+  async setEndless(on: boolean): Promise<void> {
+    const player = await this.player();
+    // Music Assistant nähme es an, aber ein Sender füllt sich selbst: Ein Schalter hätte dort keine Wirkung.
+    if ((await this.queue(player.id))?.dynamic === true) throw new QueueLockedError("endless");
+    await this.call(MA_COMMANDS.endless, { queue_id: player.id, autoplay_enabled: on });
+  }
+
   async status(): Promise<PlayerStatus> {
     const player = await this.player();
     const queue = await this.queue(player.id);
@@ -269,6 +279,7 @@ export class MusicAssistantMusic implements MusicPort {
       nowPlaying,
       repeat: settable ? queue.repeat : null,
       shuffle: settable ? queue.shuffle : null,
+      endless: settable ? queue.endless : null,
     };
   }
 
@@ -316,6 +327,7 @@ export class MusicAssistantMusic implements MusicPort {
         title === null ? null : { title: string(mediaItem?.name) ?? title, artists: artistNames(mediaItem?.artists), kind: mediaKind(mediaItem?.media_type) },
       repeat: repeatMode(queue.repeat_mode),
       shuffle: typeof queue.shuffle_enabled === "boolean" ? queue.shuffle_enabled : null,
+      endless: typeof queue.autoplay_enabled === "boolean" ? queue.autoplay_enabled : null,
       dynamic: queue.is_dynamic === true,
     };
   }

@@ -39,6 +39,8 @@ export type Command =
   | { readonly kind: "repeat"; readonly on: boolean }
   /** Zufallswiedergabe an oder aus. */
   | { readonly kind: "shuffle"; readonly on: boolean }
+  /** Endlos weiterspielen: Ist die Warteschlange zu Ende, geht die Musik weiter („Don't stop the music“). */
+  | { readonly kind: "endless"; readonly on: boolean }
   | { readonly kind: "help" }
   | { readonly kind: "unknown"; readonly text: string };
 

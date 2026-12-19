@@ -28,6 +28,8 @@ export interface StatusResponse {
     readonly wiederholen?: RepeatMode | null;
     /** Zufallswiedergabe; `null` bei einem Sender. Erst ab 0.2.8. */
     readonly zufall?: boolean | null;
+    /** Endlos weiterspielen (Autoplay); `null` bei einem Sender. Erst ab 0.2.9. */
+    readonly endlos?: boolean | null;
     readonly fehler?: string;
   };
 }

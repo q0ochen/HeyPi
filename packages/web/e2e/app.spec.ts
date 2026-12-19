@@ -71,7 +71,7 @@ test("nimmt getippte Befehle und Schnellwahl an", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("schaltet mit den Symbolknöpfen Pause, Wiederholen und Zufall", async ({ page }) => {
+test("schaltet mit den Symbolknöpfen Pause, Wiederholen, endlos und Zufall", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto(`/#token=${E2E_TOKEN}`);
   const reply = page.locator(".answer.latest .reply");
@@ -86,16 +86,24 @@ test("schaltet mit den Symbolknöpfen Pause, Wiederholen und Zufall", async ({ p
   await expect(reply).toHaveText("Weiter geht's.");
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toHaveAttribute("title", "Pause");
 
-  const repeat = page.getByRole("button", { name: "Lied wiederholen" });
+  // Der Wiederholen-Knopf schaltet reihum: aus → Lied → endlos → aus.
+  const repeat = page.getByRole("button", { name: /^Wiederholen/ });
   const shuffle = page.getByRole("button", { name: "Zufallswiedergabe" });
-  await expect(repeat).toHaveAttribute("aria-pressed", "false");
+  await expect(repeat).toHaveAccessibleName("Wiederholen: aus");
+  await expect(repeat).not.toHaveClass(/\bon\b/);
   await repeat.click();
   await expect(reply).toHaveText("Wiederholung an: Das Lied läuft in Dauerschleife.");
-  await expect(repeat).toHaveAttribute("aria-pressed", "true");
-  await expect(repeat).toHaveAttribute("title", "Wiederholung ausschalten");
+  await expect(repeat).toHaveAccessibleName("Wiederholen: Lied");
+  await expect(repeat).toHaveClass(/\bon\b/);
+  await expect(repeat).toHaveAttribute("title", "Lied wird wiederholt · antippen: endlos weiterspielen");
   await repeat.click();
-  await expect(reply).toHaveText("Wiederholung aus.");
-  await expect(repeat).toHaveAttribute("aria-pressed", "false");
+  await expect(reply).toHaveText("Endloswiedergabe an: Nach dem letzten Lied geht die Musik weiter.");
+  await expect(repeat).toHaveAccessibleName("Wiederholen: endlos");
+  await expect(repeat.locator("path.line")).toHaveCount(1);
+  await repeat.click();
+  await expect(reply).toHaveText("Endloswiedergabe aus: Nach dem letzten Lied ist Schluss.");
+  await expect(repeat).toHaveAccessibleName("Wiederholen: aus");
+  await expect(repeat).not.toHaveClass(/\bon\b/);
   await shuffle.click();
   await expect(reply).toHaveText("Zufallswiedergabe an.");
   await expect(shuffle).toHaveAttribute("aria-pressed", "true");
@@ -110,7 +118,7 @@ test("schaltet mit den Symbolknöpfen Pause, Wiederholen und Zufall", async ({ p
   await expect(shuffle).toHaveClass(/unknown/);
   await repeat.click();
   await expect(reply).toHaveText("Bei einem Sender geht das nicht: Er sucht die Lieder selbst aus.");
-  await expect(repeat).toHaveAttribute("aria-pressed", "false");
+  await expect(repeat).toHaveAccessibleName("Wiederholen");
   expect(errors).toEqual([]);
 });
 
@@ -298,7 +306,7 @@ for (const width of [320, 360, 390, 1000]) {
     // Sieben Symbolknöpfe in einer Reihe, keiner schmaler als ein Finger.
     const buttons = page.locator(".quick button");
     await expect(buttons).toHaveCount(7);
-    await expect(page.getByRole("button", { name: "Lied wiederholen" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Wiederholen: Lied" })).toHaveClass(/\bon\b/);
     const boxes = await buttons.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().toJSON() as DOMRect));
     expect(new Set(boxes.map((box) => Math.round(box.top))).size).toBe(1);
     for (const box of boxes) {

@@ -83,7 +83,16 @@ const REPEAT_WORDS = new Set([
 const REPEAT_FRAME = new Set([
   "lied", "song", "titel", "stueck", "track", "dieses", "diesen", "dieser", "aktuelle", "aktuellen", "es", "in", "immer", "lass", "lasse",
   "laufen", "spielen",
+  // „Endlos Schleife“: So trennt die Spracherkennung „Endlosschleife“ manchmal.
+  "endlos",
 ]);
+/** „Endlos weiterspielen“, „unendliche Wiedergabe“, „Autoplay“: Nach dem letzten Lied geht es weiter. */
+const ENDLESS_WORDS = new Set([
+  "endlos", "endloswiedergabe", "endlosmodus", "endlosmusik", "unendlich", "unendliche", "unendlichen", "unendlicher", "autoplay",
+]);
+const ENDLESS_FRAME = new Set(["weiterspielen", "weiter", "spielen", "wiedergabe", "modus", "musik", "laufen", "lass", "lasse", "es"]);
+/** „Don't stop the music“ wie in Music Assistant (normalisiert „don t stop the music“). */
+const DONT_STOP = /^(?:don t|dont|do not) stop(?: the)? music(?: (an|ein|aus))?$/;
 /** „Zufallswiedergabe“, „mischen“, „Shuffle“. */
 const SHUFFLE_WORDS = new Set([
   "zufallswiedergabe", "zufallsmodus", "zufallsreihenfolge", "zufalls", "zufall", "zufaellig", "zufaellige", "zufaelliger",
@@ -101,11 +110,12 @@ const SHUFFLE_FRAME = new Set([
   "playlist", "wiedergabeliste", "album", "warteschlange", "alles", "alle", "es", "sie", "durch", ...ORDER_WORDS,
 ]);
 
-type QueueModeCommand = Extract<Command, { kind: "repeat" | "shuffle" }>;
+type QueueModeCommand = Extract<Command, { kind: "repeat" | "shuffle" | "endless" }>;
 
 /**
- * Wiederholen oder Zufallswiedergabe? „Lied wiederholen“, „Wiederholung aus“, „Zufallswiedergabe an“, „der Reihe nach“.
- * Steht nichts anderes im Satz, ist es ein Schalter; „spiel Endlosschleife“ und „spiel Shuffle“ suchen dagegen ein Lied.
+ * Wiederholen, endlos weiterspielen oder Zufallswiedergabe? „Lied wiederholen“, „Wiederholung aus“, „Endlos weiterspielen“,
+ * „Zufallswiedergabe an“, „der Reihe nach“. Steht nichts anderes im Satz, ist es ein Schalter; „spiel Endlosschleife“,
+ * „spiel Endlos“ und „spiel Shuffle“ suchen dagegen ein Lied.
  */
 function queueMode(t: readonly string[]): QueueModeCommand | null {
   if (t.length === 0) return null;
@@ -124,6 +134,13 @@ function queueMode(t: readonly string[]): QueueModeCommand | null {
   if ((hasAny(REPEAT_WORDS) || again) && fits(REPEAT_WORDS, REPEAT_FRAME)) {
     // „spiel das Lied in Dauerschleife“ wiederholt; „spiel Endlosschleife“ sucht ein Lied dieses Namens.
     if (!playFirst || has("in") || has("auf") || again) return { kind: "repeat", on: !off };
+  }
+
+  const dontStop = DONT_STOP.exec(t.join(" "));
+  if (dontStop !== null) return { kind: "endless", on: dontStop[1] !== "aus" };
+  if (hasAny(ENDLESS_WORDS) && fits(ENDLESS_WORDS, ENDLESS_FRAME)) {
+    // „spiel endlos weiter“ schaltet; „spiel Endlos“ sucht ein Lied dieses Namens.
+    if (!playFirst || has("weiter") || has("weiterspielen")) return { kind: "endless", on: !off };
   }
 
   const inOrder = (has("reihe") && has("nach")) || (has("reihenfolge") && hasAny(ORDER_WORDS));

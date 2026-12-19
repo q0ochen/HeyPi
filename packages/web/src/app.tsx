@@ -438,7 +438,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
           <button
             type="button"
             key={control.id}
-            class={control.unknown === true ? "unknown" : undefined}
+            class={[control.unknown === true ? "unknown" : "", control.active === true ? "on" : ""].join(" ").trim() || undefined}
             aria-label={control.label}
             aria-pressed={control.pressed}
             title={control.hint}

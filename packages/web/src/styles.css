@@ -251,8 +251,8 @@ input:focus-visible {
   padding: 0.45rem 0;
 }
 
-/* Schalter an: Wiederholen oder Zufall läuft. */
-.quick button[aria-pressed="true"] {
+/* An: Wiederholen, endlos oder Zufall läuft. */
+.quick button.on {
   background: var(--accent);
   border-color: var(--accent);
   color: #ffffff;

@@ -50,6 +50,34 @@ describe("Wiederholen und Zufall", () => {
     expect(music.calls).toEqual(expect.arrayContaining(["repeat one", "repeat off", "shuffle an", "shuffle aus"]));
   });
 
+  it("schließt „Lied wiederholen“ und „endlos weiterspielen“ gegenseitig aus", async () => {
+    const music = new FakeMusic();
+    await say(music, "spiel das Album Come Away with Me");
+    expect(await say(music, "Endlos weiterspielen")).toEqual({
+      verstanden: true,
+      aktion: "endless",
+      antwort: "Endloswiedergabe an: Nach dem letzten Lied geht die Musik weiter.",
+    });
+    expect({ repeat: music.repeat, endless: music.endless }).toEqual({ repeat: "off", endless: true });
+    await say(music, "Lied wiederholen");
+    expect({ repeat: music.repeat, endless: music.endless }).toEqual({ repeat: "one", endless: false });
+    await say(music, "Endlos weiterspielen");
+    expect({ repeat: music.repeat, endless: music.endless }).toEqual({ repeat: "off", endless: true });
+    expect((await say(music, "Endlos aus")).antwort).toBe("Endloswiedergabe aus: Nach dem letzten Lied ist Schluss.");
+    expect({ repeat: music.repeat, endless: music.endless }).toEqual({ repeat: "off", endless: false });
+    // Ausschalten fasst das andere nicht an.
+    await say(music, "Lied wiederholen");
+    await say(music, "Endlos aus");
+    expect(music.repeat).toBe("one");
+  });
+
+  it("lässt Endlos-Weiterspielen über neue Musik hinweg an", async () => {
+    const music = new FakeMusic();
+    await say(music, "Endlos weiterspielen");
+    await say(music, "spiel Musik von Queen");
+    expect(music.endless).toBe(true);
+  });
+
   it("hört mit dem Wiederholen auf, wenn neue Musik kommt, und lässt das Mischen an", async () => {
     const music = new FakeMusic();
     await say(music, "spiel das Album Come Away with Me");
@@ -71,6 +99,7 @@ describe("Wiederholen und Zufall", () => {
     for (const command of [{ kind: "repeat", on: true }, { kind: "shuffle", on: false }] as const) {
       expect((await executeCommand(command, deps)).antwort).toBe("Bei einem Sender geht das nicht: Er sucht die Lieder selbst aus.");
     }
+    expect((await executeCommand({ kind: "endless", on: true }, deps)).antwort).toBe("Ein Sender spielt sowieso endlos weiter.");
     expect(errors).toEqual([]);
     // Ein neues Album ist kein Sender mehr: Dann geht es wieder, und das Mischen des Senders ist vorbei.
     await say(music, "spiel das Album Come Away with Me");
