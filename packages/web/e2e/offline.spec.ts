@@ -66,6 +66,10 @@ test("geht auch auf, wenn der Pi weg ist, und zeigt dann Rot", async ({ page, re
   await expect(page.locator(".pi a")).toHaveText("Pi: Nicht erreichbar seit 17:05 Uhr");
   await expect(page.locator(".pi a")).toHaveClass("rot");
   await expect(page.locator(".now")).toHaveText("HeyPi ist gerade nicht erreichbar.");
+  // Gerade dann führt die Zeile zur Statusseite: Sie liegt nicht auf dem Pi.
+  const [statusPage] = await Promise.all([page.waitForEvent("popup"), page.locator(".pi a").click()]);
+  expect(statusPage.url()).toBe(STATUS_PAGE);
+  await statusPage.close();
   // Nichts aus der Schnittstelle landet im Gemerkten.
   expect((await remembered(page)).filter((path) => path !== "/" && !path.startsWith("/assets/"))).toEqual([]);
 

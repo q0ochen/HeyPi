@@ -6,7 +6,7 @@ Eine Zeile, die sagt, wie es dem Pi geht – auch dann, wenn er weg ist:
 - **orange:** Der Pi meldet sich, aber etwas stimmt nicht, z. B. „Kabel gestört, läuft über WLAN“
 - **rot:** Seit 6 Minuten keine Meldung, „Nicht erreichbar seit 17:05 Uhr“
 
-Sie steht auf `https://status.pi.e-ip.eu`, als RSS-Feed unter `https://status.pi.e-ip.eu/?feed` und in der Web-App von HeyPi unter der Lautstärke.
+Sie steht auf `https://status.pi.e-ip.eu`, als RSS-Feed unter `https://status.pi.e-ip.eu/?feed` und in der Web-App von HeyPi unter der Lautstärke (antippen öffnet die Seite).
 
 ```
 Pi: statusmelder ── alle 2 Minuten, HTTPS ──► lima-city: melden.php ─► daten/stand.json

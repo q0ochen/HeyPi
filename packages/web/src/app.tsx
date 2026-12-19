@@ -460,7 +460,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
         <p class="volume">{music.volume}</p>
         {pi !== null && statusPage !== null && (
           <p class="pi">
-            <a class={pi.level} href={statusPage} target="_blank" rel="noopener noreferrer" title={`Pi: ${pi.text}`}>
+            <a class={pi.level} href={statusPage} target="_blank" rel="noopener noreferrer" title={`Pi: ${pi.text} – Statusseite öffnen`}>
               Pi: {pi.text}
             </a>
           </p>

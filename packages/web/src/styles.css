@@ -146,7 +146,7 @@ body {
 
 .pi a {
   color: var(--muted);
-  text-decoration: none;
+  text-underline-offset: 0.15em;
 }
 
 .pi .gruen {

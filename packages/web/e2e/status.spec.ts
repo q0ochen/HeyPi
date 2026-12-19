@@ -52,6 +52,44 @@ test("zeigt die Statuszeile in Grün, Orange und Rot", async ({ page, request })
   await expect(page.locator(".now")).toHaveText("HeyPi ist gerade nicht erreichbar. Bist du im Heimnetz oder im VPN?");
 });
 
+test("öffnet beim Anklicken die Statusseite, in jeder Farbe, und HeyPi bleibt offen", async ({ page, request }) => {
+  const opens = async () => {
+    const [statusPage] = await Promise.all([page.waitForEvent("popup"), line(page).click()]);
+    expect(statusPage.url()).toBe(STATUS_PAGE);
+    await statusPage.close();
+  };
+  await page.goto(`/#token=${E2E_TOKEN}`);
+  await expect(line(page)).toHaveClass("gruen");
+  await opens();
+
+  await setStatus(request, { stufe: "orange", text: "Kabel gestört, läuft über WLAN" });
+  await comeBack(page);
+  await expect(line(page)).toHaveClass("orange");
+  await opens();
+
+  // Rot gibt es nur, wenn auch HeyPi nicht antwortet.
+  await page.route("**/api/status", (route) => route.abort());
+  await setStatus(request, { stufe: "rot", text: "Nicht erreichbar seit 17:05 Uhr" });
+  await comeBack(page);
+  await expect(line(page)).toHaveClass("rot", { timeout: 10_000 });
+  await opens();
+  await expect(line(page)).toBeVisible();
+});
+
+test.describe("am iPhone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("ist als Link zu erkennen und lässt sich antippen", async ({ page }) => {
+    await page.goto(`/#token=${E2E_TOKEN}`);
+    await expect(line(page)).toHaveText("Pi: Alles in Ordnung");
+    // Unterstrichen wie die anderen Links in HeyPi; ohne das war es nicht zu erkennen.
+    await expect(line(page)).toHaveCSS("text-decoration-line", "underline");
+    await expect(page.locator(".bottom .link").first()).toHaveCSS("text-decoration-line", "underline");
+    const [statusPage] = await Promise.all([page.waitForEvent("popup"), line(page).tap()]);
+    expect(statusPage.url()).toBe(STATUS_PAGE);
+  });
+});
+
 test("sagt es, wenn nur die Statusseite fehlt", async ({ page, request }) => {
   await setStatus(request, { aus: true });
   await page.goto(`/#token=${E2E_TOKEN}`);
