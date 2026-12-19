@@ -36,6 +36,8 @@ export interface Config {
   readonly volumeSocket: string | null;
   /** Vermerk-Datei für „Pi neu starten“ (heypi-neustart.path wacht darüber); `null`: kein Knopf. */
   readonly rebootFile: string | null;
+  /** HEYPI_KONSOLE_AUSBLENDEN: Kalender (Namen), die langes OK an der Konsole am Fernseher aus- und wieder einblendet. */
+  readonly consoleHide: readonly string[];
 }
 
 export class ConfigError extends Error {
@@ -56,6 +58,25 @@ function flag(value: string | undefined): boolean {
 
 function list(value: string | undefined, separator: RegExp): string[] {
   return (text(value) ?? "").split(separator).filter((item) => item.length > 0);
+}
+
+/** Höchstens so viele Kalender schaltet langes OK an der Konsole. */
+const MAX_CONSOLE_HIDE = 20;
+
+/** Kalendernamen, durch „;“ getrennt (Namen dürfen „&“, „/“ und Leerstellen enthalten); doppelte zählen einmal. */
+function consoleHide(value: string | undefined): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const part of list(value, /;/)) {
+    const name = part.trim();
+    const key = name.normalize("NFC").toLocaleLowerCase("de");
+    if (name === "" || seen.has(key)) continue;
+    if (name.length > 200) throw new ConfigError(`HEYPI_KONSOLE_AUSBLENDEN: „${name.slice(0, 40)}…“ ist zu lang für einen Kalendernamen.`);
+    seen.add(key);
+    names.push(name);
+  }
+  if (names.length > MAX_CONSOLE_HIDE) throw new ConfigError(`HEYPI_KONSOLE_AUSBLENDEN: höchstens ${MAX_CONSOLE_HIDE} Kalender.`);
+  return names;
 }
 
 /** Die Adressen sind Geheimnisse: Fehlermeldungen nennen nur ihre Nummer. */
@@ -132,5 +153,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
     fakeCalendar: flag(env.HEYPI_FAKE_KALENDER),
     volumeSocket,
     rebootFile,
+    consoleHide: consoleHide(env.HEYPI_KONSOLE_AUSBLENDEN),
   };
 }

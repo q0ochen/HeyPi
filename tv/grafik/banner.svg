@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+  <!-- Banner der TV-App (Google-TV-Oberfläche), 320 × 180; das Zeichen ist das der Web-App (π mit Schallwellen). -->
+  <rect width="320" height="180" fill="#0b0d10"/>
+  <g transform="translate(28 46) scale(0.172)">
+    <rect width="512" height="512" rx="112" fill="#3730a3"/>
+    <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M104 176 H300" stroke-width="44"/>
+      <path d="M160 180 V352" stroke-width="44"/>
+      <path d="M246 180 V318 Q246 352 280 352" stroke-width="44"/>
+      <path d="M352 214 Q384 264 352 314" stroke-width="30" opacity="0.9"/>
+      <path d="M404 176 Q456 264 404 352" stroke-width="30" opacity="0.6"/>
+    </g>
+  </g>
+  <text x="134" y="94" font-family="DejaVu Sans" font-weight="bold" font-size="40" fill="#ffffff">HeyPi</text>
+  <text x="136" y="124" font-family="DejaVu Sans Mono" font-size="17" fill="#d6dae2">Konsole</text>
+</svg>

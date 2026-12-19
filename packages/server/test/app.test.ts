@@ -118,6 +118,7 @@ describe("Schnittstelle", () => {
         wiederholen: "off",
         zufall: false,
         endlos: false,
+        favorit: false,
       },
     });
     await server.inject({ method: "POST", url: "/api/befehl", headers: auth, payload: { text: "spiel Radio Bayern 3" } });
@@ -167,6 +168,7 @@ describe("Schnittstelle", () => {
         wiederholen: null,
         zufall: null,
         endlos: null,
+        favorit: null,
         fehler: "Music Assistant antwortet gerade nicht.",
       },
     });
@@ -282,6 +284,18 @@ describe("Kalender und Monitor-Schlüssel", () => {
     expect(response.statusCode).toBe(200);
   });
 
+  it("nennt der Konsole die Kalender für langes OK, auch mit dem Monitor-Schlüssel", async () => {
+    const server = await buildApp({ token: TOKEN, monitorToken: MONITOR, music: new FakeMusic(), consoleHide: ["Work & Family"] });
+    for (const headers of [auth, monitorAuth]) {
+      const response = await server.inject({ method: "GET", url: "/api/konsole", headers });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ ausblenden: ["Work & Family"] });
+    }
+    expect((await server.inject({ method: "GET", url: "/api/konsole" })).statusCode).toBe(401);
+    const none = await calendarApp();
+    expect((await none.inject({ method: "GET", url: "/api/konsole", headers: auth })).json()).toEqual({ ausblenden: [] });
+  });
+
   it("sagt ohne eingetragenen Kalender, wie man ihn einträgt", async () => {
     const server = await calendarApp(false);
     const response = await server.inject({ method: "GET", url: "/api/kalender?von=2026-12-07&bis=2026-12-13", headers: auth });
@@ -297,6 +311,7 @@ describe("Web-App", () => {
     mkdirSync(join(webDir, "assets"));
     writeFileSync(join(webDir, "index.html"), "<!doctype html><title>HeyPi</title>");
     writeFileSync(join(webDir, "monitor.html"), "<!doctype html><title>HeyPi · Monitor</title>");
+    writeFileSync(join(webDir, "konsole.html"), "<!doctype html><title>HeyPi · Konsole</title>");
     writeFileSync(join(webDir, "assets", "index-abc123.js"), "console.log('HeyPi');");
   });
 
@@ -318,6 +333,15 @@ describe("Web-App", () => {
     expect(response.statusCode).toBe(200);
     expect(response.body).toContain("<title>HeyPi · Monitor</title>");
     expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
+    expect(response.headers["cache-control"]).toBe("no-cache");
+  });
+
+  it("liefert die Konsole für den Fernseher unter /konsole", async () => {
+    const server = await app(new FakeMusic(), webDir);
+    const response = await server.inject({ method: "GET", url: "/konsole" });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("<title>HeyPi · Konsole</title>");
+    expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
     expect(response.headers["cache-control"]).toBe("no-cache");
   });
 

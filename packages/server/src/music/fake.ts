@@ -1,8 +1,10 @@
 import { germanTokens, type MediaKind } from "@heypi/core";
 import {
+  FavoriteError,
   MusicCommandError,
   QueueLockedError,
   StationSeedError,
+  type FavoriteResult,
   type MusicItem,
   type MusicPort,
   type NowPlaying,
@@ -10,6 +12,10 @@ import {
   type PlayerStatus,
   type RepeatMode,
 } from "./port";
+
+function favoriteKey(track: NowPlaying): string {
+  return `${track.title}|${track.artists.join(", ")}`;
+}
 
 /** Ein kleiner Katalog für Entwicklung und Tests. */
 export const FAKE_CATALOG: readonly MusicItem[] = [
@@ -42,6 +48,8 @@ export class FakeMusic implements MusicPort {
   endless = false;
   /** Ein Sender läuft: Wie Music Assistant mischt die Attrappe dann selbst und lehnt Wiederholen und Mischen ab. */
   dynamic = false;
+  /** Favoriten nach Titel und Künstler (Lieder der Attrappe haben nicht immer eine eigene Kennung). */
+  readonly favorites = new Set<string>();
   readonly calls: string[] = [];
   /** Wird gesetzt, damit der nächste Aufruf mit diesem Fehler scheitert. */
   failure: Error | null = null;
@@ -136,15 +144,28 @@ export class FakeMusic implements MusicPort {
     this.endless = on;
   }
 
+  async addFavorite(): Promise<FavoriteResult> {
+    this.record("favorit");
+    const track = this.state === "idle" ? null : this.describeCurrent();
+    if (track === null) throw new FavoriteError("nothing");
+    if (track.kind !== "track") throw new FavoriteError("notTrack");
+    const key = favoriteKey(track);
+    const already = this.favorites.has(key);
+    this.favorites.add(key);
+    return { track, already };
+  }
+
   async status(): Promise<PlayerStatus> {
     this.record("status");
+    const nowPlaying = this.state === "idle" ? null : this.describeCurrent();
     return {
       state: this.state,
       volume: this.volume,
-      nowPlaying: this.state === "idle" ? null : this.describeCurrent(),
+      nowPlaying,
       repeat: this.dynamic ? null : this.repeat,
       shuffle: this.dynamic ? null : this.shuffle,
       endless: this.dynamic ? null : this.endless,
+      favorite: nowPlaying?.kind === "track" ? this.favorites.has(favoriteKey(nowPlaying)) : null,
     };
   }
 

@@ -112,6 +112,31 @@ const SHUFFLE_FRAME = new Set([
 
 type QueueModeCommand = Extract<Command, { kind: "repeat" | "shuffle" | "endless" }>;
 
+// Favorit: „Lied als Favorit merken“, „zu meinen Favoriten hinzufügen“, „das Lied gefällt mir“, „merk dir das Lied“.
+// Nur Sätze ohne Spiel-Verb: „spiel meine Favoriten“ bleibt ein Musikwunsch.
+const FAVORITE_WORDS = new Set(["favorit", "favoriten", "favorite", "favorites", "lieblingslied", "lieblingslieder", "lieblingssong", "lieblingssongs"]);
+const FAVORITE_FRAME = new Set([
+  "als", "zu", "zum", "zur", "in", "ist", "den", "die", "das", "dem", "der", "meinen", "meine", "meinem", "meiner", "mein", "ein", "einen", "neuer", "neues",
+  "hinzufuegen", "hinzu", "fuege", "fueg", "markieren", "markiere", "markier", "merken", "merke", "merk", "speichern", "speichere", "speicher",
+  "machen", "mach", "mache", "setzen", "setze", "setz", "nehmen", "nimm", "aufnehmen", "packen", "pack", "packe", "add", "to",
+  "lied", "song", "titel", "stueck", "track", "dieses", "diesen", "dies", "es", "aktuelle", "aktuellen", "laufende", "laufenden", "hier", "dir", "mir",
+]);
+const LIKE = [
+  /^(?:(?:das|dieses|der|dieser|den|diesen) (?:lied|song|titel|stueck) |das )?gefaellt mir(?: gut| sehr| sehr gut| richtig gut| total)?$/,
+  /^(?:(?:das|dieses) (?:lied|song|titel|stueck) |das )?mag ich(?: sehr)?$/,
+  /^ich mag (?:das|dieses|den|diesen) (?:lied|song|titel|stueck)(?: sehr)?$/,
+  /^merke? (?:dir )?(?:das|dieses|den|diesen) (?:lied|song|titel|stueck)$/,
+  /^(?:like|daumen hoch|stern|sternchen)$/,
+];
+
+function isFavorite(t: readonly string[]): boolean {
+  // „Ist das ein Favorit?“ fragt nur.
+  if (t[0] === "ist") return false;
+  if (t.some((word) => FAVORITE_WORDS.has(word)) && t.every((word) => FAVORITE_WORDS.has(word) || FAVORITE_FRAME.has(word))) return true;
+  const joined = t.join(" ");
+  return LIKE.some((pattern) => pattern.test(joined));
+}
+
 /**
  * Wiederholen, endlos weiterspielen oder Zufallswiedergabe? „Lied wiederholen“, „Wiederholung aus“, „Endlos weiterspielen“,
  * „Zufallswiedergabe an“, „der Reihe nach“. Steht nichts anderes im Satz, ist es ein Schalter; „spiel Endlosschleife“,
@@ -380,6 +405,7 @@ export function parseCommand(text: string): Command {
   // Vor dem Umformulieren: „mach die Wiederholung an“ hieße sonst „spiel die Wiederholung“.
   const mode = queueMode(norms(words));
   if (mode !== null) return mode;
+  if (isFavorite(norms(words))) return { kind: "favorite" };
   const phrased = rephrased(words) ?? words;
   const phrasedMode = phrased === words ? null : queueMode(norms(phrased));
   if (phrasedMode !== null) return phrasedMode;

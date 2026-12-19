@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HeyPi</string>
+    <string name="nicht_erreichbar">HeyPi ist nicht erreichbar.\nIst der Pi an und per Kabel im Heimnetz?</string>
+    <string name="zu_alt">Auf dem Pi läuft eine HeyPi-Fassung ohne Konsole.\nBitte aktualisieren: sudo heypi update</string>
+    <string name="antwortet_nicht">HeyPi antwortet mit Fehler %1$d.</string>
+    <string name="neuer_versuch">Neuer Versuch in 30 Sekunden · Zurück beendet die App</string>
+</resources>

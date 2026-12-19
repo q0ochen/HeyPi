@@ -8,11 +8,13 @@ export default defineConfig({
   build: {
     target: ["es2022", "safari16.4"],
     assetsInlineLimit: 0,
-    // Zwei Einstiege: die Web-App und die Monitor-Seite für den Bildschirm am Pi (lädt nur, was sie braucht).
+    // Drei Einstiege: die Web-App, die Monitor-Seite für den Bildschirm am Pi und die Konsole für den Fernseher
+    // (jede lädt nur, was sie braucht).
     rolldownOptions: {
       input: {
         index: fileURLToPath(new URL("index.html", import.meta.url)),
         monitor: fileURLToPath(new URL("monitor.html", import.meta.url)),
+        konsole: fileURLToPath(new URL("konsole.html", import.meta.url)),
       },
     },
   },

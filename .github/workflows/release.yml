@@ -1,7 +1,7 @@
 name: Release
 
 # Florian veröffentlicht ein Release auf GitHub (Tag v<Version>, Ziel main);
-# dieser Ablauf prüft den Stand, baut das Archiv und hängt es samt Prüfsumme an.
+# dieser Ablauf prüft den Stand, baut das Archiv und hängt es samt Prüfsumme an – dazu die TV-App (APK).
 # Bleibt der Lauf aus (so am 07.12.2026 bei v0.1.1): Actions → Release → Run workflow → Tag eintragen.
 on:
   release:
@@ -39,7 +39,7 @@ jobs:
         run: npm ci
 
       - name: Shell-Skripte prüfen (shellcheck)
-        run: shellcheck -s bash deploy/install.sh deploy/heypi deploy/heypi-kiosk packages/web/scripts/icons.sh
+        run: shellcheck -s bash deploy/install.sh deploy/heypi deploy/heypi-kiosk packages/web/scripts/icons.sh packages/web/scripts/schrift.sh tv/build.sh tv/grafik/erzeugen.sh
 
       - name: npm run check
         run: npm run check
@@ -51,3 +51,43 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$RELEASE_TAG" release/heypi-*.tar.gz release/heypi-*.tar.gz.sha256 --clobber
+
+  tv:
+    name: TV-App bauen und anhängen
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Tag und Version passen zusammen
+        run: test "$RELEASE_TAG" = "v$(node -p 'require("./package.json").version')"
+
+      - name: Android-SDK (build-tools 35.0.0, Plattform 35)
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0" "platforms;android-35" > /dev/null'
+
+      # Fester Schlüssel nur, wenn er als Secret hinterlegt ist (docs/FERNSEHER.md); sonst einer nur für diesen Bau.
+      - name: Signaturschlüssel aus den Secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.KONSOLE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/konsole.p12"
+            echo "KONSOLE_KEYSTORE=$RUNNER_TEMP/konsole.p12" >> "$GITHUB_ENV"
+          else
+            echo "::notice::Kein Signaturschlüssel hinterlegt: Die App bekommt einen Schlüssel nur für diesen Bau."
+          fi
+
+      - name: TV-App bauen
+        env:
+          KONSOLE_KEYSTORE_PASSWORT: ${{ secrets.KONSOLE_KEYSTORE_PASSWORT }}
+          KONSOLE_KEY_ALIAS: ${{ secrets.KONSOLE_KEY_ALIAS }}
+          KONSOLE_KEY_PASSWORT: ${{ secrets.KONSOLE_KEY_PASSWORT }}
+        run: tv/build.sh
+
+      - name: An das Release hängen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" tv/build/heypi-konsole-*.apk tv/build/heypi-konsole-*.apk.sha256 --clobber

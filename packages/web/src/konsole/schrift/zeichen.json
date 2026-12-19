@@ -1,0 +1,20 @@
+{
+  "beschreibung": "Zeichen der mitgelieferten Schrift (DejaVu Sans Mono, verkleinert mit scripts/schrift.sh, je Schnitt etwa 17 KB). Alles andere zeichnet die Konsole in einem Kästchen fester Breite, damit die Spalten stehen bleiben.",
+  "bereiche": [
+    ["0020", "007E"],
+    ["00A0", "017F"],
+    ["2010", "2027"],
+    ["2030", "203A"],
+    ["20AC", "20AC"],
+    ["2122", "2122"],
+    ["2190", "2199"],
+    ["2212", "2212"],
+    ["221E", "221E"],
+    ["2260", "2260"],
+    ["2264", "2265"],
+    ["2500", "25FF"],
+    ["2605", "2606"],
+    ["2713", "2718"],
+    ["FFFD", "FFFD"]
+  ]
+}

@@ -32,6 +32,14 @@ export interface PlayerStatus {
   readonly shuffle: boolean | null;
   /** Endlos weiterspielen (Music Assistant: Autoplay); `null`, wenn unbekannt oder bei einem Sender. */
   readonly endless: boolean | null;
+  /** Das laufende Lied ist ein Favorit; `null`, wenn kein Lied läuft (auch bei einem Radiosender). */
+  readonly favorite: boolean | null;
+}
+
+/** Ergebnis von „zu den Favoriten“: welches Lied, und ob es das schon war. */
+export interface FavoriteResult {
+  readonly track: NowPlaying;
+  readonly already: boolean;
 }
 
 /** Was HeyPi von einer Musikquelle braucht. Adapter: Music Assistant; Attrappe für Tests. */
@@ -68,6 +76,12 @@ export interface MusicPort {
    * @throws QueueLockedError bei einem Sender.
    */
   setEndless(on: boolean): Promise<void>;
+  /**
+   * Das laufende Lied zu den Favoriten; Music Assistant gibt es an den Anbieter weiter (Apple Music: Favorit).
+   * Entfernen gibt es bewusst nicht: Music Assistant meldete Apple dann „Weniger vorschlagen“.
+   * @throws FavoriteError, wenn kein Lied läuft oder ein Radiosender.
+   */
+  addFavorite(): Promise<FavoriteResult>;
 }
 
 export class MusicError extends Error {
@@ -107,6 +121,14 @@ export class StationSeedError extends MusicError {
   override readonly name = "StationSeedError";
   constructor(readonly reason: "nothing" | "notTrack") {
     super(reason === "nothing" ? "Kein Titel, aus dem ein Sender werden kann." : "Ein Radiosender taugt nicht als Grundlage für einen Sender.");
+  }
+}
+
+/** Kein Lied, das ein Favorit werden kann: nichts in der Warteschlange oder ein Radiosender. */
+export class FavoriteError extends MusicError {
+  override readonly name = "FavoriteError";
+  constructor(readonly reason: "nothing" | "notTrack") {
+    super(reason === "nothing" ? "Kein Lied, das ein Favorit werden kann." : "Bei einem Radiosender ist das einzelne Lied unbekannt.");
   }
 }
 

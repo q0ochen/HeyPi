@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { ApiError, authorizationValue, createApi, describeMusic, UnauthorizedError, type HeyPiApi, type MusicLines } from "./api";
 import { controls, type Control } from "./controls";
 import { AT_DRAFT, newer, older, remember, type Recall } from "./history";
-import { ControlIcon } from "./icons";
+import { ControlIcon, StarIcon } from "./icons";
 import { copyText } from "./platform/clipboard";
 import type { SpeechRecognizer } from "./platform/recognition";
 import type { Speaker } from "./platform/speech";
@@ -30,10 +30,19 @@ type SiriCopy = "idle" | "copied" | "manual";
 
 /** Der Satz hinter dem Titel-Link: macht aus dem laufenden Lied einen Sender. */
 const STATION_COMMAND = "Sender aus diesem Lied";
+/** Der Satz hinter dem Stern: das laufende Lied zu den Favoriten (Music Assistant gibt es an Apple Music weiter). */
+const FAVORITE_COMMAND = "Lied als Favorit merken";
+
+/** Was der Stern neben dem Titel sagt; abwählen gibt es nicht (Music Assistant meldete Apple sonst „Weniger vorschlagen“). */
+const STAR_LABELS = {
+  on: { label: "Schon ein Favorit", hint: "Schon ein Favorit – entfernen geht in Apple Music" },
+  off: { label: "Als Favorit merken", hint: "Als Favorit merken – Apple Music erfährt es" },
+  unknown: { label: "Favorit", hint: "Favoriten gehen nur mit Liedern, nicht mit Radiosendern" },
+} as const;
 
 /** Eine Meldung statt des Titels; die Lautstärke ist dann unbekannt. */
 function messageLines(message: string): MusicLines {
-  return { lead: message, title: null, station: false, volume: "Lautstärke unbekannt" };
+  return { lead: message, title: null, station: false, star: null, volume: "Lautstärke unbekannt" };
 }
 
 /** Ein Zeichen, das ins Textfeld gehört (kein Leerzeichen, keine Taste wie Tab oder Pfeil). */
@@ -274,6 +283,11 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     void send([STATION_COMMAND]);
   };
 
+  const onStar = () => {
+    prepareSpeech();
+    void send([FAVORITE_COMMAND]);
+  };
+
   const openGuide = () => {
     setKeyPanel(false);
     setRebootAsk(false);
@@ -390,6 +404,18 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
                 </button>
               ) : (
                 <span class="title">{music.title}</span>
+              )}
+              {music.star !== null && (
+                <button
+                  type="button"
+                  class={`star ${music.star}`}
+                  aria-label={STAR_LABELS[music.star].label}
+                  title={STAR_LABELS[music.star].hint}
+                  disabled={busy}
+                  onClick={onStar}
+                >
+                  <StarIcon filled={music.star === "on"} />
+                </button>
               )}
             </>
           )}

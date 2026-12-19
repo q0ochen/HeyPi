@@ -207,8 +207,37 @@ test("macht per Klick auf den Titel einen Sender aus dem laufenden Lied", async 
   await page.getByRole("textbox", { name: "Befehl" }).fill("Spiel Radio Bayern 3");
   await page.keyboard.press("Enter");
   await expect(page.locator(".now .title")).toHaveText("BAYERN 3");
-  await expect(page.locator(".now button")).toHaveCount(0);
+  await expect(page.locator(".now .link")).toHaveCount(0);
   await expect(page.locator(".volume")).toHaveText(/^Lautstärke \d+ %$/);
+  expect(errors).toEqual([]);
+});
+
+test("merkt sich das laufende Lied mit dem Stern als Favorit und erklärt ihn beim Radiosender", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto(`/#token=${E2E_TOKEN}`);
+  await page.getByRole("textbox", { name: "Befehl" }).fill("spiel Hallelujah von Leonard Cohen");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".now .title")).toHaveText("Hallelujah – Leonard Cohen");
+  const star = page.locator(".now .star");
+  await expect(star).toHaveAccessibleName("Als Favorit merken");
+  await expect(star).toHaveClass(/\boff\b/);
+  await star.click();
+  await expect(page.locator(".answer.latest .said")).toHaveText("„Lied als Favorit merken“");
+  await expect(page.locator(".answer.latest .reply")).toHaveText("Hallelujah ist jetzt ein Favorit.");
+  await expect(star).toHaveClass(/\bon\b/);
+  await expect(star).toHaveAccessibleName("Schon ein Favorit");
+  await expect(star).toHaveAttribute("title", "Schon ein Favorit – entfernen geht in Apple Music");
+  // Ein zweites Mal entfernt nichts: Music Assistant meldete Apple sonst „Weniger vorschlagen“.
+  await star.click();
+  await expect(page.locator(".answer.latest .reply")).toHaveText("Hallelujah ist schon ein Favorit.");
+  await expect(star).toHaveClass(/\bon\b/);
+
+  await page.getByRole("textbox", { name: "Befehl" }).fill("Spiel Radio Bayern 3");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".now .title")).toHaveText("BAYERN 3");
+  await expect(star).toHaveClass(/\bunknown\b/);
+  await star.click();
+  await expect(page.locator(".answer.latest .reply")).toHaveText("Bei einem Radiosender kenne ich das einzelne Lied nicht. Favoriten gehen nur mit Liedern.");
   expect(errors).toEqual([]);
 });
 

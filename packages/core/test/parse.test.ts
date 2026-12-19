@@ -244,6 +244,37 @@ describe("Wiederholen und Zufall", () => {
   });
 });
 
+describe("Favoriten", () => {
+  it.each([
+    "Lied als Favorit merken",
+    "Hey Pi, Lied als Favorit merken",
+    "Favorit",
+    "Als Favorit markieren",
+    "Füge das Lied zu meinen Favoriten hinzu",
+    "Füg den Song zu den Favoriten hinzu",
+    "Zu den Favoriten hinzufügen bitte",
+    "Mach das zum Favoriten",
+    "Nimm das Lied in meine Favoriten",
+    "Das ist mein neues Lieblingslied",
+    "Das Lied gefällt mir",
+    "Gefällt mir sehr gut",
+    "Dieses Lied mag ich",
+    "Ich mag diesen Song",
+    "Merk dir das Lied",
+    "Daumen hoch",
+  ])("„%s“", (text) => {
+    expect(parseCommand(text)).toEqual({ kind: "favorite" });
+  });
+
+  it("lässt Musikwünsche und Fragen in Ruhe", () => {
+    expect(asPlay(parseCommand("Spiel meine Favoriten"))).toMatchObject({ query: "meine Favoriten" });
+    expect(asPlay(parseCommand("Spiel das Lied Favorit"))).toMatchObject({ mediaKind: "track", query: "Favorit" });
+    expect(parseCommand("Ist das ein Favorit?").kind).toBe("unknown");
+    expect(parseCommand("Favorit entfernen").kind).toBe("unknown");
+    expect(parseCommand("Das gefällt mir nicht").kind).toBe("unknown");
+  });
+});
+
 describe("Unverstandenes", () => {
   it("meldet Unbekanntes mit dem bereinigten Text", () => {
     expect(parseCommand("Hey Pi, wie wird das Wetter?")).toEqual({ kind: "unknown", text: "wie wird das Wetter" });

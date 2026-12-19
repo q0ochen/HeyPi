@@ -2,11 +2,11 @@
 
 Sprachsteuerung für den Raspberry Pi: „Hey Pi, spiel Musik von Norah Jones“ – und die Lautsprecher am Pi spielen. Bedienung über einen Siri-Kurzbefehl oder eine Web-App mit großem Mikrofon-Knopf. Die Spracherkennung läuft auf dem iPhone bzw. im Browser; der Pi bekommt nur Text, versteht ihn mit festen deutschen Satzmustern und steuert [Music Assistant](https://www.music-assistant.io/). Keine Cloud, keine Kosten.
 
-Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche. Dieselbe Woche gibt es als sparsame **Text-Ansicht** fürs Terminal, auch per SSH (`heypi-monitor text`).
+Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche. Dieselbe Woche gibt es als sparsame **Text-Ansicht** fürs Terminal, auch per SSH (`heypi-monitor text`), und als **Konsole für den Fernseher** (`/konsole`): eine kleine App für den Chromecast mit Google TV zeigt sie im Vollbild, bedient mit der Fernbedienung – [docs/FERNSEHER.md](docs/FERNSEHER.md).
 
 „Lauter“, „leiser“ und „Lautstärke 30 Prozent“ regeln die **Lautstärke des ganzen Pi** (dieselbe wie der Lautsprecher-Regler auf dem Desktop); Music Assistant spielt immer mit 100 %.
 
-> Stand: Version 0.2 – Musik per Text und Sprache, Web-App, Monitor mit Wochenkalender, Einrichtungsskript für den Pi. Getestet gegen Music Assistant 2.10.15 mit squeezelite.
+> Stand: Version 0.2 – Musik per Text und Sprache, Web-App, Monitor mit Wochenkalender, Konsole für den Fernseher, Einrichtungsskript für den Pi. Getestet gegen Music Assistant 2.10.15 mit squeezelite.
 
 ## Was HeyPi versteht
 
@@ -22,6 +22,7 @@ Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als W
 | „Nächstes Lied“, „zurück“ | springt |
 | „Lied wiederholen“, „Wiederholung aus“ | spielt das laufende Lied in Dauerschleife bzw. hört damit auf; neue Musik („Spiel …“) beendet die Wiederholung |
 | „Endlos weiterspielen“, „Endlos aus“ | nach dem letzten Lied der Warteschlange geht die Musik weiter (in Music Assistant „Autoplay“, früher „Don't stop the music“); schließt „Lied wiederholen“ aus und bleibt bei neuer Musik an |
+| „Lied als Favorit merken“, „Das Lied gefällt mir“ | legt das laufende Lied zu den Favoriten; Music Assistant gibt es an Apple Music weiter (in der Web-App: der Stern rechts neben dem Titel). Entfernen geht nur in Apple Music – Music Assistant meldete Apple sonst „Weniger vorschlagen“ |
 | „Zufallswiedergabe an“, „Zufallswiedergabe aus“ | mischt die Warteschlange bzw. spielt wieder der Reihe nach (bei einem Sender geht beides nicht: Er sucht die Lieder selbst aus) |
 | „Lauter“, „leiser“, „Lautstärke 30 Prozent“ | ändert die Lautstärke |
 | „Was läuft gerade?“ | sagt Titel und Künstler |
@@ -29,7 +30,7 @@ Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als W
 
 „Hey Pi“ und Höflichkeiten („bitte“, „mal“) dürfen davorstehen; Umformulierungen wie „Kannst du Queen spielen?“, „Ich will Radio Bayern 3 hören“ oder „Mach die Musik aus“ klappen auch. Erkennungsfehler wie „Nora Jones“ gleicht HeyPi über den Klang aus (Kölner Phonetik).
 
-Die Web-App zeigt die Sätze unten unter **Befehle**; ein Klick legt einen Satz ins Eingabefeld. Das Feld bedient sich wie eine Befehlszeile: ↑ und ↓ holen frühere Eingaben zurück, Esc leert es, und am Rechner kann man einfach lostippen. Darunter liegt eine Steuerleiste aus Symbolen: zurück, Pause/Weiter, nächstes Lied, Wiederholen, Zufallswiedergabe, leiser, lauter. Der Wiederholen-Knopf schaltet reihum: Lied wiederholen, endlos weiterspielen (∞), aus. Was an ist, ist hervorgehoben; bei einem Sender sind Wiederholen und Zufall blass.
+Die Web-App zeigt die Sätze unten unter **Befehle**; ein Klick legt einen Satz ins Eingabefeld. Das Feld bedient sich wie eine Befehlszeile: ↑ und ↓ holen frühere Eingaben zurück, Esc leert es, und am Rechner kann man einfach lostippen. Darunter liegt eine Steuerleiste aus Symbolen: zurück, Pause/Weiter, nächstes Lied, Wiederholen, Zufallswiedergabe, leiser, lauter. Der Wiederholen-Knopf schaltet reihum: Lied wiederholen, endlos weiterspielen (∞), aus. Was an ist, ist hervorgehoben; bei einem Sender sind Wiederholen und Zufall blass. Der Stern rechts neben dem Titel macht das laufende Lied zum Favoriten (gefüllt: schon einer).
 
 ## Aufbau
 
@@ -39,15 +40,17 @@ Browser (Web-App)  ───────┼─ HTTPS ─► nginx ─► HeyPi (
 später Claude (MCP) ──────┘                         │          (Apple Music, Radio)
 Kiosk-Chromium am Pi (/monitor) ── http://127.0.0.1 ─┤
 Terminal (heypi-monitor text) ──── http://127.0.0.1 ─┤
+Chromecast, TV-App (/konsole) ──── HTTPS über nginx ─┤
                                                     ├──► Google Kalender (Privatadresse im iCal-Format)
                                                     └──► heypi-lautstaerke (als Desktop-Benutzer) ─► PipeWire (Lautstärke des Pi)
 ```
 
 | Paket | Inhalt |
 |---|---|
-| `packages/core` | Satzmuster, unscharfer Abgleich, Antwortsätze, Kalendertage und Zeitzonen – ohne Ein- und Ausgabe |
-| `packages/server` | Schnittstelle (Fastify), Adapter für Music Assistant und iCal-Kalender (ical.js), Attrappen; dazu der Lautstärke-Helfer und die Text-Ansicht (`src/terminal/`) als eigene kleine Programme |
-| `packages/web` | Web-App und Monitor-Seite (Vite + Preact) |
+| `packages/core` | Satzmuster, unscharfer Abgleich, Antwortsätze, Kalendertage und Zeitzonen, der Zeichner der Text-Ansicht (`src/textview/`) – ohne Ein- und Ausgabe |
+| `packages/server` | Schnittstelle (Fastify), Adapter für Music Assistant und iCal-Kalender (ical.js), Attrappen; dazu der Lautstärke-Helfer und die Text-Ansicht fürs Terminal (`src/terminal/`) als eigene kleine Programme |
+| `packages/web` | Web-App und Monitor-Seite (Vite + Preact), Konsole für den Fernseher (`src/konsole/`, ohne Preact) |
+| `tv` | TV-App „HeyPi“ für Android TV / Google TV: eine Activity mit WebView, gebaut ohne Gradle (`tv/build.sh`) |
 
 ## Schnittstelle
 
@@ -64,7 +67,7 @@ Content-Type: application/json
 { "verstanden": true, "aktion": "play", "antwort": "Ich spiele Musik von Norah Jones.", "erkannt": "Spiel Musik von Norah Jones", "gespielt": { "art": "artist", "name": "Norah Jones", "kuenstler": [] } }
 ```
 
-Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrscheinlichste zuerst). `GET /api/status` meldet Musik, Lautstärke und ob Music Assistant erreichbar ist.
+Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrscheinlichste zuerst). `GET /api/status` meldet Musik, Lautstärke, Wiederholen, Zufall, endlos, ob das laufende Lied ein Favorit ist (`favorit`) und ob Music Assistant erreichbar ist.
 
 `GET /api/kalender?von=2026-12-07&bis=2026-12-13` liefert die Termine der Tage (höchstens sechs Wochen, `bis` einschließlich): Wiederholungen aufgeklappt, abgesagte Termine weggelassen, eigene Absagen als `"abgesagt": true`, doppelte Termine aus mehreren Kalendern nur einmal.
 
@@ -74,7 +77,7 @@ Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrsch
   "termine": [{ "id": "…", "titel": "Elternabend", "beginn": "2026-12-10T17:00:00.000Z", "ende": "2026-12-10T18:30:00.000Z", "ganztags": false, "abgesagt": true, "kalender": 0 }] }
 ```
 
-Ganztägiges steht als Tag mit ausschließendem Ende (`"beginn": "2026-12-09", "ende": "2026-12-12"`). Der Monitor hat einen eigenen Schlüssel (`HEYPI_MONITOR_TOKEN`), der sich getrennt erneuern lässt; er darf Kalender und Status lesen und Befehle schicken.
+Ganztägiges steht als Tag mit ausschließendem Ende (`"beginn": "2026-12-09", "ende": "2026-12-12"`). Der Monitor hat einen eigenen Schlüssel (`HEYPI_MONITOR_TOKEN`), der sich getrennt erneuern lässt; er darf Kalender und Status lesen und Befehle schicken. `GET /api/konsole` nennt der Konsole die Kalender, die langes OK aus- und einblendet (`{ "ausblenden": ["Work & Family"] }`).
 
 ## Einstellungen
 
@@ -95,6 +98,7 @@ Der Server liest seine Einstellungen aus der Umgebung (auf dem Pi aus `/etc/heyp
 | `HEYPI_KALENDER_ICH` | aus der Kalender-Adresse | eigene E-Mail-Adressen, um eigene Absagen zu erkennen |
 | `HEYPI_KALENDER_MINUTEN` | `10` | so lange gilt ein Abruf der Kalender |
 | `HEYPI_ZEITZONE` | `Europe/Berlin` | Tagesgrenzen und Zeiten ohne Zone |
+| `HEYPI_KONSOLE_AUSBLENDEN` | – | Kalender (Namen wie in Google Kalender, mehrere durch `;`), die langes OK an der Konsole aus- und einblendet (setzt `sudo heypi konsole ausblenden`) |
 
 ## Entwickeln
 
@@ -113,11 +117,11 @@ npm run build --workspace @heypi/web
 npm run dev:server   # http://127.0.0.1:8930/#token=nur-zum-entwickeln-1234
 ```
 
-Wird auf GitHub ein Release veröffentlicht (Tag `v<Version>`), baut GitHub Actions das Archiv mit Server-Bündel, Web-App, Einrichtungsskript und Lizenzen und hängt es samt Prüfsumme an.
+Wird auf GitHub ein Release veröffentlicht (Tag `v<Version>`), baut GitHub Actions das Archiv mit Server-Bündel, Web-App, Einrichtungsskript und Lizenzen und hängt es samt Prüfsumme an, dazu die TV-App (`heypi-konsole-<Version>.apk`). Die TV-App baut `tv/build.sh` auch lokal (braucht JDK 17 und im Android-SDK `build-tools;35.0.0` und `platforms;android-35`).
 
 ## Auf dem Pi einrichten
 
-Kurz: Release laden, Prüfsumme prüfen, `sudo bash heypi-<Version>/deploy/install.sh`. Das Skript richtet HeyPi, Music Assistant (Podman-Container), squeezelite und nginx ein und lässt sich gefahrlos wiederholen. Danach verwaltet der Befehl `heypi` alles (`status`, `schluessel`, `ma-schluessel`, `kalender`, `monitor an`, `update` …). Schritt für Schritt: [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md).
+Kurz: Release laden, Prüfsumme prüfen, `sudo bash heypi-<Version>/deploy/install.sh`. Das Skript richtet HeyPi, Music Assistant (Podman-Container), squeezelite und nginx ein und lässt sich gefahrlos wiederholen. Danach verwaltet der Befehl `heypi` alles (`status`, `schluessel`, `ma-schluessel`, `kalender`, `monitor an`, `konsole`, `update` …). Schritt für Schritt: [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md).
 
 ## Siri-Kurzbefehl
 
@@ -125,4 +129,4 @@ Anleitung: [docs/SIRI-KURZBEFEHL.md](docs/SIRI-KURZBEFEHL.md).
 
 ## Lizenz
 
-[CC0 1.0](LICENSE) – gemeinfrei. Teile der Sprachlogik und der Spracheingabe stammen aus [Drink With Me](https://github.com/q0ochen/DrinkWithMe) (ebenfalls CC0). Die Lizenzen der eingebündelten Pakete liegen jedem Release bei (`THIRD-PARTY-LICENSES.txt`); darunter [ical.js](https://github.com/kewisch/ical.js) unter der MPL-2.0, unverändert eingebündelt.
+[CC0 1.0](LICENSE) – gemeinfrei. Teile der Sprachlogik und der Spracheingabe stammen aus [Drink With Me](https://github.com/q0ochen/DrinkWithMe) (ebenfalls CC0). Die Lizenzen der eingebündelten Pakete liegen jedem Release bei (`THIRD-PARTY-LICENSES.txt`); darunter [ical.js](https://github.com/kewisch/ical.js) unter der MPL-2.0, unverändert eingebündelt. Die Konsole liefert [DejaVu Sans Mono](https://dejavu-fonts.github.io/) mit, auf die nötigen Zeichen verkleinert (Lizenz in `packages/web/src/konsole/schrift/LICENSE-DejaVu.txt` und in der Schrift selbst).

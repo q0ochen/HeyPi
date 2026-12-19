@@ -1,5 +1,6 @@
 import { ALL_MEDIA_KINDS, answers, defaultRanker, type Choice, type Command, type MediaKind, type PlayCommand, type Ranker } from "@heypi/core";
 import {
+  FavoriteError,
   MusicAuthError,
   MusicNotSetUpError,
   MusicUnavailableError,
@@ -38,6 +39,7 @@ const MAX_SEARCHES = 3;
 
 /** Übersetzt einen Fehler der Musikquelle in einen Satz für Florian. */
 export function errorAnswer(error: unknown): string {
+  if (error instanceof FavoriteError) return error.reason === "nothing" ? answers.favoriteWithoutTrack : answers.favoriteFromRadio;
   if (error instanceof StationSeedError) return error.reason === "nothing" ? answers.stationWithoutTrack : answers.stationFromRadio;
   if (error instanceof QueueLockedError) return error.setting === "endless" ? answers.endlessStation : answers.queueLocked;
   if (error instanceof VolumeUnavailableError) return answers.volumeUnavailable;
@@ -149,10 +151,14 @@ export async function executeCommand(command: Command, deps: HandlerDeps): Promi
       case "shuffle":
         await music.setShuffle(command.on);
         return reply(answers.shuffle(command.on));
+      case "favorite": {
+        const { track, already } = await music.addFavorite();
+        return reply(answers.favorite(track, already));
+      }
     }
   } catch (error) {
     // Kein Lied als Grundlage oder ein Sender, der selbst mischt, ist kein Fehler der Musikquelle – nur eine Antwort.
-    if (!(error instanceof StationSeedError) && !(error instanceof QueueLockedError)) deps.onError?.(error, command);
+    if (!(error instanceof StationSeedError) && !(error instanceof QueueLockedError) && !(error instanceof FavoriteError)) deps.onError?.(error, command);
     return reply(errorAnswer(error));
   }
 }

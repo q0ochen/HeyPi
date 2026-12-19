@@ -96,6 +96,33 @@ body {
   text-underline-offset: 0.15em;
 }
 
+/* Stern rechts neben dem Titel: bleibt sichtbar, wenn der Titel gekürzt wird; große Trefferfläche, Zeile bleibt gleich hoch. */
+.now .star {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  border: none;
+  background: none;
+  min-height: auto;
+  padding: 0.35rem;
+  margin: -0.35rem -0.35rem -0.35rem -0.15rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.now .star .star-icon {
+  width: 1.15em;
+  height: 1.15em;
+}
+
+.now .star.on {
+  color: #e8a800;
+}
+
+.now .star.unknown .star-icon {
+  opacity: 0.4;
+}
+
 .volume {
   margin: 0.1rem 0 0;
   color: var(--muted);

@@ -30,8 +30,16 @@ export interface StatusResponse {
     readonly zufall?: boolean | null;
     /** Endlos weiterspielen (Autoplay); `null` bei einem Sender. Erst ab 0.2.9. */
     readonly endlos?: boolean | null;
+    /** Das laufende Lied ist ein Favorit; `null`, wenn kein Lied läuft (auch bei einem Radiosender). Erst ab 0.2.10. */
+    readonly favorit?: boolean | null;
     readonly fehler?: string;
   };
+}
+
+/** Antwort von `GET /api/konsole` (ab 0.2.10): Einstellungen der Konsole am Fernseher. */
+export interface ConsoleSettings {
+  /** Kalender (Namen), die langes OK aus- und wieder einblendet. */
+  readonly ausblenden: readonly string[];
 }
 
 export class ApiError extends Error {
@@ -57,6 +65,8 @@ export interface HeyPiApi {
   calendar(from: Day, to: Day, options?: { readonly fresh?: boolean }): Promise<CalendarResponse>;
   /** Startet den Pi neu (nur mit dem Hauptschlüssel). */
   reboot(): Promise<CommandResponse>;
+  /** Einstellungen der Konsole am Fernseher. */
+  consoleSettings(): Promise<ConsoleSettings>;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -102,6 +112,7 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
         { method: "GET" },
       ),
     reboot: () => request<CommandResponse>("/api/neustart", { method: "POST" }),
+    consoleSettings: () => request<ConsoleSettings>("/api/konsole", { method: "GET" }),
   };
 }
 
@@ -113,18 +124,24 @@ export interface MusicLines {
   readonly title: string | null;
   /** Aus dem Titel lässt sich ein Sender machen (es ist ein Lied). */
   readonly station: boolean;
+  /**
+   * Der Stern neben dem Titel: `on` schon ein Favorit, `off` noch keiner, `unknown` geht hier nicht (Radiosender);
+   * `null`: kein Stern (es läuft nichts).
+   */
+  readonly star: "on" | "off" | "unknown" | null;
   readonly volume: string;
 }
 
 /** Was der Kopf der Seite über die Musik zeigt. */
 export function describeMusic(status: StatusResponse | null): MusicLines {
-  if (status === null) return { lead: "Verbinde …", title: null, station: false, volume: "Lautstärke …" };
+  if (status === null) return { lead: "Verbinde …", title: null, station: false, star: null, volume: "Lautstärke …" };
   const { musik } = status;
   const volume = musik.lautstaerke === null ? "Lautstärke unbekannt" : `Lautstärke ${musik.lautstaerke} %`;
-  if (!musik.erreichbar) return { lead: musik.fehler ?? "Music Assistant antwortet gerade nicht.", title: null, station: false, volume };
+  if (!musik.erreichbar) return { lead: musik.fehler ?? "Music Assistant antwortet gerade nicht.", title: null, station: false, star: null, volume };
   const title = musik.titel === null ? null : musik.kuenstler === null ? musik.titel : `${musik.titel} – ${musik.kuenstler}`;
   const station = musik.art === "track";
-  if (musik.zustand === "playing" && title !== null) return { lead: "▶", title, station, volume };
-  if (musik.zustand === "paused" && title !== null) return { lead: "Pause:", title, station, volume };
-  return { lead: "Keine Musik", title: null, station: false, volume };
+  const star = musik.favorit === true ? "on" : musik.favorit === false ? "off" : "unknown";
+  if (musik.zustand === "playing" && title !== null) return { lead: "▶", title, station, star, volume };
+  if (musik.zustand === "paused" && title !== null) return { lead: "Pause:", title, station, star, volume };
+  return { lead: "Keine Musik", title: null, station: false, star: null, volume };
 }

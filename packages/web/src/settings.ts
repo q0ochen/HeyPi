@@ -30,6 +30,34 @@ export function tokenFromHash(hash: string): string | null {
   return token.length > 0 ? token : null;
 }
 
+/** Monitor und Konsole merken sich ihren eigenen Schlüssel (Monitor-Schlüssel); sonst gilt der Schlüssel der Web-App. */
+export const SCREEN_TOKEN_KEY = "heypi.monitor";
+
+/**
+ * Schlüssel für eine Anzeige-Seite (Monitor, Konsole): aus `#token=…` der Adresse – dann gespeichert und aus der Adresse
+ * genommen –, sonst der gespeicherte Monitor-Schlüssel, sonst der Schlüssel der Web-App.
+ */
+export function screenToken(store: KeyValueStore | null, place: Pick<Location, "hash" | "pathname" | "search"> = location): string | null {
+  const read = (key: string): string | null => {
+    try {
+      return store?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const token = tokenFromHash(place.hash);
+  if (token !== null && store !== null) {
+    try {
+      store.setItem(SCREEN_TOKEN_KEY, token);
+      // Nach einem Neuladen gilt der gespeicherte Schlüssel; er muss nicht in der Adresse stehen bleiben.
+      history.replaceState(null, "", `${place.pathname}${place.search}`);
+    } catch {
+      // Ohne Speicher bleibt der Schlüssel in der Adresse.
+    }
+  }
+  return token ?? read(SCREEN_TOKEN_KEY) ?? read(TOKEN_KEY);
+}
+
 export class Settings {
   private memoryToken: string | null = null;
   private memorySpeak = true;

@@ -66,18 +66,21 @@ describe("Kopfzeilen über die Musik", () => {
     version: "0.1.0",
     musik: { erreichbar: true, zustand: "idle", titel: null, kuenstler: null, art: null, lautstaerke: 30, ...musik },
   });
-  const lines = (lead: string, title: string | null, station: boolean, volume = "Lautstärke 30 %") => ({ lead, title, station, volume });
+  type Star = "on" | "off" | "unknown" | null;
+  const lines = (lead: string, title: string | null, station: boolean, star: Star = null, volume = "Lautstärke 30 %") => ({ lead, title, station, star, volume });
 
   it.each([
-    [null, lines("Verbinde …", null, false, "Lautstärke …")],
+    [null, lines("Verbinde …", null, false, null, "Lautstärke …")],
     [status({}), lines("Keine Musik", null, false)],
-    [status({ zustand: "playing", titel: "Hallelujah", kuenstler: "Jeff Buckley", art: "track" }), lines("▶", "Hallelujah – Jeff Buckley", true)],
-    [status({ zustand: "playing", titel: "BAYERN 3", art: "radio", lautstaerke: null }), lines("▶", "BAYERN 3", false, "Lautstärke unbekannt")],
-    [status({ zustand: "paused", titel: "Hallelujah", kuenstler: "Jeff Buckley", art: "track" }), lines("Pause:", "Hallelujah – Jeff Buckley", true)],
-    [status({ zustand: "playing", titel: "Hallelujah", art: undefined }), lines("▶", "Hallelujah", false)],
+    [status({ zustand: "playing", titel: "Hallelujah", kuenstler: "Jeff Buckley", art: "track", favorit: false }), lines("▶", "Hallelujah – Jeff Buckley", true, "off")],
+    [status({ zustand: "playing", titel: "Hallelujah", kuenstler: "Jeff Buckley", art: "track", favorit: true }), lines("▶", "Hallelujah – Jeff Buckley", true, "on")],
+    [status({ zustand: "playing", titel: "BAYERN 3", art: "radio", lautstaerke: null, favorit: null }), lines("▶", "BAYERN 3", false, "unknown", "Lautstärke unbekannt")],
+    [status({ zustand: "paused", titel: "Hallelujah", kuenstler: "Jeff Buckley", art: "track", favorit: false }), lines("Pause:", "Hallelujah – Jeff Buckley", true, "off")],
+    // Ältere Fassungen von HeyPi schicken art und favorit nicht.
+    [status({ zustand: "playing", titel: "Hallelujah", art: undefined }), lines("▶", "Hallelujah", false, "unknown")],
     [
       status({ erreichbar: false, lautstaerke: null, fehler: "Music Assistant antwortet gerade nicht." }),
-      lines("Music Assistant antwortet gerade nicht.", null, false, "Lautstärke unbekannt"),
+      lines("Music Assistant antwortet gerade nicht.", null, false, null, "Lautstärke unbekannt"),
     ],
   ])("%#: %o", (input, expected) => {
     expect(describeMusic(input)).toEqual(expected);

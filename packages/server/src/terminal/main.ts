@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { addDays, dayAt, isTimeZone, mondayOf, type CalendarResponse, type Day } from "@heypi/core";
 import { colorMode, editWish, keyAction, parseAddress, parseArgs, USAGE, UsageError, type Access } from "./options";
-import { clockTime, musicLine, renderWeek, type StatusLike } from "./render";
+import { clockTime, musicLine, renderWeek, type StatusLike } from "@heypi/core";
 
 interface Status extends StatusLike {
   readonly version: string;

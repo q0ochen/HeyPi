@@ -41,6 +41,8 @@ export type Command =
   | { readonly kind: "shuffle"; readonly on: boolean }
   /** Endlos weiterspielen: Ist die Warteschlange zu Ende, geht die Musik weiter („Don't stop the music“). */
   | { readonly kind: "endless"; readonly on: boolean }
+  /** Das laufende Lied zu den Favoriten (Music Assistant gibt es an Apple Music weiter). Nur hinzufügen, nie entfernen. */
+  | { readonly kind: "favorite" }
   | { readonly kind: "help" }
   | { readonly kind: "unknown"; readonly text: string };
 

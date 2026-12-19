@@ -9,6 +9,8 @@
 #   sudo heypi kalender pruefen  zeigen, was der Monitor aus dem Kalender bekommt (aus: Kalender austragen)
 #   sudo heypi kalender farben ['Name=#RRGGBB; …'|aus]  Kalenderfarben wie in Google Kalender zeigen oder setzen
 #   sudo heypi monitor an|aus    Monitor einrichten oder austragen – öffnen mit heypi-monitor (als Text: heypi-monitor text)
+#   sudo heypi konsole           Link und adb-Befehl für die Konsole am Fernseher (TV-App) zeigen
+#   sudo heypi konsole ausblenden ['Name; …'|aus]  Kalender, die langes OK an der Konsole aus- und einblendet
 #   sudo heypi lautstaerke [N]   Lautstärke des Pi zeigen oder auf N % setzen (mit Dauer, zum Prüfen)
 #   sudo heypi ma-schluessel     HeyPi bei Music Assistant anmelden (fragt Benutzername und Passwort)
 #   sudo heypi smart-fades-aus   die rechenhungrigen KI-Überblendungen von Music Assistant abschalten
@@ -202,6 +204,8 @@ cmd_schluessel() {
   monitor="$(env_get HEYPI_MONITOR_TOKEN)"
   if [[ -n $monitor ]]; then
     printf '\nMonitor (eigener Schlüssel) für einen anderen Bildschirm:\n  https://%s/monitor#token=%s\n' "$SERVER_NAME" "$monitor"
+    printf '\n'
+    console_link_lines
   fi
 }
 
@@ -226,6 +230,97 @@ cmd_neuer_schluessel() {
   systemctl restart heypi.service
   ok "Neuer Zugangsschlüssel aktiv – Kurzbefehl und Browser brauchen ihn neu"
   cmd_schluessel
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Konsole am Fernseher (TV-App „HeyPi“ auf dem Chromecast)
+
+# Paket und Activity der App (tv/ im Repo); die Startadresse mit Schlüssel bekommt sie einmal per adb.
+TV_APP="eu.e_ip.heypi/.KonsoleActivity"
+
+console_link_lines() {
+  local monitor link
+  monitor="$(env_get HEYPI_MONITOR_TOKEN)"
+  [[ -n $monitor ]] || fail "Kein Monitor-Schlüssel – sudo heypi neuer-schluessel monitor"
+  link="https://$SERVER_NAME/konsole#token=$monitor"
+  printf 'Konsole am Fernseher (TV-App, eigener Monitor-Schlüssel):\n  %s\n' "$link"
+  printf 'Einmal vom Laptop an den Chromecast geben (USB-Debugging an, adb connect …):\n'
+  printf "  adb shell am start -n %s -d '%s'\n" "$TV_APP" "$link"
+}
+
+# Welche Kalender langes OK ausblendet; mit Einstellung (Argument) auch, welche Namen auf keinen Kalender passen.
+console_hide_summary() {
+  # shellcheck disable=SC2016 # JavaScript-Vorlagen, keine Shell-Variablen
+  node -e '
+    const setting = process.argv[1] ?? "";
+    const key = (name) => name.normalize("NFC").trim().toLocaleLowerCase("de");
+    const wanted = new Map(setting.split(";").map((part) => part.trim()).filter(Boolean).map((name) => [key(name), name]));
+    let input = "";
+    process.stdin.on("data", (chunk) => (input += chunk)).on("end", () => {
+      let data;
+      try { data = JSON.parse(input); } catch { console.log("  ✗ HeyPi antwortet nicht wie erwartet"); process.exit(1); }
+      if (data.kalender.length === 0) { console.log(`  ✗ ${data.fehler ?? "Kein Kalender eingetragen: sudo heypi kalender"}`); process.exit(1); }
+      for (const calendar of data.kalender) {
+        const hit = wanted.has(key(calendar.name));
+        console.log(`  ${hit ? "✓" : "·"} ${calendar.name}${hit ? " – langes OK blendet ihn aus und wieder ein" : ""}`);
+      }
+      const names = new Set(data.kalender.map((calendar) => key(calendar.name)));
+      for (const [name, original] of wanted) if (!names.has(name)) console.log(`  ✗ „${original}“ passt zu keinem Kalender (Name wie in Google Kalender?)`);
+      if (wanted.size === 0) console.log("  · Langes OK blendet nichts aus");
+    });
+  ' "${1-}"
+}
+
+console_hide_now() {
+  local token monday body
+  wait_for_heypi || fail "HeyPi antwortet nicht – sudo heypi protokoll"
+  token="$(env_get HEYPI_TOKEN)"
+  monday="$(date -d "-$(($(date +%u) - 1)) days" +%F)"
+  body="$(curl -fsS --max-time 90 -H "Authorization: Bearer $token" "http://127.0.0.1:$(port)/api/kalender?von=$monday&bis=$monday" 2> /dev/null || true)"
+  [[ -n $body ]] || fail "HeyPi liefert keine Kalender – sudo heypi protokoll"
+  console_hide_summary "$(env_get HEYPI_KONSOLE_AUSBLENDEN)" <<< "$body"
+}
+
+# Den Namen gibt es nur hier auf dem Pi, nicht im Code: Das Repo ist öffentlich.
+console_hide() {
+  local value=${1-} part parts=() count=0
+  case "$value" in
+    "")
+      console_hide_now
+      printf '\nSetzen:  sudo heypi konsole ausblenden '"'"'Work & Family'"'"'  (mehrere durch ; getrennt, Namen wie in Google Kalender)\n'
+      printf 'Nichts ausblenden:  sudo heypi konsole ausblenden aus\n'
+      ;;
+    aus)
+      env_set HEYPI_KONSOLE_AUSBLENDEN ""
+      systemctl restart heypi.service
+      ok "Langes OK an der Konsole blendet nichts mehr aus"
+      ;;
+    *)
+      [[ $value != *$'\n'* ]] || fail "Bitte alles in einer Zeile, mehrere Namen durch ; getrennt"
+      IFS=';' read -ra parts <<< "$value"
+      for part in "${parts[@]}"; do
+        part="$(sed -E 's/^[[:space:]]+|[[:space:]]+$//g' <<< "$part")"
+        [[ -z $part ]] && continue
+        ((${#part} <= 200)) || fail "„${part:0:40}…“ ist zu lang für einen Kalendernamen"
+        count=$((count + 1))
+      done
+      ((count > 0)) || fail "Kein Name – so geht es: sudo heypi konsole ausblenden 'Work & Family'"
+      ((count <= 20)) || fail "Höchstens 20 Kalender"
+      env_set HEYPI_KONSOLE_AUSBLENDEN "$value"
+      systemctl restart heypi.service
+      ok "Gespeichert – die Konsole nimmt es beim nächsten Laden (OK drücken oder höchstens 5 Minuten warten)"
+      console_hide_now
+      ;;
+  esac
+}
+
+cmd_konsole() {
+  need_root konsole
+  case "${1:-}" in
+    "") console_link_lines ;;
+    ausblenden) console_hide "${2-}" ;;
+    *) fail "sudo heypi konsole [ausblenden ['Name; …'|aus]]" ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -907,6 +1002,10 @@ case "${1:-hilfe}" in
     cmd_kalender "$@"
     ;;
   monitor) cmd_monitor "${2:-status}" ;;
+  konsole)
+    shift
+    cmd_konsole "$@"
+    ;;
   lautstaerke) cmd_lautstaerke "${2:-}" ;;
   ma-schluessel) cmd_ma_schluessel ;;
   smart-fades-aus) cmd_smart_fades_aus ;;

@@ -18,6 +18,7 @@ describe("Einstellungen", () => {
       monitorToken: null,
       calendarLocations: [],
       calendarSelf: [],
+      consoleHide: [],
       calendarRefreshMinutes: 10,
       calendarColors: { colors: new Map(), invalid: [] },
       timeZone: "Europe/Berlin",
@@ -66,6 +67,17 @@ describe("Einstellungen", () => {
       timeZone: "Europe/Vienna",
       fakeCalendar: true,
     });
+  });
+
+  it("liest die Kalender, die langes OK an der Konsole ausblendet", () => {
+    expect(loadConfig({ HEYPI_TOKEN: TOKEN }).consoleHide).toEqual([]);
+    expect(loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_KONSOLE_AUSBLENDEN: " Work & Family ; ; Holzmarkt / Bamberg; work & family " }).consoleHide).toEqual([
+      "Work & Family",
+      "Holzmarkt / Bamberg",
+    ]);
+    expect(() => loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_KONSOLE_AUSBLENDEN: "x".repeat(201) })).toThrow(/zu lang/);
+    const many = Array.from({ length: 21 }, (_, index) => `Kalender ${index}`).join(";");
+    expect(() => loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_KONSOLE_AUSBLENDEN: many })).toThrow(/höchstens 20/);
   });
 
   it("nennt eine ungültige Kalender-Adresse nur mit ihrer Nummer", () => {

@@ -1,20 +1,9 @@
-// Text-Ansicht des Monitors (`heypi-monitor text`): die Woche als Zeilen für ein Terminal, auch per SSH.
-// Nur Rechnen, keine Ein- und Ausgabe – die macht main.ts.
-import {
-  addDays,
-  dayAt,
-  dayParts,
-  startOfDay,
-  textColorOn,
-  wallClock,
-  weekday,
-  WEEKDAYS_SHORT_DE,
-  weekTitle,
-  type CalendarEntry,
-  type CalendarInfo,
-  type CalendarResponse,
-  type Day,
-} from "@heypi/core";
+// Text-Ansicht des Monitors: die Woche als Zeilen. Zeichnet für das Terminal (`heypi-monitor text`, auch per SSH)
+// und für die Konsole am Fernseher (`/konsole`, im Browser). Nur Rechnen, keine Ein- und Ausgabe.
+import { addDays, dayParts, weekday, WEEKDAYS_SHORT_DE, weekTitle, type Day } from "../calendar/dates";
+import type { CalendarEntry, CalendarInfo, CalendarResponse } from "../calendar/types";
+import { dayAt, startOfDay, wallClock } from "../calendar/zone";
+import { textColorOn } from "../colors";
 
 /** none: ohne Farben (Pipe, NO_COLOR) · 256: Palette, die fast jedes Terminal kann · truecolor: genaue Farben. */
 export type ColorMode = "none" | "256" | "truecolor";
@@ -39,6 +28,20 @@ export interface TextView {
   readonly color: ColorMode;
   /** false: einmal ausgeben, ohne Tastenhilfe. */
   readonly interactive: boolean;
+  /**
+   * Für den Fernseher: im Raster die Zeit über dem Titel und der Titel auf bis zu zwei Zeilen umgebrochen
+   * (mit einer Leerzeile zwischen den Terminen, solange es passt). Ohne: eine Zeile je Termin.
+   */
+  readonly stacked?: boolean;
+  /** So viele Wochen ab `monday` zeigt die Liste (Standard 1); 2 am Fernseher, damit es am Wochenende weitergeht. */
+  readonly listWeeks?: 1 | 2;
+  /** Steht rechts in der Zeile über die Musik, z. B. „Stand 14:27“. */
+  readonly corner?: string | null;
+  /**
+   * Ausgeblendete Kalender (Indizes in `calendar.kalender`): Sie fehlen in der Legende, vorn steht blass „□ ohne …“.
+   * Die Termine filtert der Aufrufer.
+   */
+  readonly hidden?: readonly number[];
 }
 
 export interface RenderedView {
@@ -251,16 +254,17 @@ function dayItems(day: Day, entries: readonly CalendarEntry[], zone: string, now
   return items;
 }
 
-function renderItem(item: Item, width: number, info: readonly CalendarInfo[], mode: ColorMode): string {
-  if (item.kind === "now") {
-    const text = `─ ${item.label} `;
-    return paint(fit(text + "─".repeat(Math.max(0, width - textWidth(text))), width), { fg: NOW_COLOR, bold: true }, mode);
-  }
-  const { entry } = item;
-  const title = cleanText(entry.titel) || "(ohne Titel)";
-  // Abgelehnt: durchgestrichen und mit ✗ – das Kreuz auch für Terminals, die nicht durchstreichen können.
-  const body = `${entry.abgesagt ? "✗ " : ""}${item.label === null ? "" : `${item.label} `}${title}`;
+type EntryItem = Extract<Item, { readonly kind: "entry" }>;
+
+function nowLine(label: string, width: number, mode: ColorMode): string {
+  const text = `─ ${label} `;
+  return paint(fit(text + "─".repeat(Math.max(0, width - textWidth(text))), width), { fg: NOW_COLOR, bold: true }, mode);
+}
+
+/** Eine Zeile eines Termins in `width` Spalten; `body` ohne den Rand links. */
+function entryLine(body: string, item: EntryItem, width: number, info: readonly CalendarInfo[], mode: ColorMode, bold: boolean): string {
   if (mode === "none") return fit(` ${body}`, width);
+  const { entry } = item;
   const own = calendarColor(info[entry.kalender]);
   if (entry.abgesagt || item.past) {
     // Wie am Browser-Monitor: Vergangenes gedimmt, Abgesagtes durchgestrichen (nur der Text, nicht die Leerstellen);
@@ -269,7 +273,73 @@ function renderItem(item: Item, width: number, info: readonly CalendarInfo[], mo
     const text = shown.replace(/ +$/, "");
     return paint("▌", { fg: own }, mode) + paint(text, { dim: true, strike: entry.abgesagt }, mode) + shown.slice(text.length);
   }
-  return paint(fit(` ${body}`, width), { fg: own === undefined ? WHITE : textColorOn(own), bg: own, bold: item.ongoing, inverse: own === undefined }, mode);
+  return paint(fit(` ${body}`, width), { fg: own === undefined ? WHITE : textColorOn(own), bg: own, bold, inverse: own === undefined }, mode);
+}
+
+function renderItem(item: Item, width: number, info: readonly CalendarInfo[], mode: ColorMode): string {
+  if (item.kind === "now") return nowLine(item.label, width, mode);
+  const title = cleanText(item.entry.titel) || "(ohne Titel)";
+  // Abgelehnt: durchgestrichen und mit ✗ – das Kreuz auch für Terminals, die nicht durchstreichen können.
+  const body = `${item.entry.abgesagt ? "✗ " : ""}${item.label === null ? "" : `${item.label} `}${title}`;
+  return entryLine(body, item, width, info, mode, item.ongoing);
+}
+
+/** Höchstens so viele Zeilen je Titel im Raster des Fernsehers. */
+const TITLE_LINES = 2;
+
+/** Die ersten Zeichen von `text`, die in `width` Spalten passen. */
+function head(text: string, width: number): string {
+  let result = "";
+  let used = 0;
+  for (const { segment } of graphemes.segment(text)) {
+    const next = graphemeWidth(segment);
+    if (used + next > width) break;
+    result += segment;
+    used += next;
+  }
+  return result;
+}
+
+/**
+ * Bricht `text` in Zeilen von höchstens `width` Spalten: an Leerstellen und nach „-“ oder „/“; ein zu langes Wort wird
+ * mit „-“ getrennt. Braucht es mehr als `most` Zeilen, endet die letzte mit „…“.
+ */
+export function wrap(text: string, width: number, most: number): string[] {
+  if (width <= 0 || most <= 0) return [];
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ").filter((part) => part !== "")) {
+    // Teile eines Wortes hängen ohne Leerstelle aneinander: „Holzmarkt/“ + „Bamberg“.
+    word.split(/(?<=[-/])(?=.)/u).forEach((piece, index) => {
+      const joined = line === "" ? piece : `${line}${index === 0 ? " " : ""}${piece}`;
+      if (textWidth(joined) <= width) {
+        line = joined;
+        return;
+      }
+      if (line !== "") lines.push(line);
+      line = piece;
+      while (textWidth(line) > width) {
+        // Mindestens ein Zeichen je Zeile, auch wenn es breiter ist als die Spalte (Emoji in einer Spalte).
+        const cut = head(line, width >= 2 ? width - 1 : width) || ([...graphemes.segment(line)][0]?.segment ?? line);
+        const rest = line.slice(cut.length);
+        lines.push(width >= 2 && rest !== "" ? `${cut}-` : cut);
+        line = rest;
+      }
+    });
+  }
+  if (line !== "") lines.push(line);
+  if (lines.length <= most) return lines;
+  return [...lines.slice(0, most - 1), fit(lines.slice(most - 1).join(" "), width).trimEnd()];
+}
+
+/** Ein Termin über mehrere Zeilen (Fernseher): erst die Zeit, darunter fett der Titel; Ganztägiges nur mit Titel. */
+function stackedItem(item: Item, width: number, info: readonly CalendarInfo[], mode: ColorMode): string[] {
+  if (item.kind === "now") return [nowLine(item.label, width, mode)];
+  const cross = item.entry.abgesagt ? "✗ " : "";
+  const title = cleanText(item.entry.titel) || "(ohne Titel)";
+  const room = width - 1;
+  const texts = item.label === null ? wrap(cross + title, room, TITLE_LINES) : [cross + item.label, ...wrap(title, room, TITLE_LINES)];
+  return texts.map((text, index) => entryLine(text, item, width, info, mode, item.ongoing || (item.label !== null && index > 0)));
 }
 
 function weekDays(monday: Day): Day[] {
@@ -332,8 +402,20 @@ function gridLines(view: TextView, width: number, rows: number | null, entries: 
       )
       .join(bar) +
     bar;
-  const columns = days.map((day) => dayItems(day, entries, view.zone, view.nowMs, false).map((item) => renderItem(item, columnWidth, info, mode)));
   const empty = " ".repeat(columnWidth);
+  const stacked = view.stacked === true;
+  // Übereinander ist Platz für Zeitspannen; in einer Zeile nur für den Beginn.
+  const items = days.map((day) => dayItems(day, entries, view.zone, view.nowMs, stacked));
+  let columns: string[][];
+  if (stacked) {
+    const blocks = items.map((list) => list.map((item) => stackedItem(item, columnWidth, info, mode)));
+    // Mit Luft zwischen den Terminen, solange die ganze Woche so ins Fenster passt; sonst dicht.
+    const airy = blocks.map((list) => list.flatMap((block, index) => (index === 0 ? block : [empty, ...block])));
+    const fits = rows === null || Math.max(0, ...airy.map((cells) => cells.length)) <= rows;
+    columns = fits ? airy : blocks.map((list) => list.flat());
+  } else {
+    columns = items.map((list) => list.map((item) => renderItem(item, columnWidth, info, mode)));
+  }
   const height = Math.max(1, ...columns.map((cells) => cells.length));
   const body = Array.from({ length: height }, (_, row) => bar + columns.map((cells) => cells[row] ?? empty).join(bar) + bar);
   const blank = bar + columns.map(() => empty).join(bar) + bar;
@@ -346,31 +428,57 @@ function agendaLines(view: TextView, width: number, rows: number | null, entries
   const mode = view.color;
   const body: string[] = [];
   let home = 0;
-  weekDays(view.monday).forEach((day, index) => {
-    if (day === today) home = body.length;
-    const heading = `${WEEKDAYS_SHORT_DE[index]} ${shortDate(day)}${day === today ? " · heute" : ""}`;
-    body.push(paint(fit(heading, width), day === today ? { bold: true, inverse: true } : { bold: true }, mode));
-    const items = dayItems(day, entries, view.zone, view.nowMs, true);
-    const free = items.every((item) => item.kind === "now");
-    if (free) body.push(paint(fit("  –", width), { dim: true }, mode));
-    for (const item of items) if (!(free && item.kind === "now")) body.push(`  ${renderItem(item, width - 2, info, mode)}`);
-  });
+  for (let week = 0; week < (view.listWeeks ?? 1); week++) {
+    const monday = addDays(view.monday, 7 * week);
+    if (week > 0) {
+      const lead = `── ${weekTitle(monday)} `;
+      body.push(paint(fit(lead + "─".repeat(Math.max(0, width - textWidth(lead))), width), { dim: true }, mode));
+    }
+    weekDays(monday).forEach((day, index) => {
+      // Ab heute nur, wenn heute in der gewählten Woche liegt – nicht, wenn man eine Woche zurückgeblättert hat.
+      if (day === today && week === 0) home = body.length;
+      const heading = `${WEEKDAYS_SHORT_DE[index]} ${shortDate(day)}${day === today ? " · heute" : ""}`;
+      body.push(paint(fit(heading, width), day === today ? { bold: true, inverse: true } : { bold: true }, mode));
+      const items = dayItems(day, entries, view.zone, view.nowMs, true);
+      const free = items.every((item) => item.kind === "now");
+      if (free) body.push(paint(fit("  –", width), { dim: true }, mode));
+      for (const item of items) if (!(free && item.kind === "now")) body.push(`  ${renderItem(item, width - 2, info, mode)}`);
+    });
+  }
   // In der laufenden Woche ab heute: Das Wichtigste steht oben, auch im kleinen Fenster.
   return viewport(body, rows, view.offset, home, "", (text) => paint(fit(text, width), { dim: true }, mode));
 }
 
-function legendLine(info: readonly CalendarInfo[], width: number, mode: ColorMode): string {
+function legendLine(info: readonly CalendarInfo[], width: number, mode: ColorMode, hidden: ReadonlySet<number>): string {
+  const parts: { readonly text: string; readonly painted: string }[] = [];
+  const away = info.filter((_calendar, index) => hidden.has(index)).map((calendar) => cleanText(calendar.name));
+  if (away.length > 0) {
+    const text = `□ ohne ${away.join(", ")}`;
+    parts.push({ text, painted: paint(text, { dim: true }, mode) });
+  }
+  info.forEach((calendar, index) => {
+    if (hidden.has(index)) return;
+    const name = cleanText(calendar.name);
+    parts.push({ text: `■ ${name}`, painted: `${paint("■", { fg: calendarColor(calendar) }, mode)} ${name}` });
+  });
   let used = 0;
   let line = "";
-  for (const [index, calendar] of info.entries()) {
+  for (const [index, part] of parts.entries()) {
     const gap = index === 0 ? "" : "  ";
-    const name = cleanText(calendar.name);
-    const next = textWidth(`${gap}■ ${name}`);
+    const next = textWidth(gap + part.text);
     if (used + next > width) return line + paint(fit(" …", Math.max(0, width - used)), { dim: true }, mode);
-    line += `${gap}${paint("■", { fg: calendarColor(calendar) }, mode)} ${name}`;
+    line += gap + part.painted;
     used += next;
   }
   return line;
+}
+
+/** Die Zeile über die Musik; `corner` (z. B. „Stand 14:27“) blass am rechten Rand, wenn der Platz reicht. */
+function musicRow(music: string, corner: string | null | undefined, width: number, mode: ColorMode): string {
+  const right = corner === null || corner === undefined ? "" : cleanText(corner);
+  const room = width - textWidth(right) - 2;
+  if (right === "" || room < 8) return fit(music, width);
+  return `${fit(music, room)}  ${paint(right, { dim: true }, mode)}`;
 }
 
 /** Text links, Uhr rechts; reicht der Platz nicht, nur der Text. */
@@ -399,11 +507,11 @@ export function renderWeek(view: TextView): RenderedView {
   const clock = `${WEEKDAYS_SHORT_DE[weekday(today)]} ${shortDate(today)} ${clockTime(view.nowMs, view.zone)}`;
   const top = leftRight(weekTitle(view.monday), clock, width, mode);
   let legend: string;
-  if (info.length > 0) legend = legendLine(info, width, mode);
+  if (info.length > 0) legend = legendLine(info, width, mode, new Set(view.hidden ?? []));
   else if (view.calendar === null) legend = paint(fit("Lade den Kalender …", width), { dim: true }, mode);
   else legend = paint(fit(view.calendar.erreichbar ? "Keine Kalender" : "Kein Kalender eingetragen: sudo heypi kalender", width), { dim: true }, mode);
   const note = view.note ?? (view.calendar?.fehler === undefined ? null : `Kalender: ${cleanText(view.calendar.fehler)}`);
-  const music = fit(view.music, width);
+  const music = musicRow(view.music, view.corner, width, mode);
   let bottom: string | null;
   if (view.prompt !== null) bottom = promptLine(view.prompt, width, mode);
   else if (note !== null) bottom = paint(fit(note, width), { bold: true }, mode);

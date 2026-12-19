@@ -39,6 +39,8 @@ export default defineConfig({
       HEYPI_WEB_DIR: "dist",
       HEYPI_LOG_LEVEL: "warn",
       HEYPI_NEUSTART_DATEI: E2E_REBOOT_FILE,
+      // Langes OK an der Konsole blendet diesen Kalender aus und wieder ein.
+      HEYPI_KONSOLE_AUSBLENDEN: "schule",
     },
   },
 });

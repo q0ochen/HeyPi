@@ -39,6 +39,16 @@ export const COMMAND_GUIDE: readonly GuideSection[] = [
     note: "Oder oben auf den Titel tippen. Das Lied beginnt dabei von vorn, danach kommen ähnliche. Geht nur mit Liedern, nicht mit Radiosendern.",
   },
   {
+    title: "Favoriten",
+    examples: [
+      { text: "Lied als Favorit merken", kind: "favorite" },
+      { text: "Das Lied gefällt mir", kind: "favorite" },
+    ],
+    note:
+      "Oder den Stern rechts neben dem Titel antippen. Music Assistant gibt den Favoriten an Apple Music weiter. " +
+      "Entfernen geht nur in Apple Music: Music Assistant meldete Apple sonst „Weniger vorschlagen“.",
+  },
+  {
     title: "Steuern",
     examples: [
       { text: "Pause", kind: "pause" },

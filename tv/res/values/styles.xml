@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="hintergrund">#0B0D10</color>
+    <!-- Dunkel von Anfang an: kein weißes Aufblitzen, bevor die Seite da ist. -->
+    <style name="Konsole" parent="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/hintergrund</item>
+        <item name="android:colorBackground">@color/hintergrund</item>
+    </style>
+</resources>

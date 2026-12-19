@@ -28,10 +28,18 @@ export interface AppOptions {
   readonly calendar?: CalendarPort;
   /** „Pi neu starten“; ohne Angabe gibt es den Knopf nicht. */
   readonly reboot?: RebootPort;
+  /** Kalender (Namen), die langes OK an der Konsole am Fernseher aus- und einblendet. */
+  readonly consoleHide?: readonly string[];
   /** Ordner mit der gebauten Web-App; ohne `index.html` darin gibt es nur die Schnittstelle. */
   readonly webDir?: string | null;
   readonly logger?: FastifyServerOptions["logger"];
   readonly version?: string;
+}
+
+/** Antwort von `GET /api/konsole`: Einstellungen der Konsole am Fernseher. */
+export interface ConsoleSettings {
+  /** Namen der Kalender, die langes OK aus- und wieder einblendet (wie in `/api/kalender`, ohne Rücksicht auf Groß- und Kleinschreibung). */
+  readonly ausblenden: readonly string[];
 }
 
 export interface StatusResult {
@@ -50,6 +58,8 @@ export interface StatusResult {
     readonly zufall: boolean | null;
     /** Endlos weiterspielen (Autoplay); `null` bei einem Sender oder wenn unbekannt. */
     readonly endlos: boolean | null;
+    /** Das laufende Lied ist ein Favorit; `null`, wenn kein Lied läuft (auch bei einem Radiosender). */
+    readonly favorit: boolean | null;
     readonly fehler?: string;
   };
 }
@@ -233,6 +243,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             wiederholen: status.repeat,
             zufall: status.shuffle,
             endlos: status.endless,
+            favorit: status.favorite,
           },
         };
       } catch (error) {
@@ -249,11 +260,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             wiederholen: null,
             zufall: null,
             endlos: null,
+            favorit: null,
             fehler: errorAnswer(error),
           },
         };
       }
     });
+
+    // Einstellungen der Konsole am Fernseher (/konsole); der Name des Kalenders steht auf dem Pi, nicht im Code.
+    api.get("/api/konsole", { config: { monitor: true } }, async (): Promise<ConsoleSettings> => ({ ausblenden: options.consoleHide ?? [] }));
 
     // Termine für den Monitor; `bis` ist der letzte Tag (einschließlich).
     api.get<{ Querystring: CalendarQuery }>(
@@ -284,9 +299,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         reply.header("Cache-Control", /[\\/]assets[\\/]/.test(path) ? "public, max-age=31536000, immutable" : "no-cache");
       },
     });
-    // Die Monitor-Seite hat einen eigenen Einstieg, damit der Kiosk nur das Nötige lädt.
+    // Monitor und Konsole (Fernseher) haben eigene Einstiege, damit jede Seite nur das Nötige lädt.
     if (existsSync(join(webDir, "monitor.html"))) {
       app.get("/monitor", (_request, reply) => reply.sendFile("monitor.html"));
+    }
+    if (existsSync(join(webDir, "konsole.html"))) {
+      app.get("/konsole", (_request, reply) => reply.sendFile("konsole.html"));
     }
   }
 

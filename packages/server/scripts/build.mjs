@@ -47,6 +47,11 @@ const sections = packages.map((dir) => {
   const source = repository ? `Quelltext (unverändert eingebündelt): ${repository.replace(/^git\+/, "")}\n` : "";
   return `${meta.name} ${meta.version} (${meta.license ?? "?"})\n${source}${"-".repeat(60)}\n${text}\n`;
 });
+// Die Konsole am Fernseher (/konsole) liefert eine verkleinerte DejaVu Sans Mono mit; die Lizenz steht auch in der Schrift.
+const fontLicense = readFileSync(join(serverDir, "..", "web", "src", "konsole", "schrift", "LICENSE-DejaVu.txt"), "utf8").trim();
+sections.push(
+  `DejaVu Sans Mono 2.37 (Schrift der Konsole, auf wenige Zeichen verkleinert, Name unverändert)\nQuelle: https://dejavu-fonts.github.io/\n${"-".repeat(60)}\n${fontLicense}\n`,
+);
 writeFileSync(
   join(distDir, "THIRD-PARTY-LICENSES.txt"),
   `HeyPi ${version} enthält diese Pakete:\n\n${sections.join("\n")}`,

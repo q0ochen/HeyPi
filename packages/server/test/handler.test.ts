@@ -31,6 +31,30 @@ describe("Sender aus dem laufenden Titel", () => {
   });
 });
 
+describe("Favoriten", () => {
+  it("legt das laufende Lied zu den Favoriten und sagt, wenn es schon einer ist", async () => {
+    const music = new FakeMusic();
+    await say(music, "spiel Bohemian Rhapsody von Queen");
+    expect(await say(music, "Lied als Favorit merken")).toEqual({ verstanden: true, aktion: "favorite", antwort: "Bohemian Rhapsody ist jetzt ein Favorit." });
+    expect((await music.status()).favorite).toBe(true);
+    expect((await say(music, "Das Lied gefällt mir")).antwort).toBe("Bohemian Rhapsody ist schon ein Favorit.");
+    // Ein anderes Lied ist (noch) keiner.
+    await say(music, "spiel Don't Know Why");
+    expect((await music.status()).favorite).toBe(false);
+  });
+
+  it("sagt freundlich, wenn kein Lied läuft oder ein Radiosender, ohne Fehler im Journal", async () => {
+    const errors: unknown[] = [];
+    const music = new FakeMusic();
+    const favorite = () => executeCommand({ kind: "favorite" }, { music, onError: (error) => errors.push(error) });
+    expect((await favorite()).antwort).toBe("Gerade läuft kein Lied, das ich zu den Favoriten nehmen kann.");
+    await say(music, "Spiel Radio Bayern 3");
+    expect((await music.status()).favorite).toBeNull();
+    expect((await favorite()).antwort).toBe("Bei einem Radiosender kenne ich das einzelne Lied nicht. Favoriten gehen nur mit Liedern.");
+    expect(errors).toEqual([]);
+  });
+});
+
 describe("Wiederholen und Zufall", () => {
   it("wiederholt das Lied und mischt, auch per Sprache", async () => {
     const music = new FakeMusic();

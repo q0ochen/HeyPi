@@ -32,3 +32,18 @@ export { dayAt, isTimeZone, startOfDay, wallClock, zonedToEpoch } from "./calend
 export type { WallClock } from "./calendar/zone";
 export { MAX_ATTENDEES, MAX_CALENDAR_DAYS, MAX_DESCRIPTION } from "./calendar/types";
 export type { CalendarAttendee, CalendarEntry, CalendarInfo, CalendarResponse } from "./calendar/types";
+export {
+  ansi256,
+  cleanText,
+  clockTime,
+  fit,
+  KEY_HINTS,
+  MIN_COLUMN,
+  musicLine,
+  renderWeek,
+  textWidth,
+  wrap,
+} from "./textview/render";
+export type { ColorMode, RenderedView, StatusLike, TextView } from "./textview/render";
+export { parseAnsi } from "./textview/ansi";
+export type { AnsiSegment } from "./textview/ansi";

@@ -152,7 +152,38 @@ describe("Music Assistant", () => {
       repeat: "off",
       shuffle: false,
       endless: false,
+      favorite: false,
     });
+  });
+
+  it("legt das laufende Lied zu den Favoriten – Music Assistant gibt es an Apple Music weiter", async () => {
+    const track = { media_type: "track", uri: "apple_music://track/1440857781", name: "Don't Know Why", artists: [{ name: "Norah Jones" }], favorite: false };
+    const server = fakeServer({ [MA_COMMANDS.queue]: { body: { ...QUEUE, current_item: { name: "Norah Jones - Don't Know Why", media_item: track } } } });
+    const music = adapter(server.fetch);
+    expect(await music.addFavorite()).toEqual({ track: { title: "Don't Know Why", artists: ["Norah Jones"], kind: "track" }, already: false });
+    expect(server.sent.filter((sent) => sent.command === MA_COMMANDS.favorite)).toEqual([
+      expect.objectContaining({ command: "music/favorites/add_item", args: { item: "apple_music://track/1440857781" } }),
+    ]);
+    // Die Warteschlange meldet den Favoriten erst bei neuen Einträgen: HeyPi merkt ihn sich selbst.
+    expect(await music.status()).toMatchObject({ favorite: true });
+    expect((await music.addFavorite()).already).toBe(true);
+    expect(server.sent.filter((sent) => sent.command === MA_COMMANDS.favorite)).toHaveLength(1);
+  });
+
+  it("kennt Favoriten aus Music Assistant und nimmt keinen Radiosender", async () => {
+    const loved = { media_type: "track", uri: "library://track/7", name: "Sunrise", artists: [{ name: "Norah Jones" }], favorite: true };
+    const known = fakeServer({ [MA_COMMANDS.queue]: { body: { ...QUEUE, current_item: { name: "Sunrise", media_item: loved } } } });
+    expect(await adapter(known.fetch).status()).toMatchObject({ favorite: true });
+    expect((await adapter(known.fetch).addFavorite()).already).toBe(true);
+    expect(known.sent.some((sent) => sent.command === MA_COMMANDS.favorite)).toBe(false);
+
+    const radio = { media_type: "radio", uri: "radiobrowser://radio/abc", name: "BAYERN 3", artists: [] };
+    const fromRadio = fakeServer({ [MA_COMMANDS.queue]: { body: { ...QUEUE, current_item: { name: "BAYERN 3", media_item: radio } } } });
+    expect(await adapter(fromRadio.fetch).status()).toMatchObject({ favorite: null });
+    await expect(adapter(fromRadio.fetch).addFavorite()).rejects.toMatchObject({ name: "FavoriteError", reason: "notTrack" });
+    const empty = fakeServer({ [MA_COMMANDS.queue]: { body: { ...QUEUE, state: "idle", items: 0, current_item: null } } });
+    await expect(adapter(empty.fetch).addFavorite()).rejects.toMatchObject({ reason: "nothing" });
+    expect(empty.sent.some((sent) => sent.command === MA_COMMANDS.favorite)).toBe(false);
   });
 
   it("schaltet Wiederholung und Zufallswiedergabe der Warteschlange", async () => {
@@ -228,6 +259,7 @@ describe("Music Assistant", () => {
       repeat: "off",
       shuffle: false,
       endless: false,
+      favorite: null,
     });
   });
 

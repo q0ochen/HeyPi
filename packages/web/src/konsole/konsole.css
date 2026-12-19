@@ -1,0 +1,70 @@
+/* Konsole am Fernseher: dunkel, eine Schrift mit gleich breiten Zeichen, alles in einem <pre>. Größe rechnet main.ts. */
+@font-face {
+  font-family: Konsole;
+  src: url("./schrift/DejaVuSansMono.woff2") format("woff2");
+  font-weight: 400;
+  font-display: block;
+}
+
+@font-face {
+  font-family: Konsole;
+  src: url("./schrift/DejaVuSansMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: block;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0d10;
+  color: #d6dae2;
+}
+
+body {
+  box-sizing: border-box;
+  /* Rand wie ein sicherer Bereich auf dem Fernseher. */
+  padding: 2.2vh 2vw;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+#konsole {
+  margin: 0;
+  font-family: Konsole, "DejaVu Sans Mono", monospace;
+  white-space: pre;
+  font-variant-ligatures: none;
+  font-kerning: none;
+}
+
+.fett {
+  font-weight: 700;
+}
+
+.blass {
+  color: #7f8796;
+}
+
+.durch {
+  text-decoration: line-through;
+}
+
+/* Zeichen, die die Schrift nicht hat (Emoji, fremde Schriften): ein Kästchen so breit wie gezählt, damit die Spalten stehen. */
+.zelle1,
+.zelle2 {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: top;
+  text-align: center;
+  height: var(--zeile, 1.17em);
+}
+
+.zelle1 {
+  width: 1ch;
+}
+
+.zelle2 {
+  width: 2ch;
+}

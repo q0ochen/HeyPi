@@ -81,3 +81,14 @@ export function ControlIcon({ name }: { readonly name: ControlIconName }) {
     </svg>
   );
 }
+
+const STAR = "M12 3.4l2.65 5.37 5.93.86-4.29 4.18 1.01 5.9L12 16.92l-5.3 2.79 1.01-5.9L3.42 9.63l5.93-.86z";
+
+/** Stern neben dem Titel: hohl, solange das Lied kein Favorit ist; gefüllt, wenn es einer ist. */
+export function StarIcon({ filled }: { readonly filled: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" class="control-icon star-icon">
+      <path class={filled ? "solid" : "line thin"} d={STAR} />
+    </svg>
+  );
+}

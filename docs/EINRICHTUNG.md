@@ -130,6 +130,10 @@ Am Pi auch über Startmenü → Zubehör → **HeyPi-Monitor (Text)**; F11 schal
 - Wie die Monitor-Seite: Status alle 15 Sekunden, Kalender alle 5 Minuten, nach 10 Minuten ohne Taste zurück zur aktuellen Woche. Abgelehnte Termine stehen mit ✗ und durchgestrichen da, Vergangenes blass.
 - Ohne Farben: `NO_COLOR=1 heypi-monitor text`. Eine andere Woche: `heypi-monitor text --woche 2026-12-21`.
 
+### Konsole am Fernseher (ab 0.2.10)
+
+Dieselbe Woche groß auf dem Fernseher, bedient mit der Fernbedienung des Chromecast mit Google TV: eine kleine App zeigt die Seite `/konsole` des Pi im Vollbild. Einrichten (adb vom Laptop, einmal) und Tasten: [FERNSEHER.md](FERNSEHER.md). Auf dem Pi braucht es dafür nur `sudo heypi konsole` (Link und `adb`-Befehl) und, wenn langes OK einen Kalender ausblenden soll, `sudo heypi konsole ausblenden 'Name'`.
+
 ## 9. Lautstärke (ab 0.2.0)
 
 „Lauter“, „leiser“ und „Lautstärke 30 Prozent“ regeln die Lautstärke des ganzen Pi – dieselbe, die der Lautsprecher-Regler auf dem Desktop zeigt. Music Assistant spielt immer mit 100 %; HeyPi stellt das beim Abspielen und Weiterspielen sicher. Dafür richtet `install.sh` den kleinen Helfer `heypi-lautstaerke` ein: Er läuft als `q0ochen` (nur der kommt an PipeWire) und kann nur die Lautstärke lesen und setzen. `sudo heypi status` zeigt sie; `sudo heypi lautstaerke 30` setzt sie direkt über den Helfer und sagt, wie lange das gedauert hat.
@@ -152,6 +156,8 @@ Am Pi auch über Startmenü → Zubehör → **HeyPi-Monitor (Text)**; F11 schal
 | `sudo heypi monitor an` / `aus` | Monitor einrichten (Startmenü, Befehl `heypi-monitor`) / austragen |
 | `heypi-monitor` / `heypi-monitor zu` | Monitor öffnen / schließen (ohne sudo, auch per SSH) |
 | `heypi-monitor text` | die Woche als Text im Terminal (auch per `ssh -t`); `--einmal` gibt sie nur aus |
+| `sudo heypi konsole` | Link und `adb`-Befehl für die Konsole am Fernseher ([FERNSEHER.md](FERNSEHER.md)) |
+| `sudo heypi konsole ausblenden ['Name; …'\|aus]` | welchen Kalender langes OK an der Konsole aus- und einblendet |
 | `sudo heypi lautstaerke [N]` | Lautstärke des Pi zeigen oder auf N % setzen, mit Dauer |
 | `sudo systemctl restart heypi-lautstaerke` | Lautstärke-Helfer neu starten (macht auch `heypi neustart`) |
 

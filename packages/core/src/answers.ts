@@ -84,6 +84,11 @@ export const answers = {
   },
   /** Endlos weiterspielen bei einem Sender: Der hört ohnehin nicht auf. */
   endlessStation: "Ein Sender spielt sowieso endlos weiter.",
+  favorite(info: NowPlayingInfo, already: boolean): string {
+    return already ? `${info.title} ist schon ein Favorit.` : `${info.title} ist jetzt ein Favorit.`;
+  },
+  favoriteWithoutTrack: "Gerade läuft kein Lied, das ich zu den Favoriten nehmen kann.",
+  favoriteFromRadio: "Bei einem Radiosender kenne ich das einzelne Lied nicht. Favoriten gehen nur mit Liedern.",
   /** Ein Sender (dynamische Warteschlange) lässt sich weder wiederholen noch mischen. */
   queueLocked: "Bei einem Sender geht das nicht: Er sucht die Lieder selbst aus.",
   nowPlaying(info: NowPlayingInfo | null): string {

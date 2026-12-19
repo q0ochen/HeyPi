@@ -1,7 +1,7 @@
 // Aufruf, Zugang und Tasten der Text-Ansicht – ohne Ein- und Ausgabe, damit es sich testen lässt.
 import type { Key } from "node:readline";
 import { isDay, type Day } from "@heypi/core";
-import type { ColorMode } from "./render";
+import type { ColorMode } from "@heypi/core";
 
 export const USAGE = `heypi-monitor text [--einmal] [--woche JJJJ-MM-TT]
   Wochenkalender und laufende Musik im Terminal – auch per SSH: ssh -t q0ochen@<pi> heypi-monitor text

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ALL_MEDIA_KINDS, normalizeGerman, type MediaKind } from "@heypi/core";
 import {
+  FavoriteError,
   MusicAuthError,
   MusicCommandError,
   MusicNotSetUpError,
@@ -8,6 +9,7 @@ import {
   PlayerNotFoundError,
   QueueLockedError,
   StationSeedError,
+  type FavoriteResult,
   type MusicItem,
   type MusicPort,
   type NowPlaying,
@@ -36,7 +38,12 @@ export const MA_COMMANDS = {
   shuffle: "player_queues/shuffle",
   /** „Don't stop the music“, seit 2.10 „Autoplay“ (der alte Name `player_queues/dont_stop_the_music` ist nur noch ein Alias). */
   endless: "player_queues/autoplay",
+  /** Fügt ein Lied (URI) zu den Favoriten; Music Assistant gibt es an den Anbieter weiter (Apple Music: Bewertung „Favorit“). */
+  favorite: "music/favorites/add_item",
 } as const;
+
+/** So viele Favoriten merkt sich HeyPi selbst (bis Music Assistant sie in der Warteschlange meldet). */
+const REMEMBERED_FAVORITES = 500;
 
 /**
  * Sender aus einem Titel: Seit 2.10 baut Music Assistant ihn als „Endless Mix“ – eine dynamische Playlist
@@ -86,6 +93,10 @@ interface Queue {
   readonly state: PlaybackState;
   readonly items: number;
   readonly current: NowPlaying | null;
+  /** Kennung des laufenden Titels, z. B. `apple_music://track/123`. */
+  readonly currentUri: string | null;
+  /** Music Assistant führt den laufenden Titel als Favorit. */
+  readonly currentFavorite: boolean;
   readonly repeat: RepeatMode | null;
   readonly shuffle: boolean | null;
   readonly endless: boolean | null;
@@ -163,6 +174,8 @@ export class MusicAssistantMusic implements MusicPort {
   private readonly timeoutMs: number;
   private readonly searchTimeoutMs: number;
   private readonly searchLimit: number;
+  /** Lieder (URIs), die HeyPi zu den Favoriten gelegt hat: Die Warteschlange meldet das erst bei neuen Einträgen. */
+  private readonly favorites = new Set<string>();
 
   constructor(private readonly options: MusicAssistantOptions) {
     this.url = options.url.replace(/\/+$/, "");
@@ -264,6 +277,23 @@ export class MusicAssistantMusic implements MusicPort {
     await this.call(MA_COMMANDS.endless, { queue_id: player.id, autoplay_enabled: on });
   }
 
+  async addFavorite(): Promise<FavoriteResult> {
+    const player = await this.player();
+    const queue = record(await this.call(MA_COMMANDS.queue, { queue_id: player.id }));
+    const current = record(queue?.current_item);
+    const media = record(current?.media_item);
+    const uri = string(media?.uri);
+    if (media === null || uri === null) throw new FavoriteError("nothing");
+    if (string(media.media_type) !== "track") throw new FavoriteError("notTrack");
+    const track: NowPlaying = { title: string(media.name) ?? string(current?.name) ?? "", artists: artistNames(media.artists), kind: "track" };
+    if (media.favorite === true || this.favorites.has(uri)) return { track, already: true };
+    // Legt das Lied auch in die Bibliothek und fragt dabei Apple Music: darum die längere Wartezeit der Suche.
+    await this.call(MA_COMMANDS.favorite, { item: uri }, this.searchTimeoutMs);
+    this.favorites.add(uri);
+    if (this.favorites.size > REMEMBERED_FAVORITES) this.favorites.delete(this.favorites.values().next().value ?? uri);
+    return { track, already: false };
+  }
+
   async status(): Promise<PlayerStatus> {
     const player = await this.player();
     const queue = await this.queue(player.id);
@@ -280,7 +310,14 @@ export class MusicAssistantMusic implements MusicPort {
       repeat: settable ? queue.repeat : null,
       shuffle: settable ? queue.shuffle : null,
       endless: settable ? queue.endless : null,
+      favorite: this.favoriteOf(state, queue),
     };
+  }
+
+  /** Favorit nur bei einem Lied aus der Warteschlange; was HeyPi selbst gemerkt hat, zählt mit. */
+  private favoriteOf(state: PlaybackState, queue: Queue | null): boolean | null {
+    if (state === "idle" || queue === null || queue.current?.kind !== "track") return null;
+    return queue.currentFavorite || (queue.currentUri !== null && this.favorites.has(queue.currentUri));
   }
 
   /** Sucht den Lautsprecher bei jedem Befehl neu: Music Assistant kann ihn umbenennen oder neu anlegen. */
@@ -325,6 +362,8 @@ export class MusicAssistantMusic implements MusicPort {
       items: number(queue.items) ?? 0,
       current:
         title === null ? null : { title: string(mediaItem?.name) ?? title, artists: artistNames(mediaItem?.artists), kind: mediaKind(mediaItem?.media_type) },
+      currentUri: string(mediaItem?.uri),
+      currentFavorite: mediaItem?.favorite === true,
       repeat: repeatMode(queue.repeat_mode),
       shuffle: typeof queue.shuffle_enabled === "boolean" ? queue.shuffle_enabled : null,
       endless: typeof queue.autoplay_enabled === "boolean" ? queue.autoplay_enabled : null,

@@ -24,7 +24,7 @@ jobs:
         run: npm ci
 
       - name: Shell-Skripte prüfen (shellcheck)
-        run: shellcheck -s bash deploy/install.sh deploy/heypi deploy/heypi-kiosk packages/web/scripts/icons.sh
+        run: shellcheck -s bash deploy/install.sh deploy/heypi deploy/heypi-kiosk packages/web/scripts/icons.sh packages/web/scripts/schrift.sh tv/build.sh tv/grafik/erzeugen.sh
 
       # Google Chrome ist auf den GitHub-Rechnern installiert; Playwright nutzt ihn direkt.
       - name: npm run check
@@ -39,3 +39,16 @@ jobs:
         run: |
           node --version
           npm run smoke
+
+  tv:
+    name: TV-App bauen (Konsole für den Chromecast)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Auf den GitHub-Rechnern liegt das Android-SDK samt Lizenzen; das holt nur, was fehlt.
+      - name: Android-SDK (build-tools 35.0.0, Plattform 35)
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0" "platforms;android-35" > /dev/null'
+
+      - name: TV-App bauen (mit Prüfung der Adressregeln)
+        run: tv/build.sh
