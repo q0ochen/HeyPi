@@ -202,7 +202,7 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | `~/.local/share/applications/heypi-monitor.desktop` | Eintrag „HeyPi-Monitor“ im Startmenü (legt `heypi monitor an` an, nur mit Chromium) |
 | `~/.local/share/applications/heypi-monitor-text.desktop` | Eintrag „HeyPi-Monitor (Text)“ im Startmenü (öffnet das Terminal mit `heypi-monitor text`) |
 | `/opt/heypi/current/server/heypi-monitor-text.mjs` | die Text-Ansicht (Node, läuft als der Benutzer, der sie öffnet) |
-| `/opt/heypi/current/tv/heypi-konsole.apk` | die TV-App zum Nachinstallieren unter `https://hey.pi.e-ip.eu/heypi.apk` (legt `heypi update` dazu, wenn das Release sie hat) |
+| `/opt/heypi/current/tv/heypi-konsole.apk` | die TV-App zum Nachinstallieren unter `https://hey.pi.e-ip.eu/heypi.apk` (holt die Einrichtung vom Release dazu; fehlt sie: `sudo heypi update <Version>`) |
 | `~/.config/heypi-kiosk` | eigenes Chromium-Profil des Kiosks |
 
 ## Wenn es hakt

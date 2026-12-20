@@ -1087,22 +1087,8 @@ cmd_update() {
   (cd "$tmp" && sha256sum -c --quiet "heypi-$version.tar.gz.sha256") || fail "Prüfsumme stimmt nicht – nichts geändert"
   ok "Prüfsumme in Ordnung"
   tar -xzf "$tmp/heypi-$version.tar.gz" -C "$tmp"
-  tv_app_fetch "$base" "$version" "$tmp"
+  # Die TV-App holt install.sh der neuen Fassung selbst: Schritte, die hier neu dazukommen, liefen erst ein Update später.
   bash "$tmp/heypi-$version/deploy/install.sh"
-}
-
-# Die TV-App baut GitHub getrennt vom Archiv; fehlt sie (oder stimmt ihre Prüfsumme nicht), läuft das Update trotzdem.
-# install.sh legt sie neben den Server, HeyPi bietet sie unter /heypi.apk an.
-tv_app_fetch() {
-  local base=$1 version=$2 tmp=$3 apk="heypi-konsole-$2.apk"
-  if curl -fsSL --proto '=https' --max-time 120 -o "$tmp/$apk" "$base/$apk" 2> /dev/null &&
-    curl -fsSL --proto '=https' --max-time 60 -o "$tmp/$apk.sha256" "$base/$apk.sha256" 2> /dev/null &&
-    (cd "$tmp" && sha256sum -c --quiet "$apk.sha256" > /dev/null 2>&1); then
-    install -D -m 0644 "$tmp/$apk" "$tmp/heypi-$version/tv/heypi-konsole.apk"
-    ok "TV-App $version geladen – zum Nachinstallieren unter https://$SERVER_NAME/heypi.apk"
-  else
-    info "TV-App $version nicht geladen (fehlt im Release oder Prüfsumme falsch) – HeyPi läuft trotzdem"
-  fi
 }
 
 cmd_ma_update() {

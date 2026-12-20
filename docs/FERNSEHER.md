@@ -146,6 +146,7 @@ Die Datei `heypi-konsole.p12` und das Passwort gut aufheben (etwa im Passwortman
 | „Langes OK blendet nichts aus“ | `sudo heypi konsole ausblenden 'Name'` |
 | Unten „Wetter: Kein Ort …“ | Das Netz dieses Fernsehers fehlt in den Orten: `sudo heypi wetter` zeigt sie, mit `sudo heypi wetter '…'` alle Orte neu eintragen |
 | Unten „Wetter: Bright Sky …“ | Der Pi kommt gerade nicht an die Wetterdaten. Er versucht es nach 2 Minuten wieder, die Konsole fragt dann ebenso oft nach; ein Wetter von heute bleibt so lange stehen |
+| `adb install` meldet „failed to stat …/heypi-konsole.apk“ | Die App kam beim Update nicht mit (beim Sprung von 0.2.13 auf 0.2.14 oder ohne Netz): `sudo heypi update 0.2.14` – mit der Versionsnummer der installierten Fassung – holt sie nach |
 | Downloader meldet „App nicht installiert“ | Die App auf dem Fernseher hat einen anderen Schlüssel: einmal per adb deinstallieren und neu installieren (Neue Fassung der App) |
 | Eine Taste wirkt nicht, oder der Bildschirmschoner kommt trotzdem | Am echten Chromecast und Fire TV ist das noch nicht geprüft. Bitte melden, welche Taste was tut. |
 

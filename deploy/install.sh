@@ -294,6 +294,23 @@ ensure_user() {
   fi
 }
 
+# Lädt die TV-App zu dieser Fassung vom Release und prüft die Prüfsumme. Klappt das nicht (offline, Release ohne App),
+# läuft die Einrichtung trotzdem weiter.
+tv_app_download() {
+  local dest=$1 apk="heypi-konsole-$VERSION.apk" base="https://github.com/q0ochen/HeyPi/releases/download/v$VERSION" dir
+  dir="$(mktemp -d)"
+  if curl -fsSL --proto '=https' --max-time 120 -o "$dir/$apk" "$base/$apk" 2> /dev/null &&
+    curl -fsSL --proto '=https' --max-time 60 -o "$dir/$apk.sha256" "$base/$apk.sha256" 2> /dev/null &&
+    (cd "$dir" && sha256sum -c --quiet "$apk.sha256" > /dev/null 2>&1); then
+    install -D -m 0644 -o root -g root "$dir/$apk" "$dest"
+    ok "TV-App $VERSION geladen – zum Nachinstallieren unter https://$SERVER_NAME/heypi.apk"
+  else
+    info "TV-App $VERSION nicht geladen (offline, fehlt im Release oder Prüfsumme falsch) – später: sudo heypi update $VERSION"
+  fi
+  rm -rf -- "$dir"
+  return 0
+}
+
 install_release() {
   local target=$INSTALL_ROOT/releases/$VERSION
   PREVIOUS_RELEASE="$(readlink "$INSTALL_ROOT/current" 2>/dev/null || true)"
@@ -305,7 +322,7 @@ install_release() {
     for item in server web deploy VERSION LICENSE README.md THIRD-PARTY-LICENSES.txt; do
       [[ -e $RELEASE_DIR/$item ]] && cp -a "$RELEASE_DIR/$item" "$target.neu/"
     done
-    # Die TV-App legt „heypi update“ dazu (nicht im Archiv): HeyPi bietet sie unter /heypi.apk zum Nachinstallieren an.
+    # Die TV-App gehört nicht ins Archiv; „heypi update“ von 0.2.14 legt sie daneben.
     if [[ -f $RELEASE_DIR/tv/heypi-konsole.apk ]]; then
       install -D -m 0644 "$RELEASE_DIR/tv/heypi-konsole.apk" "$target.neu/tv/heypi-konsole.apk"
     fi
@@ -315,6 +332,9 @@ install_release() {
     rm -rf "$target"
     mv "$target.neu" "$target"
   fi
+  # Sonst holt sie dieses Skript selbst: Es kommt immer aus der neuen Fassung, „heypi update“ dagegen aus der alten (beim
+  # Sprung 0.2.13 → 0.2.14 kam die App darum nicht mit). HeyPi bietet sie unter /heypi.apk zum Nachinstallieren an.
+  [[ -f $target/tv/heypi-konsole.apk ]] || tv_app_download "$target/tv/heypi-konsole.apk"
   ln -sfn "releases/$VERSION" "$INSTALL_ROOT/current.neu"
   mv -Tf "$INSTALL_ROOT/current.neu" "$INSTALL_ROOT/current"
   ok "Programm: $INSTALL_ROOT/current → releases/$VERSION"
