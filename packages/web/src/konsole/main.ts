@@ -332,6 +332,7 @@ class Konsole {
       interactive: false,
       stacked: true,
       listWeeks: 2,
+      listWrap: true,
       corner: response?.stand ? `Stand ${clockTime(Date.parse(response.stand), this.zone)}` : null,
       hidden: [...hidden],
     });

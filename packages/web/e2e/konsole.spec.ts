@@ -171,6 +171,27 @@ test("zeigt, warum das Wetter fehlt, und fragt dann nach 2 Minuten wieder", asyn
   await expect.poll(() => calls).toBe(2);
 });
 
+test("bricht in der Liste lange Titel um, statt sie abzuschneiden", async ({ page }) => {
+  const long = "Physik 10b: Versuche zum Ohmschen Gesetz mit Messwerten und Auswertung";
+  await page.route(
+    (url) => url.pathname === "/api/kalender",
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { termine: { titel: string }[] };
+      for (const termin of body.termine) if (termin.titel.startsWith("Physik 10b")) termin.titel = long;
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await open(page);
+  const text = konsole(page);
+  await page.keyboard.press("Escape");
+  await expect(text).toHaveAttribute("data-ansicht", "liste");
+  // Die Folgezeile beginnt unter dem Titel; nichts endet mit „…“.
+  await expect(text).toContainText("13:15–14:45 Physik 10b: Versuche zum Ohmschen Gesetz");
+  await expect(text).toContainText("mit Messwerten und Auswertung");
+  await expect(text).not.toContainText("Gesetz mit…");
+});
+
 test("braucht einen Schlüssel und übernimmt einen nachgereichten Startlink", async ({ page }) => {
   await page.goto("/konsole");
   await expect(konsole(page)).toContainText("Kein Schlüssel: Startbefehl oder Link aus „sudo heypi konsole“ nehmen.");

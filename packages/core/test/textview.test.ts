@@ -298,6 +298,46 @@ describe("Text-Ansicht: Fernseher", () => {
     expect(textWidth(all[split])).toBe(56);
   });
 
+  describe("Liste mit Umbruch", () => {
+    const long = "Besprechung mit dem ganzen Kollegium zur Planung der Projektwoche im Februar";
+    const withLong = (more: Partial<CalendarEntry> = {}): CalendarResponse => ({
+      ...CALENDAR,
+      termine: [...CALENDAR.termine, entry(long, "2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z", more)],
+    });
+    const list = (overrides: Partial<TextView> = {}) =>
+      renderWeek(view({ width: 56, height: null, interactive: false, listWeeks: 1, listWrap: true, ...overrides })).lines;
+
+    it("zeigt lange Titel ganz, die Folgezeile unter dem Titel", () => {
+      const lines = list({ calendar: withLong() });
+      const first = row(lines, "10:00–11:00 Besprechung");
+      expect(lines[first]).toMatch(/^ {3}10:00–11:00 Besprechung mit dem ganzen Kollegium zur +$/);
+      expect(lines[first + 1]).toMatch(/^ {15}Planung der Projektwoche im Februar +$/);
+      expect(lines[first + 2]).toMatch(/^ {3}ab 22:00 Nachtschicht/);
+      for (const line of lines) expect(textWidth(line)).toBeLessThanOrEqual(56);
+      // Ohne Umbruch (Terminal) bleibt es eine Zeile mit „…“.
+      const cut = renderWeek(view({ width: 56, height: null, interactive: false, calendar: withLong() })).lines;
+      expect(cut[row(cut, "10:00–11:00 Besprechung")]).toMatch(/^ {3}10:00–11:00 Besprechung mit dem ganzen .*…$/);
+    });
+
+    it("bricht ganztägige Titel vom Anfang an um und kürzt erst nach vier Zeilen", () => {
+      const huge = `${long} ${long} ${long}`;
+      const calendar = { ...CALENDAR, termine: [entry(huge, "2026-12-10", "2026-12-11", { ganztags: true })] };
+      const lines = list({ calendar });
+      const first = row(lines, "Besprechung");
+      expect(lines.slice(first, first + 4).every((line) => line.startsWith("   ") && !line.startsWith("    "))).toBe(true);
+      expect(lines[first + 3]).toMatch(/… *$/);
+      expect(lines[first + 4]).toMatch(/^Fr 11\.12\./);
+    });
+
+    it("streicht bei Abgesagtem nur den Text, nicht die Einrückung", () => {
+      const lines = list({ calendar: withLong({ abgesagt: true }), color: "truecolor" });
+      const first = row(lines, "Besprechung");
+      expect(lines[first]).toContain("✗ 10:00–11:00");
+      // Folgezeile: Rand, dann 14 Leerstellen ohne Stil, dann der gestrichene Text.
+      expect(lines[first + 1]).toMatch(new RegExp(`▌${ESC}\\[0m {14}${ESC}\\[2;9m`));
+    });
+  });
+
   it("beginnt in einer früheren Woche am Montag, auch wenn heute in der zweiten liegt", () => {
     const { lines, offset } = renderWeek(view({ monday: "2026-11-30", width: 56, height: 16, interactive: false, listWeeks: 2 }));
     expect(offset).toBe(0);

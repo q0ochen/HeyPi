@@ -38,6 +38,11 @@ export interface TextView {
   readonly stacked?: boolean;
   /** So viele Wochen ab `monday` zeigt die Liste (Standard 1); 2 am Fernseher, damit es am Wochenende weitergeht. */
   readonly listWeeks?: 1 | 2;
+  /**
+   * Für den Fernseher: In der Liste bricht ein langer Titel unter seinem Anfang um (bis zu vier Zeilen), statt
+   * abgeschnitten zu werden – die Zeitspanne bleibt frei davor.
+   */
+  readonly listWrap?: boolean;
   /** Steht rechts in der Zeile über die Musik, z. B. „Stand 14:27“. */
   readonly corner?: string | null;
   /**
@@ -274,7 +279,14 @@ function entryLine(body: string, item: EntryItem, width: number, info: readonly 
     // der Rand zeigt den Kalender.
     const shown = fit(body, width - 1);
     const text = shown.replace(/ +$/, "");
-    return paint("▌", { fg: own }, mode) + paint(text, { dim: true, strike: entry.abgesagt }, mode) + shown.slice(text.length);
+    // Eingerückte Folgezeilen (Liste am Fernseher): Die Leerstellen vorn bleiben ohne Strich.
+    const indent = text.length - text.trimStart().length;
+    return (
+      paint("▌", { fg: own }, mode) +
+      text.slice(0, indent) +
+      paint(text.slice(indent), { dim: true, strike: entry.abgesagt }, mode) +
+      shown.slice(text.length)
+    );
   }
   return paint(fit(` ${body}`, width), { fg: own === undefined ? WHITE : textColorOn(own), bg: own, bold, inverse: own === undefined }, mode);
 }
@@ -289,6 +301,9 @@ function renderItem(item: Item, width: number, info: readonly CalendarInfo[], mo
 
 /** Höchstens so viele Zeilen je Titel im Raster des Fernsehers. */
 const TITLE_LINES = 2;
+
+/** Höchstens so viele Zeilen je Titel in der Liste des Fernsehers – genug für fast jeden Titel ganz. */
+const LIST_TITLE_LINES = 4;
 
 /** Die ersten Zeichen von `text`, die in `width` Spalten passen. */
 function head(text: string, width: number): string {
@@ -343,6 +358,22 @@ function stackedItem(item: Item, width: number, info: readonly CalendarInfo[], m
   const room = width - 1;
   const texts = item.label === null ? wrap(cross + title, room, TITLE_LINES) : [cross + item.label, ...wrap(title, room, TITLE_LINES)];
   return texts.map((text, index) => entryLine(text, item, width, info, mode, item.ongoing || (item.label !== null && index > 0)));
+}
+
+/**
+ * Ein Termin der Liste. Mit `wrapTitles` (Fernseher) bricht ein langer Titel um; die Folgezeilen beginnen unter dem
+ * Titel, nicht unter der Zeitspanne. Ohne: eine Zeile, zu Langes endet mit „…“.
+ */
+function listItem(item: Item, width: number, info: readonly CalendarInfo[], mode: ColorMode, wrapTitles: boolean): string[] {
+  if (!wrapTitles || item.kind === "now") return [renderItem(item, width, info, mode)];
+  const title = cleanText(item.entry.titel) || "(ohne Titel)";
+  const lead = `${item.entry.abgesagt ? "✗ " : ""}${item.label === null ? "" : `${item.label} `}`;
+  const room = width - 1 - textWidth(lead);
+  if (room < 8) return [renderItem(item, width, info, mode)];
+  const indent = " ".repeat(textWidth(lead));
+  return wrap(title, room, LIST_TITLE_LINES).map((part, index) =>
+    entryLine(`${index === 0 ? lead : indent}${part}`, item, width, info, mode, item.ongoing),
+  );
 }
 
 function weekDays(monday: Day): Day[] {
@@ -445,7 +476,10 @@ function agendaLines(view: TextView, width: number, rows: number | null, entries
       const items = dayItems(day, entries, view.zone, view.nowMs, true);
       const free = items.every((item) => item.kind === "now");
       if (free) body.push(paint(fit("  –", width), { dim: true }, mode));
-      for (const item of items) if (!(free && item.kind === "now")) body.push(`  ${renderItem(item, width - 2, info, mode)}`);
+      for (const item of items) {
+        if (free && item.kind === "now") continue;
+        for (const line of listItem(item, width - 2, info, mode, view.listWrap === true)) body.push(`  ${line}`);
+      }
     });
   }
   // In der laufenden Woche ab heute: Das Wichtigste steht oben, auch im kleinen Fenster.
