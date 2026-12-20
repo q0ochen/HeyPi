@@ -1,6 +1,6 @@
-# Statusmonitor für den 1337-Pi: eine öffentliche Zeile, alles andere bleibt zu.
+# Statusmonitor für den 1337-Pi: eine öffentliche Zeile, die Werte dahinter nur über den Link aus HeyPi.
 Options -Indexes
 DirectoryIndex index.php
-<FilesMatch "^(\.|kern\.php$)">
+<FilesMatch "^(\.|(kern|einblicke)\.php$)">
   Require all denied
 </FilesMatch>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FetchLike } from "./api";
-import { describePi, loadPiReport, type PiReport } from "./pistatus";
+import { describePi, loadPiReport, statusPageLink, type PiReport } from "./pistatus";
 
 const answer = (body: unknown, status = 200): FetchLike => async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
 
@@ -27,6 +27,13 @@ describe("Statuszeile", () => {
     ["leere Antwort", answer("null")],
   ])("sagt null, wenn nichts Brauchbares kommt: %s", async (_name, fetchImpl) => {
     expect(await loadPiReport("https://status.pi.e-ip.eu/", fetchImpl)).toBeNull();
+  });
+
+  it("führt zur Statusseite und bringt den Schlüssel für die Einblicke im #-Teil mit", () => {
+    const key = "ab".repeat(32);
+    const link = new URL(statusPageLink("https://status.pi.e-ip.eu/", key));
+    expect([link.origin, link.pathname, link.search, link.hash]).toEqual(["https://status.pi.e-ip.eu", "/", "", `#einblicke=${key}`]);
+    expect(statusPageLink("https://status.pi.e-ip.eu/", null)).toBe("https://status.pi.e-ip.eu/");
   });
 
   const green: PiReport = { level: "gruen", text: "Alles in Ordnung" };

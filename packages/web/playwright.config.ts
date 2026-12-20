@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
@@ -7,6 +8,8 @@ export const E2E_TOKEN = "e2e-zugang-0123456789";
 export const E2E_MONITOR_TOKEN = "e2e-monitor-0123456789";
 /** Attrappe der Statusseite (e2e/statusseite.mjs): liefert die Statuszeile und lässt sich im Test umstellen. */
 export const E2E_STATUS_PORT = 8932;
+/** Wohin die Statuszeile führt: mit dem aus dem Zugangsschlüssel abgeleiteten Schlüssel für die Einblicke (hier ein zweites Mal gerechnet). */
+export const E2E_STATUS_LINK = `http://127.0.0.1:${E2E_STATUS_PORT}/#einblicke=${createHmac("sha256", E2E_TOKEN).update("heypi statusseite einblicke").digest("hex")}`;
 /** Vermerk für „Pi neu starten“: Der Test sieht nach, ob der Server ihn anlegt (auf dem Pi startet dann systemd neu). */
 // Fester Name: Die Tests laufen in einem anderen Prozess als der Server, der diese Datei auch liest.
 export const E2E_REBOOT_FILE = join(tmpdir(), `heypi-e2e-neustart-${E2E_PORT}`);

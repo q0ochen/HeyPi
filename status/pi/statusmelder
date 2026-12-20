@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""statusmelder 1.0 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
+"""statusmelder 1.1 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
 
 Läuft als Benutzerdienst, ohne sudo. Liest nur: Auslastung, Temperatur, Speicher, Dienste, Kernelmeldungen und den
 Zustand des Wächters „internetstabilitaet“. Gedeutet wird auf der Statusseite (status/web/kern.php), der Pi schickt nur Werte:
-keine Namen, keine Adressen, nichts aus Musik, Kalender oder Kontakten.
+keine Namen, keine Adressen, nichts aus Musik, Kalender oder Kontakten. Dazu kommt von HeyPi der Fingerabdruck des Schlüssels,
+mit dem die Statusseite ihre Einblicke öffnet; der Schlüssel selbst bleibt in HeyPi.
 
 Aufruf:  statusmelder stand     Werte und letzte Antwort der Statusseite zeigen
          statusmelder einmal    jetzt einmal melden
@@ -20,7 +21,7 @@ import subprocess
 import sys
 import time
 
-FASSUNG = "1.0"
+FASSUNG = "1.1"
 TAKT = 120              # Sekunden zwischen zwei Meldungen
 NOCHMAL = 20            # nach einer gescheiterten Meldung; nach drei Minuten ohne Erfolg im Minutentakt
 KERNEL_TAKT = 600       # so oft die Kernelmeldungen durchsehen (das Journal zu lesen kostet am meisten)
@@ -36,6 +37,7 @@ SPEICHER = "/proc/meminfo"
 THERMOMETER = "/sys/class/thermal/thermal_zone0/temp"
 WAECHTER_STATUS = "/run/internetstabilitaet/status.json"
 WAECHTER_EREIGNISSE = "/var/lib/internetstabilitaet/ereignisse.json"
+HEYPI = "http://127.0.0.1:8930/api/statusseite"      # antwortet nur Programmen auf diesem Rechner
 
 SYSTEMDIENSTE = ["heypi", "music-assistant", "cups", "nginx", "radicale", "gmx2gmail"]
 BENUTZERDIENSTE = ["heypi-squeezelite"]
@@ -49,6 +51,8 @@ KERNEL_FEHLER = {
     "fehler_platte": re.compile(r"\bdev sd[a-z]|\bsd [\d:]+: \[sd[a-z]\].*(error|fail)|\(sd[a-z]\d*\).*error", re.I),
     "fehler_speicher": re.compile(r"Out of memory: Killed process"),
 }
+# Wo im Stand des Wächters steht, seit wann der jetzige Weg läuft (für „heim“ weiß er es nicht).
+WEG_SEIT = {"kabel": "kabel_gut_seit", "heim": None, "notweg": "notweg_seit", "ausweich": "ausweich_seit"}
 STOERUNG = re.compile(r"^(Kabel gestoert:|Kein Internet )")
 WAECHTER_START = "Funk an (nach dem Start"
 STOERUNGEN_FENSTER = 6 * 3600
@@ -177,33 +181,52 @@ def kernel_fehler():
 
 
 def stoerungen(ereignisse, jetzt, start):
-    """Zählt Netzstörungen der letzten 6 Stunden aus den Ereignissen des Wächters; dicht beieinander = eine."""
-    anzahl, zuletzt, waechter_start = 0, float("-inf"), float("-inf")
+    """Netzstörungen aus den Ereignissen des Wächters: Anzahl in den letzten 6 Stunden (dicht beieinander = eine) und der
+    Zeitpunkt der letzten überhaupt; None, wenn der Wächter keine mehr in seiner Liste hat."""
+    anzahl, zuletzt, letzte, waechter_start = 0, float("-inf"), None, float("-inf")
     for e in ereignisse if isinstance(ereignisse, list) else []:
         zeit, text = (e.get("zeit"), e.get("text")) if isinstance(e, dict) else (None, None)
         if not isinstance(zeit, (int, float)) or not isinstance(text, str):
             continue
         if text.startswith(WAECHTER_START):
             waechter_start = zeit
-        if not STOERUNG.match(text) or zeit < jetzt - STOERUNGEN_FENSTER:
+        if not STOERUNG.match(text) or 0 <= zeit - waechter_start < NACH_DEM_START or 0 <= zeit - start < NACH_DEM_START:
             continue
-        if 0 <= zeit - waechter_start < NACH_DEM_START or 0 <= zeit - start < NACH_DEM_START:
+        letzte = zeit
+        if zeit < jetzt - STOERUNGEN_FENSTER:
             continue
         if zeit - zuletzt >= EINE_STOERUNG:
             anzahl += 1
         zuletzt = zeit
-    return anzahl
+    return anzahl, letzte
 
 
 def netz(jetzt, laeuft):
     st = json_lesen(WAECHTER_STATUS)
     if not st:
         return {"netz": "fehlt"}
-    werte = {"netz": st["modus"]} if st.get("modus") in ("kabel", "heim", "notweg", "ausweich") else {}
-    if isinstance(st.get("stand"), (int, float)):
-        werte["netz_alter"] = max(0, int(jetzt - st["stand"]))
-    werte["stoerungen"] = stoerungen(json_lesen(WAECHTER_EREIGNISSE).get("ereignisse"), jetzt, jetzt - (laeuft or 0))
+    modus = st.get("modus") if isinstance(st.get("modus"), str) else None
+    werte = {"netz": modus} if modus in WEG_SEIT else {}
+
+    def alter(zeit):
+        """Sekunden seit einem Zeitpunkt; Dauern statt Uhrzeiten, weil die Uhr der Statusseite anders gehen kann."""
+        return max(0, int(jetzt - zeit)) if isinstance(zeit, (int, float)) else None
+
+    werte["netz_alter"] = alter(st.get("stand"))
+    werte["netz_dauer"] = alter(st.get(WEG_SEIT.get(modus)))
+    werte["stoerungen"], letzte = stoerungen(json_lesen(WAECHTER_EREIGNISSE).get("ereignisse"), jetzt, jetzt - (laeuft or 0))
+    werte["stoerung_alter"] = alter(letzte)
     return werte
+
+
+def einblicke():
+    """Fingerabdruck des Schlüssels für die Einblicke, von HeyPi (ab 0.2.13). Antwortet es nicht, behält die Statusseite den alten."""
+    try:
+        wert = json.loads(befehl("curl", "--silent", "--noproxy", "*", "--max-time", "3", HEYPI) or "{}")
+    except ValueError:
+        return None
+    wert = wert.get("einblicke") if isinstance(wert, dict) else None
+    return wert if isinstance(wert, str) and re.fullmatch("[0-9a-f]{64}", wert) else None
 
 
 class Sammler:
@@ -216,7 +239,7 @@ class Sammler:
         if time.monotonic() - self.kernel_zeit >= KERNEL_TAKT:
             self.kernel, self.kernel_zeit = kernel_fehler(), time.monotonic()
         w = {"format": 1, "laeuft": laeuft, "sauber": sauber, **auslastung(), **sd_karte(), **strom(), **self.kernel,
-             **netz(jetzt, laeuft), "dienste": dienste(), "ausgefallen": len(ausgefallene())}
+             **netz(jetzt, laeuft), "dienste": dienste(), "ausgefallen": len(ausgefallene()), "einblicke": einblicke()}
         if "temperatur" in w:
             # Erst wenn drei Meldungen hintereinander heiß sind, ist es mehr als eine kurze Spitze.
             self.temperaturen = (self.temperaturen + [w["temperatur"]])[-3:]
@@ -346,6 +369,7 @@ def stand():
     namen = ausgefallene()
     if namen:
         print(f"  Ausgefallen  {', '.join(namen)}")
+    print("  Einblicke    " + ("offen über den Link in HeyPi" if w.get("einblicke") else "noch zu: HeyPi ab 0.2.13 muss laufen"))
     return 0
 
 

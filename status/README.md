@@ -6,11 +6,11 @@ Eine Zeile, die sagt, wie es dem Pi geht – auch dann, wenn er weg ist:
 - **orange:** Der Pi meldet sich, aber etwas stimmt nicht, z. B. „Kabel gestört, läuft über WLAN“
 - **rot:** Seit 6 Minuten keine Meldung, „Nicht erreichbar seit 17:05 Uhr“
 
-Sie steht auf `https://status.pi.e-ip.eu`, als RSS-Feed unter `https://status.pi.e-ip.eu/?feed` und in der Web-App von HeyPi unter der Lautstärke (antippen öffnet die Seite).
+Sie steht auf `https://status.pi.e-ip.eu`, als RSS-Feed unter `https://status.pi.e-ip.eu/?feed` und in der Web-App von HeyPi unter der Lautstärke. Antippen öffnet die Seite, und dann zeigt sie auch die [Werte dahinter](#einblicke).
 
 ```
 Pi: statusmelder ── alle 2 Minuten, HTTPS ──► lima-city: melden.php ─► daten/stand.json
-    (Benutzerdienst, ohne sudo)                          index.php ──┬─► Seite mit einer Zeile
+    (Benutzerdienst, ohne sudo)                          index.php ──┬─► Seite mit einer Zeile, über HeyPi mit Einblicken
                                                                      ├─► ?json ─► Web-App von HeyPi
                                                                      └─► ?feed ─► Feedreader
 ```
@@ -29,9 +29,31 @@ Gedeutet wird auf der Statusseite (`web/kern.php`, Grenzen ganz oben), der Pi sc
 
 Fehlt ein einzelner Wert, ist das kein Alarm. In den ersten 10 Minuten nach dem Start dürfen Dienste noch fehlen.
 
-## Öffentlich
+## Einblicke
 
-Die Seite hat kein Passwort, damit HeyPi und Feedreader sie lesen können. Sie zeigt nur die Zeile und ihren Verlauf, keine Adressen, Namen oder Messwerte. Melden kann nur, wer den Schlüssel hat: Er liegt auf dem Pi in `~/.config/statusmelder/kopf`, auf dem Webspace nur sein SHA-256-Wert.
+Wer aus HeyPi kommt, sieht unter der Zeile auch die Werte der letzten Meldung:
+
+- **Auslastung:** Temperatur, Prozessor, Arbeitsspeicher und SD-Karte, je mit einem Balken bis zur Grenze
+- **Internet:** Kabel, WLAN oder Vodafone und seit wann, dazu Störungen in 6 Stunden und wann die letzte war
+- **Dienste:** welche der sieben laufen
+- **Stabilität:** Laufzeit, Strom, Fehler an SD-Karte und USB-Platte
+- **Frühere Auffälligkeiten:** die letzten sechs mit Beginn und Dauer
+
+Markiert ist, was über seiner Grenze liegt; bei grüner Zeile ist nichts markiert. Ist der Pi weg, stehen dort blass die letzten Werte vor dem Ausfall. Die Seite holt sich jede Minute die neue Fassung, solange sie zu sehen ist.
+
+Aufbereitet und gezeichnet wird in `web/einblicke.php`. Steuern lässt sich von hier nichts: Der Webspace kommt nicht ins Heimnetz.
+
+## Öffentlich ist nur die Zeile
+
+Die Seite hat kein Passwort, damit HeyPi und Feedreader die Zeile lesen können. Ohne Schlüssel zeigt sie nur die Zeile und im Feed ihren Verlauf, keine Adressen, Namen oder Messwerte.
+
+Den Schlüssel für die Einblicke bringt der Link aus HeyPi mit:
+
+1. HeyPi leitet ihn aus seinem Zugangsschlüssel ab (`packages/core/src/insights.ts`). Der Zugangsschlüssel selbst kommt nie zum Webhoster, und zurückrechnen lässt er sich nicht.
+2. Im Link steht er hinter dem `#`. Diesen Teil schickt der Browser nicht mit, er landet also in keinem Protokoll. `web/einblicke.js` nimmt ihn aus der Adresszeile, merkt ihn sich im Browser und schickt ihn im Kopf `X-Einblicke-Schluessel`.
+3. Auf dem Webspace liegt nur sein SHA-256-Wert. Den holt sich der Melder von HeyPi (`GET /api/statusseite`, antwortet nur auf dem Pi selbst) und schickt ihn mit jeder Meldung. Nach `sudo heypi neuer-schluessel` gilt also spätestens nach 2 Minuten der neue, und alte Links öffnen nur noch die Zeile.
+
+Melden kann nur, wer den Meldeschlüssel hat: Er liegt auf dem Pi in `~/.config/statusmelder/kopf`, auf dem Webspace nur sein SHA-256-Wert.
 
 ## Einrichten
 
@@ -46,7 +68,7 @@ Die Seite hat kein Passwort, damit HeyPi und Feedreader sie lesen können. Sie z
    ```
 
    Es lädt die Seite über den SSH-Zugang aus `~/.config/lima-upload` hoch, richtet den Melder als Benutzerdienst ein und prüft alles. Ein zweiter Lauf erneuert beides.
-3. HeyPi ab 0.2.11 trägt die Statusseite beim nächsten `sudo heypi update` selbst ein. Von Hand: `sudo heypi statusseite https://status.pi.e-ip.eu`, abschalten mit `aus`.
+3. HeyPi ab 0.2.11 trägt die Statusseite beim nächsten `sudo heypi update` selbst ein. Von Hand: `sudo heypi statusseite https://status.pi.e-ip.eu`, abschalten mit `aus`. Die Einblicke brauchen HeyPi ab 0.2.13 und das Skript ab Fassung 1.2; die Reihenfolge ist egal.
 
 Nachsehen: `bash ~/Claude/statusmonitor-einrichten.sh stand`. Zurück: dasselbe mit `zurueck`.
 
@@ -57,4 +79,5 @@ Läuft ab PHP 7.4, geprüft mit 7.4, 8.1 (so steht der Webspace am 19.12.2026), 
 ```sh
 php status/test/kern.test.php
 python3 status/test/test_statusmelder.py
+npm run build && npm run e2e -- einblicke.spec.ts     # HeyPi, Link und echte Seite zusammen im Browser
 ```

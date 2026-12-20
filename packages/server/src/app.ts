@@ -2,7 +2,18 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import fastifyStatic from "@fastify/static";
-import { addDays, answers, daysBetween, isDay, listArtists, MAX_CALENDAR_DAYS, understand, type CalendarResponse, type MediaKind } from "@heypi/core";
+import {
+  addDays,
+  answers,
+  daysBetween,
+  insightFingerprint,
+  isDay,
+  listArtists,
+  MAX_CALENDAR_DAYS,
+  understand,
+  type CalendarResponse,
+  type MediaKind,
+} from "@heypi/core";
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { NoCalendar, type CalendarPort } from "./calendar/port";
 import { errorAnswer, executeCommand, type CommandResult } from "./handler";
@@ -42,6 +53,12 @@ export interface AppOptions {
 export interface ConsoleSettings {
   /** Namen der Kalender, die langes OK aus- und wieder einblendet (wie in `/api/kalender`, ohne Rücksicht auf Groß- und Kleinschreibung). */
   readonly ausblenden: readonly string[];
+}
+
+/** Antwort von `GET /api/statusseite` für den statusmelder auf dem Pi. */
+export interface StatusPageInfo {
+  /** Fingerabdruck des Schlüssels, mit dem die Statusseite ihre Einblicke zeigt (`insightFingerprint`). */
+  readonly einblicke: string;
 }
 
 export interface StatusResult {
@@ -149,6 +166,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const calendar = options.calendar ?? new NoCalendar("Europe/Berlin");
   const statusPage = options.statusPage ?? null;
   const securityPolicy = contentSecurityPolicy(statusPage);
+  const insights = await insightFingerprint(options.token);
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("X-Content-Type-Options", "nosniff");
@@ -174,7 +192,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   app.get("/api/gesund", async () => ({ ok: true, version }));
 
-  // Alles unter /api außer /api/gesund nur mit Zugangsschlüssel. Der Haken hängt an den Routen dieses Plugins,
+  // Für den statusmelder: Er läuft auf demselben Rechner, kennt den Zugangsschlüssel nicht und gibt den Fingerabdruck an die
+  // Statusseite weiter. Aus dem Netz (über nginx, dann steht in request.ip das andere Gerät) gibt es diese Adresse nicht.
+  app.get("/api/statusseite", async (request, reply): Promise<StatusPageInfo | FastifyReply> =>
+    request.ip === "127.0.0.1" ? { einblicke: insights } : failure(reply, 404, answers.badRequest, "Nicht gefunden."),
+  );
+
+  // Alles andere unter /api nur mit Zugangsschlüssel. Der Haken hängt an den Routen dieses Plugins,
   // nicht an der Adresse, damit ihn keine andere Schreibweise der Adresse umgeht.
   await app.register(async (api) => {
     api.addHook("onRequest", async (request: FastifyRequest, reply: FastifyReply) => {

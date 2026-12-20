@@ -36,8 +36,10 @@ $roh = strlen($text) > MEHR_NICHT ? null : json_decode($text, true, 6);
 if (!is_array($roh) || ($roh['format'] ?? null) !== 1) {
     antworten(400, ['ok' => false, 'fehler' => 'Die Meldung ist nicht lesbar.']);
 }
+// Seit 1.1: Fingerabdruck des Schlüssels, mit dem der Link aus HeyPi die Einblicke öffnet.
+$einblicke = is_string($roh['einblicke'] ?? null) && preg_match('/^[0-9a-f]{64}$/D', $roh['einblicke']) === 1 ? $roh['einblicke'] : null;
 try {
-    $stand = meldung_speichern(werte_saeubern($roh), time());
+    $stand = meldung_speichern(werte_saeubern($roh), time(), $einblicke);
 } catch (Throwable $fehler) {
     antworten(500, ['ok' => false, 'fehler' => $fehler instanceof RuntimeException ? $fehler->getMessage() : 'Interner Fehler.']);
 }

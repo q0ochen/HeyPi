@@ -4,6 +4,7 @@
  *
  * Der Pi meldet sich alle 2 Minuten bei melden.php. Umgekehrt geht es nicht: Der Webspace kommt nicht ins Heimnetz.
  * index.php macht daraus eine Zeile in Grün, Orange oder Rot, dazu JSON für HeyPi (?json) und einen RSS-Feed (?feed).
+ * Die Werte dahinter (einblicke.php) zeigt sie nur, wenn man aus HeyPi kommt.
  *   grün    alles in Ordnung
  *   orange  der Pi meldet sich, aber etwas stimmt nicht (deuten() sagt, was)
  *   rot     seit GRENZE Sekunden keine Meldung
@@ -17,7 +18,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && realpath((string) $_SERVER['SCRIPT_FIL
     exit;
 }
 
-const FASSUNG = '1.0';
+const FASSUNG = '1.1';
 const PI_NAME = '1337-Pi';
 /** So alt darf die letzte Meldung sein (Sekunden). Der Pi meldet sich alle 120 s; ein Neustart oder der Wechsel ins WLAN passt hinein. */
 const GRENZE = 360;
@@ -101,7 +102,8 @@ function werte_saeubern(array $roh): array
 {
     $werte = [];
     foreach (['laeuft', 'last', 'kerne', 'temperatur', 'temperatur_dauer', 'drossel', 'ram_gesamt', 'ram_frei', 'sd_gesamt',
-        'sd_frei', 'fehler_sd', 'fehler_platte', 'fehler_speicher', 'netz_alter', 'stoerungen', 'ausgefallen'] as $name) {
+        'sd_frei', 'fehler_sd', 'fehler_platte', 'fehler_speicher', 'netz_alter', 'netz_dauer', 'stoerungen', 'stoerung_alter',
+        'ausgefallen'] as $name) {
         if (isset($roh[$name]) && (is_int($roh[$name]) || is_float($roh[$name])) && is_finite((float) $roh[$name])) {
             $werte[$name] = $roh[$name];
         }
@@ -230,9 +232,10 @@ function zeile(array $hinweise): string
  *
  * @param array<string, mixed>|null $alt
  * @param array<string, mixed> $werte
+ * @param ?string $einblicke Fingerabdruck des Schlüssels für die Einblicke; `null`: nicht mitgeschickt, der bisherige gilt weiter
  * @return array<string, mixed>
  */
-function aufnehmen(?array $alt, array $werte, int $jetzt): array
+function aufnehmen(?array $alt, array $werte, int $jetzt, ?string $einblicke = null): array
 {
     $hinweise = deuten($werte, $jetzt);
     $stufe = $hinweise === [] ? 'gruen' : 'orange';
@@ -256,6 +259,7 @@ function aufnehmen(?array $alt, array $werte, int $jetzt): array
         'seit' => $wechsel ? $jetzt : (int) $alt['seit'],
         'verlauf' => array_slice($verlauf, -VERLAUF_LAENGE),
         'werte' => $werte,
+        'einblicke' => $einblicke ?? $alt['einblicke'] ?? null,
     ];
 }
 
@@ -298,7 +302,7 @@ function stand_lesen(): ?array
  * @param array<string, mixed> $werte
  * @return array<string, mixed>
  */
-function meldung_speichern(array $werte, int $jetzt): array
+function meldung_speichern(array $werte, int $jetzt, ?string $einblicke = null): array
 {
     $ordner = daten_ordner();
     $sperre = @fopen($ordner . '/sperre', 'c');
@@ -306,7 +310,7 @@ function meldung_speichern(array $werte, int $jetzt): array
         throw new RuntimeException('Der Ordner daten/ ist nicht beschreibbar.');
     }
     try {
-        $stand = aufnehmen(stand_lesen(), $werte, $jetzt);
+        $stand = aufnehmen(stand_lesen(), $werte, $jetzt, $einblicke);
         $text = json_encode($stand, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $neu = $ordner . '/stand.neu';
         if (@file_put_contents($neu, $text) !== strlen($text) || !@rename($neu, $ordner . '/stand.json')) {

@@ -4,7 +4,7 @@ Sprachsteuerung für den Raspberry Pi: „Hey Pi, spiel Musik von Norah Jones“
 
 Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche. Dieselbe Woche gibt es als sparsame **Text-Ansicht** fürs Terminal, auch per SSH (`heypi-monitor text`), und als **Konsole für den Fernseher** (`/konsole`): eine kleine App für den Chromecast mit Google TV oder einen Fire TV Stick zeigt sie im Vollbild, bedient mit der Fernbedienung – [docs/FERNSEHER.md](docs/FERNSEHER.md).
 
-Im Kopf der Web-App steht in einer Zeile, **wie es dem Pi geht**: grün, orange oder rot. Sie kommt von einer eigenen kleinen Statusseite außerhalb des Heimnetzes (auch als RSS-Feed) und erscheint deshalb auch dann, wenn der Pi weg ist – [status/README.md](status/README.md).
+Im Kopf der Web-App steht in einer Zeile, **wie es dem Pi geht**: grün, orange oder rot. Sie kommt von einer eigenen kleinen Statusseite außerhalb des Heimnetzes (auch als RSS-Feed) und erscheint deshalb auch dann, wenn der Pi weg ist. Antippen zeigt dort die Werte dahinter, von der Temperatur bis zu den Diensten; Fremde sehen nur die Zeile – [status/README.md](status/README.md).
 
 „Lauter“, „leiser“ und „Lautstärke 30 Prozent“ regeln die **Lautstärke des ganzen Pi** (dieselbe wie der Lautsprecher-Regler auf dem Desktop); Music Assistant spielt immer mit 100 %.
 
@@ -72,7 +72,7 @@ Content-Type: application/json
 { "verstanden": true, "aktion": "play", "antwort": "Ich spiele Musik von Norah Jones.", "erkannt": "Spiel Musik von Norah Jones", "gespielt": { "art": "artist", "name": "Norah Jones", "kuenstler": [] } }
 ```
 
-Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrscheinlichste zuerst). `GET /api/status` meldet Musik, Lautstärke, Wiederholen, Zufall, endlos, ob das laufende Lied ein Favorit ist (`favorit`), ob Music Assistant erreichbar ist und welche Statusseite eingetragen ist (`statusseite`).
+Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrscheinlichste zuerst). `GET /api/status` meldet Musik, Lautstärke, Wiederholen, Zufall, endlos, ob das laufende Lied ein Favorit ist (`favorit`), ob Music Assistant erreichbar ist und welche Statusseite eingetragen ist (`statusseite`). `GET /api/statusseite` antwortet nur Programmen auf dem Pi selbst: Der Melder holt dort den Fingerabdruck des Schlüssels, mit dem der Link aus HeyPi die Einblicke der Statusseite öffnet.
 
 `GET /api/kalender?von=2026-12-07&bis=2026-12-13` liefert die Termine der Tage (höchstens sechs Wochen, `bis` einschließlich): Wiederholungen aufgeklappt, abgesagte Termine weggelassen, eigene Absagen als `"abgesagt": true`, doppelte Termine aus mehreren Kalendern nur einmal.
 

@@ -1,12 +1,13 @@
 <?php
 /*
  * Statusmonitor für den 1337-Pi: eine Zeile in Grün, Orange oder Rot.
- *   /        die Zeile als Seite, lädt sich jede Minute neu
- *   /?json   dasselbe für HeyPi
+ *   /        die Zeile als Seite; mit dem Schlüssel aus HeyPi auch die Werte dahinter (einblicke.php, einblicke.js)
+ *   /?json   die Zeile für HeyPi
  *   /?feed   RSS-Feed, ein Eintrag je Änderung
  */
 declare(strict_types=1);
 require __DIR__ . '/kern.php';
+require __DIR__ . '/einblicke.php';
 
 $jetzt = time();
 $stand = stand_lesen();
@@ -40,23 +41,30 @@ if ($s['stufe'] !== 'rot' && $s['seit'] !== null) {
 if ($s['stand'] !== null) {
     $zusatz[] = ($s['stufe'] === 'rot' ? 'letzte Meldung ' : 'Stand ') . zeitpunkt($s['stand'], $jetzt);
 }
+$zugang = zugang($stand, (string) ($_SERVER['HTTP_X_EINBLICKE_SCHLUESSEL'] ?? ''));
+header('X-Einblicke: ' . $zugang);
+// Falls doch einmal etwas dazwischen zwischenspeichert: Die Seite mit Werten ist eine andere als die ohne.
+header('Vary: X-Einblicke-Schluessel');
 header('Content-Type: text/html; charset=utf-8');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
 ?>
 <!doctype html>
 <html lang="de">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="refresh" content="60">
+<noscript><meta http-equiv="refresh" content="60"></noscript>
 <meta name="color-scheme" content="light dark">
 <title><?= x(PUNKT[$s['stufe']] . ' ' . PI_NAME . ': ' . $s['text']) ?></title>
 <link rel="alternate" type="application/rss+xml" title="<?= x(PI_NAME . ': Status') ?>" href="?feed">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23<?= $farbe ?>'/%3E%3C/svg%3E">
+<script src="einblicke.js?<?= FASSUNG ?>"></script>
 <style>
-:root { --grund: #f5f5fa; --blass: #5d5b73; --gruen: #15803d; --orange: #b45309; --rot: #b91c1c; color-scheme: light dark; }
+:root { --grund: #f5f5fa; --flaeche: #fff; --schrift: #1c1b29; --blass: #5d5b73; --rand: #d9d8e6; --balken: #3730a3; --spur: #e4e2fb;
+  --warnspur: #fbe3cf; --gruen: #15803d; --orange: #b45309; --rot: #b91c1c; color-scheme: light dark; }
 @media (prefers-color-scheme: dark) {
-  :root { --grund: #14131c; --blass: #a9a7c0; --gruen: #4ade80; --orange: #fb923c; --rot: #f87171; }
+  :root { --grund: #14131c; --flaeche: #1f1e2b; --schrift: #ecebf5; --blass: #a9a7c0; --rand: #36344a; --balken: #8b85f0; --spur: #2f2d4d;
+    --warnspur: #46301f; --gruen: #4ade80; --orange: #fb923c; --rot: #f87171; }
 }
 * { box-sizing: border-box; margin: 0; }
 body { background: var(--grund); color: var(--blass); font: 1rem/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -70,6 +78,34 @@ p span { white-space: nowrap; }
 .gruen { color: var(--gruen); } .orange { color: var(--orange); } .rot { color: var(--rot); }
 ul { list-style: none; padding: 0; }
 a { color: inherit; }
+
+/* Einblicke: oben die Zeile, darunter Karten; auf dem Rechner zwei Spalten. */
+.mit-einblicken main { justify-content: flex-start; padding: max(1.5rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom)); }
+.mit-einblicken h1 { font-size: clamp(1.1rem, calc((100vw - 3rem) / var(--zeichen) * 1.75), 2.1rem); }
+.einblicke { width: 100%; max-width: 46rem; margin: .75rem 0; text-align: left; color: var(--schrift); }
+.einblicke, .spalte { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .75rem; }
+@media (min-width: 44rem) { .einblicke { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.karte { padding: .85rem 1rem .8rem; background: var(--flaeche); border: 1px solid var(--rand);
+  border-radius: 14px; }
+.karte h2 { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: .5rem; font-size: 1rem; font-weight: 650; }
+small { color: var(--blass); font-size: .85rem; font-weight: 400; }
+.angaben li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .1rem .75rem; padding: .3rem 0; }
+.wert { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.wert small { display: inline-block; }
+.balken { grid-column: 1 / -1; height: 6px; margin: .15rem 0 .2rem; border-radius: 3px; background: var(--spur); overflow: hidden; }
+.balken span { display: block; height: 100%; border-radius: 3px; background: var(--balken); }
+.auffaellig .balken { background: var(--warnspur); } .auffaellig .balken span { background: var(--orange); }
+.dienste { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 .75rem; }
+.dienste li, .frueher li { display: flex; padding: .2rem 0; }
+.dienste small, .frueher small { display: block; }
+.breit { grid-column: 1 / -1; }
+.zeichen { flex: none; width: 1.05em; height: 1.05em; margin-right: .45em; vertical-align: -.16em; fill: none; stroke: currentColor; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round; }
+.dienste .zeichen, .frueher .zeichen { margin-top: .2em; }
+.zeichen.gut { color: var(--gruen); } .zeichen.fehlt { color: var(--orange); } .zeichen.rot { color: var(--rot); } .zeichen.startet { color: var(--blass); }
+/* Der Pi ist weg: alte Werte ohne Grün und ohne Farbe im Balken. */
+.von-vorhin .zeichen.gut { color: var(--blass); } .von-vorhin .balken span { background: var(--blass); }
+.nurvorlesen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -84,6 +120,14 @@ a { color: inherit; }
 </ul>
 <?php endif ?>
 <p><?php foreach ($zusatz as $teil): ?><span><?= x($teil) ?></span> · <?php endforeach ?><a href="?feed">RSS</a></p>
+<p class="getrennt" hidden>Keine Verbindung zur Statusseite, die Anzeige ist nicht aktuell.</p>
+<?php if ($zugang === 'ja' && $stand !== null): ?>
+<?= einblicke_html($stand, $jetzt) ?>
+<?php elseif ($zugang === 'nein'): ?>
+<p>Mit diesem Schlüssel gehen die Einblicke nicht auf. Tipp in HeyPi in 2 Minuten noch einmal auf die Zeile.</p>
+<?php elseif ($zugang === 'offen' && $stand !== null): ?>
+<p>Die Einblicke kommen mit der nächsten Meldung des Pi, spätestens in 2 Minuten.</p>
+<?php endif ?>
 </main>
 </body>
 </html>

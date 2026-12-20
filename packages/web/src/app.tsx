@@ -1,10 +1,10 @@
-import { COMMAND_GUIDE } from "@heypi/core";
+import { COMMAND_GUIDE, insightKey } from "@heypi/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, authorizationValue, createApi, describeMusic, UnauthorizedError, type HeyPiApi, type MusicLines } from "./api";
 import { controls, type Control } from "./controls";
 import { AT_DRAFT, newer, older, remember, type Recall } from "./history";
 import { ControlIcon, StarIcon } from "./icons";
-import { describePi, loadPiReport, type PiReport } from "./pistatus";
+import { describePi, loadPiReport, statusPageLink, type PiReport } from "./pistatus";
 import { copyText } from "./platform/clipboard";
 import type { SpeechRecognizer } from "./platform/recognition";
 import type { Speaker } from "./platform/speech";
@@ -83,6 +83,8 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   /** Statusseite des Pi (`null`: keine, dann gibt es keine Statuszeile) und was sie zuletzt gesagt hat. */
   const [statusPage, setStatusPage] = useState<string | null>(settings.statusPage);
   const [piReport, setPiReport] = useState<PiReport | null | undefined>(undefined);
+  /** Schlüssel, mit dem die Statusseite auch die Werte hinter der Zeile zeigt; `null`: noch keiner, dann öffnet der Link nur die Zeile. */
+  const [insights, setInsights] = useState<string | null>(null);
   /** Erreicht dieses Gerät den Pi gerade selbst? */
   const [reachable, setReachable] = useState<boolean | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -142,6 +144,23 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       }
     }
   }, [api, logout, settings]);
+
+  // Aus dem Zugangsschlüssel abgeleitet, nicht vom Pi geholt: So geht der Link auch, wenn der Pi weg ist.
+  useEffect(() => {
+    let current = true;
+    setInsights(null);
+    if (token !== null) {
+      insightKey(token).then(
+        (key) => {
+          if (current) setInsights(key);
+        },
+        () => undefined,
+      );
+    }
+    return () => {
+      current = false;
+    };
+  }, [token]);
 
   // Die Statuszeile: gleich, dann jede Minute – und sofort, wenn der Pi auftaucht oder verschwindet.
   useEffect(() => {
@@ -460,7 +479,13 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
         <p class="volume">{music.volume}</p>
         {pi !== null && statusPage !== null && (
           <p class="pi">
-            <a class={pi.level} href={statusPage} target="_blank" rel="noopener noreferrer" title={`Pi: ${pi.text} – Statusseite öffnen`}>
+            <a
+              class={pi.level}
+              href={statusPageLink(statusPage, insights)}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Pi: ${pi.text} – Statusseite öffnen`}
+            >
               Pi: {pi.text}
             </a>
           </p>

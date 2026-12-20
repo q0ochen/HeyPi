@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { E2E_STATUS_PORT, E2E_TOKEN } from "../playwright.config";
+import { E2E_STATUS_LINK, E2E_STATUS_PORT, E2E_TOKEN } from "../playwright.config";
 
 const STATUS_PAGE = `http://127.0.0.1:${E2E_STATUS_PORT}/`;
 
@@ -24,7 +24,7 @@ test("zeigt die Statuszeile in Grün, Orange und Rot", async ({ page, request })
   await page.goto(`/#token=${E2E_TOKEN}`);
   await expect(line(page)).toHaveText("Pi: Alles in Ordnung");
   await expect(line(page)).toHaveCSS("color", "rgb(21, 128, 61)");
-  await expect(line(page)).toHaveAttribute("href", STATUS_PAGE);
+  await expect(line(page)).toHaveAttribute("href", E2E_STATUS_LINK);
 
   await setStatus(request, { stufe: "orange", text: "Kabel gestört, läuft über WLAN" });
   await comeBack(page);
@@ -55,7 +55,7 @@ test("zeigt die Statuszeile in Grün, Orange und Rot", async ({ page, request })
 test("öffnet beim Anklicken die Statusseite, in jeder Farbe, und HeyPi bleibt offen", async ({ page, request }) => {
   const opens = async () => {
     const [statusPage] = await Promise.all([page.waitForEvent("popup"), line(page).click()]);
-    expect(statusPage.url()).toBe(STATUS_PAGE);
+    expect(statusPage.url()).toBe(E2E_STATUS_LINK);
     await statusPage.close();
   };
   await page.goto(`/#token=${E2E_TOKEN}`);
@@ -86,7 +86,7 @@ test.describe("am iPhone", () => {
     await expect(line(page)).toHaveCSS("text-decoration-line", "underline");
     await expect(page.locator(".bottom .link").first()).toHaveCSS("text-decoration-line", "underline");
     const [statusPage] = await Promise.all([page.waitForEvent("popup"), line(page).tap()]);
-    expect(statusPage.url()).toBe(STATUS_PAGE);
+    expect(statusPage.url()).toBe(E2E_STATUS_LINK);
   });
 });
 

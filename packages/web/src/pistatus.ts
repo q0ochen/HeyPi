@@ -36,6 +36,14 @@ export async function loadPiReport(page: string, fetchImpl: FetchLike = (url, in
 }
 
 /**
+ * Link zur Statusseite. Mit dem Schlüssel aus `insightKey` zeigt sie auch die Werte hinter der Zeile; er steht im #-Teil, den
+ * der Browser nicht an den Webhoster schickt. Ohne ihn (`null`) sieht man dort nur die Zeile.
+ */
+export function statusPageLink(page: string, insights: string | null): string {
+  return insights === null ? page : `${page}#einblicke=${insights}`;
+}
+
+/**
  * Die Zeile aus zwei Quellen: was die Statusseite sagt (`undefined`: noch keine Antwort, `null`: antwortet nicht)
  * und ob dieses Gerät den Pi gerade selbst erreicht (`null`: noch nicht versucht).
  */

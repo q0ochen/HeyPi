@@ -1,6 +1,6 @@
 #!/bin/bash
-# statusmonitor-einrichten.sh, Fassung 1.1 (19.12.2026): der Statusmonitor für den 1337-Pi
-#   Statusseite bei lima-city (Ordner /status): eine Zeile in Grün, Orange oder Rot, dazu RSS
+# statusmonitor-einrichten.sh, Fassung 1.2 (20.12.2026): der Statusmonitor für den 1337-Pi
+#   Statusseite bei lima-city (Ordner /status): eine Zeile in Grün, Orange oder Rot, dazu RSS; über HeyPi auch die Werte dahinter
 #   Melder am Pi (Benutzerdienst statusmelder): schickt ihr alle 2 Minuten Auslastung, Internet und Stabilität
 # Aufruf ohne sudo:
 #   bash ~/Claude/statusmonitor-einrichten.sh           einrichten oder erneuern (ein zweiter Lauf schadet nicht)
@@ -53,16 +53,16 @@ auspacken() {
   cp -r "$hier/web" "$hier/pi" "$T/"
 }
 
-sag "== Statusmonitor einrichten (Skript 1.1), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
+sag "== Statusmonitor einrichten (Skript 1.2), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
 for p in python3 rsync ssh ssh-keygen curl systemctl journalctl; do command -v $p >/dev/null || aus "$p fehlt"; done
-auspacken && [ -f "$T/web/kern.php" ] && [ -f "$T/web/daten/.htaccess" ] && python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$T/pi/statusmelder" || aus "Das Skript ist beschädigt"
+auspacken && [ -f "$T/web/kern.php" ] && [ -f "$T/web/einblicke.js" ] && [ -f "$T/web/daten/.htaccess" ] && python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$T/pi/statusmelder" || aus "Das Skript ist beschädigt"
 FASSUNG="$(sed -n "s/^const FASSUNG = '\(.*\)';/\1/p" "$T/web/kern.php")"
 
 sag "== Statusseite hochladen"
 [ -f "$K/ssh_config" ] || aus "Der Zugang zu lima-city fehlt ($K/ssh_config). Erst lima-test.sh laufen lassen"
 ssh-keygen -lf "$K/known_hosts" 2>/dev/null | grep -qF "$KENNUNG" || aus "Die Kennung von lima-city passt nicht"
 "${S[@]}" true 2>"$T/fehler" || aus "keine Verbindung zu lima-city: $(tail -1 "$T/fehler")"
-FREMD="$("${S[@]}" 'ls -A status 2>/dev/null' | grep -vxE '\.htaccess|robots\.txt|(index|melden|kern)\.php|index\.html?|daten' | head -3 | tr '\n' ' ')"
+FREMD="$("${S[@]}" 'ls -A status 2>/dev/null' | grep -vxE '\.htaccess|robots\.txt|(index|melden|kern|einblicke)\.php|einblicke\.js|index\.html?|daten' | head -3 | tr '\n' ' ')"
 [ -z "$FREMD" ] || aus "Im Ordner status liegt schon etwas anderes: $FREMD"
 if [ ! -s "$E/kopf" ]; then
   mkdir -p "$E" && chmod 700 "$E" && ( umask 077; echo "X-Statusmelder-Schluessel: $(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')" > "$E/kopf" ) || aus "Schlüssel nicht angelegt"
@@ -90,13 +90,20 @@ if ! warten 90 da; then
   esac
 fi
 gut "$WEB antwortet, Fassung $FASSUNG"
-for f in kern.php daten/stand.json daten/schluessel.txt; do
+for f in kern.php einblicke.php daten/stand.json daten/schluessel.txt; do
   CODE="$(curl -s -o /dev/null -m 20 -w '%{http_code}' "$WEB$f")"
   case "$CODE" in 403|404) ;; *) aus "$f ist von außen lesbar (Antwort $CODE)";; esac
 done
 CODE="$(curl -s -o /dev/null -m 20 -w '%{http_code}' -X POST -d '{}' "${WEB}melden.php")"
 [ "$CODE" = 403 ] || aus "Ohne Schlüssel sollte melden.php mit 403 ablehnen, Antwort war $CODE"
 gut "ohne Schlüssel kann niemand etwas melden, interne Dateien sind gesperrt"
+# Die Werte gibt es nur mit dem Schlüssel aus HeyPi; das kleine Programm dazu muss der Browser laden dürfen.
+CODE="$(curl -s -o /dev/null -m 20 -w '%{http_code} %{content_type}' "${WEB}einblicke.js")"
+case "$CODE" in "200 "*javascript*) ;; *) aus "einblicke.js kommt nicht an (Antwort $CODE)";; esac
+for k in "" "$(head -c 32 /dev/urandom | sha256sum | cut -c1-64)"; do
+  seite -H "X-Einblicke-Schluessel: $k" "$WEB" | grep -q 'class="einblicke' && aus "Die Einblicke sind ohne den richtigen Schlüssel zu sehen"
+done
+gut "Einblicke nur mit dem Schlüssel aus HeyPi"
 
 sag "== Melder am Pi"
 echo "$WEB" > "$E/adresse"

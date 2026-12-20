@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answers } from "@heypi/core";
+import { answers, insightFingerprint } from "@heypi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
 import { FakeCalendar } from "../src/calendar/fake";
@@ -25,6 +25,19 @@ describe("Schnittstelle", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ ok: true, version: "9.9.9" });
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("nennt den Fingerabdruck für die Statusseite nur Programmen auf dem Pi selbst", async () => {
+    const server = await app();
+    const local = await server.inject({ method: "GET", url: "/api/statusseite" });
+    expect(local.statusCode).toBe(200);
+    expect(local.json()).toEqual({ einblicke: await insightFingerprint(TOKEN) });
+    // Über nginx steht das andere Gerät hinten in X-Forwarded-For, auch wenn es sich vorn als der Pi ausgibt.
+    for (const forwarded of ["192.168.137.20", "127.0.0.1, 192.168.178.21"]) {
+      const remote = await server.inject({ method: "GET", url: "/api/statusseite", headers: { ...auth, "x-forwarded-for": forwarded } });
+      expect(remote.statusCode).toBe(404);
+      expect(remote.body).not.toContain(await insightFingerprint(TOKEN));
+    }
   });
 
   it.each([

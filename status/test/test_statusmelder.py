@@ -36,6 +36,13 @@ def datei(pfad, inhalt, modus=0o644):
 class Server(http.server.BaseHTTPRequestHandler):
     """Attrappe der Statusseite."""
     code, inhalt, anfragen = 200, '{"ok":true,"stufe":"gruen","text":"Alles in Ordnung","alle":[]}', []
+    heypi = "{}"
+
+    def do_GET(self):
+        """HeyPi auf demselben Rechner: /api/statusseite."""
+        self.send_response(200 if self.path == "/api/statusseite" else 404)
+        self.end_headers()
+        self.wfile.write(Server.heypi.encode())
 
     def do_POST(self):
         text = self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -56,11 +63,12 @@ class Grundlage(unittest.TestCase):
         m.EINSTELLUNGEN, m.GEDAECHTNIS, m.LAUFZEIT = (os.path.join(self.w, n) for n in ("konfig", "merk", "lauf"))
         m.BOOT_ID, m.UPTIME, m.SPEICHER, m.THERMOMETER = (os.path.join(self.w, n) for n in ("boot_id", "uptime", "meminfo", "temp"))
         m.WAECHTER_STATUS, m.WAECHTER_EREIGNISSE = os.path.join(self.w, "status.json"), os.path.join(self.w, "ereignisse.json")
+        m.HEYPI = "http://127.0.0.1:9/api/statusseite"           # dort antwortet niemand
         datei(m.BOOT_ID, "boot-1\n")
         datei(m.UPTIME, "3700.12 14000.00\n")
         datei(m.SPEICHER, "MemTotal:        8005820 kB\nMemFree:         5000000 kB\nMemAvailable:    6246400 kB\n")
         datei(m.THERMOMETER, "52095\n")
-        datei(m.WAECHTER_STATUS, json.dumps({"modus": "kabel", "stand": time.time() - 8, "kabel_gut": True}))
+        datei(m.WAECHTER_STATUS, json.dumps({"modus": "kabel", "stand": time.time() - 8, "kabel_gut": True, "kabel_gut_seit": time.time() - 900}))
         datei(m.WAECHTER_EREIGNISSE, json.dumps({"ereignisse": []}))
         self.bin = os.path.join(self.w, "bin")
         self.befehl("vcgencmd", 'echo "throttled=0x0"')
@@ -88,6 +96,9 @@ class Werte(Grundlage):
         self.assertEqual((w["ram_gesamt"], w["ram_frei"]), (7818, 6100))
         self.assertEqual((w["netz"], w["stoerungen"], w["ausgefallen"]), ("kabel", 0, 0))
         self.assertLessEqual(w["netz_alter"], 10)
+        self.assertAlmostEqual(w["netz_dauer"], 900, delta=3)
+        self.assertNotIn("stoerung_alter", w)                       # der Wächter kennt keine
+        self.assertNotIn("einblicke", w)                            # HeyPi antwortet nicht
         self.assertEqual(set(w["dienste"]), set(self.m.SYSTEMDIENSTE + self.m.BENUTZERDIENSTE))
         self.assertEqual(set(w["dienste"].values()), {"active"})
         self.assertTrue(w["sd_schreibbar"])
@@ -156,10 +167,28 @@ X''')
         self.assertEqual(self.m.lesen(zaehler).count("x"), 1)
 
 
+    def test_seit_wann_der_weg_laeuft(self):
+        jetzt = time.time()
+        stand = {"stand": jetzt, "kabel_gut_seit": jetzt - 100, "notweg_seit": jetzt - 200, "ausweich_seit": jetzt - 300}
+        for modus, soll in (("kabel", 100), ("notweg", 200), ("ausweich", 300), ("heim", None)):
+            datei(self.m.WAECHTER_STATUS, json.dumps({**stand, "modus": modus}))
+            w = self.m.Sammler().werte(True)
+            self.assertEqual(w["netz"], modus)
+            self.assertAlmostEqual(w.get("netz_dauer", -1), soll if soll else -1, delta=3)
+        for unsinn in ("neu", ["kabel"], None):
+            datei(self.m.WAECHTER_STATUS, json.dumps({**stand, "modus": unsinn}))
+            w = self.m.Sammler().werte(True)
+            self.assertNotIn("netz", w)
+            self.assertNotIn("netz_dauer", w)
+
+
 class Stoerungen(Grundlage):
     def zaehle(self, *ereignisse, start=0):
+        """Anzahl der Störungen; vor wie vielen Minuten die letzte war, steht danach in self.letzte."""
         jetzt = 1_000_000
-        return self.m.stoerungen([{"zeit": jetzt - minuten * 60, "text": t} for minuten, t in ereignisse], jetzt, jetzt - start if start else 0)
+        anzahl, letzte = self.m.stoerungen([{"zeit": jetzt - minuten * 60, "text": t} for minuten, t in ereignisse], jetzt, jetzt - start if start else 0)
+        self.letzte = None if letzte is None else round((jetzt - letzte) / 60)
+        return anzahl
 
     def test_der_19_dezember(self):
         # Nach dem Messprotokoll: 13:26, 13:43, 13:58 mit langem Ausfall ab 14:01, 14:25 dreimal, 15:07, 15:35 (gesehen um 17:25)
@@ -168,11 +197,18 @@ class Stoerungen(Grundlage):
         self.assertEqual(self.zaehle((510, k), (380, k), (239, k), (238, ok), (222, k), (207, k), (204, k), (203, "Funk an (Kabel gestoert)."),
                                      (202, "Notweg ueber das Heim-WLAN (Kabel seit 45 s gestoert)."), (186, "Zurueck am Kabel (…)."),
                                      (180, k), (179.6, k), (178, k), (138, k), (110, k)), 6)
+        self.assertEqual(self.letzte, 110)
+
+    def test_die_letzte_darf_laenger_her_sein(self):
+        k = "Kabel gestoert: Fritzbox (192.168.137.1) ueber das Kabel nicht erreichbar."
+        self.assertEqual((self.zaehle((900, k), (700, k)), self.letzte), (0, 700))
+        self.assertEqual((self.zaehle((900, "Kabel wieder in Ordnung (war 15 s gestoert).")), self.letzte), (0, None))
 
     def test_hochfahren_ist_keine_stoerung(self):
         k = "Kabel gestoert: keine Adresse am Kabel."
         s = "Funk an (nach dem Start, bis das Kabel 5 Minuten am Stueck traegt)."
         self.assertEqual(self.zaehle((60, s), (59.9, k)), 0)
+        self.assertIsNone(self.letzte)
         self.assertEqual(self.zaehle((60, k), start=3630), 0)
         self.assertEqual(self.zaehle((60, s), (50, k)), 1)
 
@@ -182,7 +218,7 @@ class Stoerungen(Grundlage):
 
     def test_unsinn(self):
         for x in (None, {}, [None, 3, {"zeit": "x", "text": "Kabel gestoert: x"}, {"zeit": 1}]):
-            self.assertEqual(self.m.stoerungen(x, 1e6, 0), 0)
+            self.assertEqual(self.m.stoerungen(x, 1e6, 0), (0, None))
 
 
 class Neustart(Grundlage):
@@ -215,7 +251,7 @@ class Melden(Grundlage):
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         Server.code, Server.anfragen = 200, []
-        Server.inhalt = '{"ok":true,"stufe":"gruen","text":"Alles in Ordnung","alle":[]}'
+        Server.inhalt, Server.heypi = '{"ok":true,"stufe":"gruen","text":"Alles in Ordnung","alle":[]}', "{}"
         self.ziel = f"http://127.0.0.1:{self.server.server_port}/"
         datei(os.path.join(self.m.EINSTELLUNGEN, "adresse"), self.ziel + "\n")
         datei(os.path.join(self.m.EINSTELLUNGEN, "kopf"), "X-Statusmelder-Schluessel: ganz-geheim\n", 0o600)
@@ -231,6 +267,17 @@ class Melden(Grundlage):
         antwort, grund = self.m.melden({"format": 1, "last": 0.3})
         self.assertEqual((antwort["stufe"], grund), ("gruen", ""))
         self.assertEqual(Server.anfragen, [("/melden.php", "ganz-geheim", "application/json", {"format": 1, "last": 0.3})])
+
+    def test_einblicke_fingerabdruck_von_heypi(self):
+        self.m.HEYPI = self.ziel + "api/statusseite"
+        abdruck = "0123456789abcdef" * 4
+        Server.heypi = json.dumps({"einblicke": abdruck})
+        self.assertEqual(self.m.einblicke(), abdruck)
+        self.assertEqual(self.m.Sammler().werte(True)["einblicke"], abdruck)
+        # HeyPi vor 0.2.13 kennt die Adresse nicht, und Unsinn geht nicht weiter.
+        for antwort in ('{"verstanden":false,"fehler":"Nicht gefunden."}', "<html>", "[]", '{"einblicke":null}', '{"einblicke":"kurz"}', json.dumps({"einblicke": abdruck + "\n"})):
+            Server.heypi = antwort
+            self.assertIsNone(self.m.einblicke(), antwort)
 
     def test_schluessel_nicht_in_der_prozessliste(self):
         echt = subprocess.run(["bash", "-c", "command -v curl"], capture_output=True, text=True, env={"PATH": self.pfad}).stdout.strip()
@@ -260,7 +307,7 @@ class Melden(Grundlage):
 import sys; sys.dont_write_bytecode = True; sys.path.insert(0, {HIER!r})
 from test_statusmelder import laden
 m = laden()
-for n, v in {[(n, getattr(self.m, n)) for n in ("EINSTELLUNGEN", "GEDAECHTNIS", "LAUFZEIT", "BOOT_ID", "UPTIME", "SPEICHER", "THERMOMETER", "WAECHTER_STATUS", "WAECHTER_EREIGNISSE")]!r}: setattr(m, n, v)
+for n, v in {[(n, getattr(self.m, n)) for n in ("EINSTELLUNGEN", "GEDAECHTNIS", "LAUFZEIT", "BOOT_ID", "UPTIME", "SPEICHER", "THERMOMETER", "WAECHTER_STATUS", "WAECHTER_EREIGNISSE", "HEYPI")]!r}: setattr(m, n, v)
 echt = m.time.sleep
 m.time.sleep = lambda s: echt(0.3)
 m.dienst()
@@ -279,7 +326,7 @@ m.dienst()
         self.assertEqual(p.returncode, 0, aus)
         self.assertIs(self.m.json_lesen(os.path.join(self.m.GEDAECHTNIS, "start.json"))["ende"], True)
         zeilen = aus.splitlines()
-        self.assertEqual(zeilen[0], f"statusmelder 1.0 läuft, Statusseite {self.ziel}")
+        self.assertEqual(zeilen[0], f"statusmelder 1.1 läuft, Statusseite {self.ziel}")
         self.assertEqual(zeilen[1], "Meldung nicht angekommen: Statusseite antwortet mit 500")
         self.assertEqual(zeilen[2:], ["Meldung klappt wieder nach 1 Min.", "gruen: Alles in Ordnung", "orange: A · B", "beendet"])   # nur Änderungen
 
@@ -292,6 +339,7 @@ m.dienst()
         text = "\n".join(aus)
         self.assertIn("gruen – Alles in Ordnung", text)
         self.assertIn("7 von 7 laufen", text)
+        self.assertIn("noch zu: HeyPi ab 0.2.13 muss laufen", text)
         self.assertEqual(stat.S_IMODE(os.stat(self.m.LAUFZEIT).st_mode), 0o700)
 
 

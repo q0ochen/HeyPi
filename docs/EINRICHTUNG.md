@@ -140,10 +140,11 @@ Dieselbe Woche groß auf dem Fernseher, bedient mit der Fernbedienung des Chrome
 
 ## 10. Statuszeile (ab 0.2.11)
 
-Unter der Lautstärke steht in der Web-App, wie es dem Pi geht: „Pi: Alles in Ordnung“ in Grün, sonst in Orange mit dem Grund oder in Rot, wenn er sich nicht mehr meldet. Antippen öffnet die Statusseite. Einrichtung und Grenzwerte: [status/README.md](../status/README.md).
+Unter der Lautstärke steht in der Web-App, wie es dem Pi geht: „Pi: Alles in Ordnung“ in Grün, sonst in Orange mit dem Grund oder in Rot, wenn er sich nicht mehr meldet. Antippen öffnet die Statusseite. Ab 0.2.13 zeigt sie dann auch die Werte dahinter: Auslastung, Internet, Dienste, Stabilität und frühere Auffälligkeiten. Wer nur die Adresse kennt, sieht weiter nur die Zeile. Einrichtung und Grenzwerte: [status/README.md](../status/README.md).
 
 - `sudo heypi update` trägt `https://status.pi.e-ip.eu` von selbst ein, sobald es die Seite gibt. `sudo heypi statusseite` zeigt, was eingetragen ist und was die Seite gerade sagt, `sudo heypi statusseite aus` schaltet die Zeile ab.
 - Damit auch Rot zu sehen ist, merkt sich das Gerät die Oberfläche von HeyPi beim ersten Öffnen. Danach geht die Web-App auch auf, wenn der Pi aus ist oder das VPN fehlt. Solange der Pi antwortet, gilt immer seine Fassung.
+- Für die Werte muss auch die Statusseite neu sein: einmal `bash ~/Claude/statusmonitor-einrichten.sh` (ohne sudo, Fassung 1.2). Nach `sudo heypi neuer-schluessel` gehen sie spätestens nach 2 Minuten wieder auf, ohne weiteren Handgriff.
 - HeyPi nicht erreichbar, aber die Zeile grün: Dem Pi geht es gut, nur dieses Gerät kommt nicht hin. Dann fehlt das Heimnetz oder das VPN.
 
 ## Im Betrieb

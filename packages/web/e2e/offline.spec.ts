@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { E2E_STATUS_PORT, E2E_TOKEN } from "../playwright.config";
+import { E2E_STATUS_LINK, E2E_STATUS_PORT, E2E_TOKEN } from "../playwright.config";
 
 // Eigener HeyPi-Server, den der Test abschalten kann: Geht die Web-App auch ohne den Pi auf?
 const PORT = 8933;
@@ -68,7 +68,7 @@ test("geht auch auf, wenn der Pi weg ist, und zeigt dann Rot", async ({ page, re
   await expect(page.locator(".now")).toHaveText("HeyPi ist gerade nicht erreichbar.");
   // Gerade dann führt die Zeile zur Statusseite: Sie liegt nicht auf dem Pi.
   const [statusPage] = await Promise.all([page.waitForEvent("popup"), page.locator(".pi a").click()]);
-  expect(statusPage.url()).toBe(STATUS_PAGE);
+  expect(statusPage.url()).toBe(E2E_STATUS_LINK);
   await statusPage.close();
   // Nichts aus der Schnittstelle landet im Gemerkten.
   expect((await remembered(page)).filter((path) => path !== "/" && !path.startsWith("/assets/"))).toEqual([]);
