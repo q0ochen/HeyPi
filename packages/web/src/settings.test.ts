@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Settings, tokenFromHash, type KeyValueStore } from "./settings";
+import { reloadOnNewToken, Settings, tokenFromHash, type KeyValueStore } from "./settings";
 
 function memoryStore(): KeyValueStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -73,5 +73,31 @@ describe("Einstellungen im Browser", () => {
       expect(settings.speak).toBe(false);
       expect(settings.history).toEqual(["Pause"]);
     }
+  });
+});
+
+describe("neuer Startlink bei laufender Seite", () => {
+  function setup(hash: string): { fire: () => void; reloads: () => number; place: { hash: string } } {
+    let listener: (() => void) | null = null;
+    let count = 0;
+    const place = { hash, reload: () => void (count += 1) };
+    reloadOnNewToken({ addEventListener: (_type: string, handler: () => void) => void (listener = handler) } as unknown as Window, place);
+    return { fire: () => listener?.(), reloads: () => count, place };
+  }
+
+  it("lädt neu, wenn hinter „#“ ein Schlüssel ankommt", () => {
+    const page = setup("");
+    page.place.hash = "#token=neu";
+    page.fire();
+    expect(page.reloads()).toBe(1);
+  });
+
+  it("bleibt bei anderen Sprungmarken stehen", () => {
+    const page = setup("");
+    page.place.hash = "#oben";
+    page.fire();
+    page.place.hash = "#token=";
+    page.fire();
+    expect(page.reloads()).toBe(0);
   });
 });

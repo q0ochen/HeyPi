@@ -5,7 +5,7 @@
 import { clockTime, renderWeek, weatherLines, type CalendarResponse, type Day, type WeatherResponse } from "@heypi/core";
 import { ApiError, createApi, UnauthorizedError, type ConsoleSettings, type HeyPiApi } from "../api";
 import { calendarKeys, hiddenIndices, loadHidden, saveHidden, visibleEntries } from "../monitor/legend";
-import { browserStore, screenToken, type KeyValueStore } from "../settings";
+import { browserStore, reloadOnNewToken, screenToken, type KeyValueStore } from "../settings";
 import { lineNodes, metrics } from "./draw";
 import {
   COLUMNS,
@@ -35,8 +35,12 @@ const MESSAGE_FOR = 8_000;
 /** Erst blättern, dann laden: Hält man ← oder →, fragt die Konsole nicht jede Woche einzeln ab. */
 const SETTLE_MS = 250;
 const FONT_FAMILY = "Konsole";
-const NO_TOKEN = "Kein Schlüssel: die Konsole einmal mit dem Link aus „sudo heypi schluessel“ öffnen.";
-const WRONG_TOKEN = "Der Monitor-Schlüssel gilt nicht (mehr): Link aus „sudo heypi schluessel“ neu öffnen.";
+/** Von lang nach kurz: Die Liste ist nur 56 Zeichen breit. */
+const NO_TOKEN = ["Kein Schlüssel: Startbefehl oder Link aus „sudo heypi konsole“ nehmen.", "Kein Schlüssel – siehe „sudo heypi konsole“."];
+const WRONG_TOKEN = [
+  "Der Monitor-Schlüssel gilt nicht (mehr): Startbefehl aus „sudo heypi konsole“ neu schicken.",
+  "Schlüssel ungültig – siehe „sudo heypi konsole“.",
+];
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -50,7 +54,7 @@ class Konsole {
   private hidden = loadHidden();
   private zone = "Europe/Berlin";
   /** Bleibt stehen (falscher Schlüssel); sonst zeigt die Zeile unten das Wetter oder kurz eine Meldung. */
-  private problem: string | null;
+  private problem: readonly string[] | null;
   private message: string | null = null;
   private shown = 0;
   private lastText = "";
@@ -360,5 +364,6 @@ const root = document.getElementById("konsole");
 if (root !== null) {
   const store = browserStore();
   const token = screenToken(store);
+  reloadOnNewToken();
   new Konsole(root, token === null ? null : createApi(token), store).start();
 }

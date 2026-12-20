@@ -68,10 +68,10 @@ adb connect 192.168.137.57:41567   # Verbinden-Adresse
 
 ```sh
 adb install /opt/heypi/current/tv/heypi-konsole.apk
-adb shell am start -n eu.e_ip.heypi/.KonsoleActivity -d 'https://hey.pi.e-ip.eu/konsole#token=…'
+adb shell am start -S -n eu.e_ip.heypi/.KonsoleActivity -d 'https://hey.pi.e-ip.eu/konsole#token=…'
 ```
 
-Fragt der Fernseher nach Play Protect: installieren lassen. Die zweite Zeile kopierst du fertig aus `sudo heypi konsole`. Sie übergibt der App einmal den Schlüssel, danach merkt ihn sich die Seite. Jetzt erscheint die Woche.
+Fragt der Fernseher nach Play Protect: installieren lassen. Die zweite Zeile kopierst du fertig aus `sudo heypi konsole`. Sie übergibt der App einmal den Schlüssel, danach merkt ihn sich die Seite. Jetzt erscheint die Woche. (`-S` beendet die App vorher, falls sie schon offen ist. Bis HeyPi 0.2.14 zeigt `sudo heypi konsole` die Zeile ohne `-S`: Dann übernimmt eine schon offene App den Schlüssel nicht und meldet „Kein Schlüssel“ – vorher `adb shell am force-stop eu.e_ip.heypi`.)
 
 ### 6. Aufräumen
 
@@ -142,7 +142,7 @@ Die Datei `heypi-konsole.p12` und das Passwort gut aufheben (etwa im Passwortman
 | `adb connect` meldet „failed to authenticate“ | Am Fernseher „USB-Debugging zulassen?“ bestätigen. Keine Abfrage zu sehen: `adb disconnect`, dann `adb connect …` noch einmal und dabei auf den Bildschirm schauen |
 | HeyPi fehlt in der App-Liste des Fire TV | Fassung vor 0.2.12 ohne Starteintrag für Fire TV: `adb uninstall eu.e_ip.heypi`, dann die neue Fassung installieren |
 | `adb pair` meldet „Failed“ | Der Bildschirm mit dem Code war schon zu, oder ein Port war vertauscht: noch einmal „Gerät mit Kopplungscode koppeln“ |
-| „Kein Schlüssel …“ oder „Der Monitor-Schlüssel gilt nicht (mehr)“ | den `adb shell am start …`-Befehl aus `sudo heypi konsole` noch einmal (nach `sudo heypi neuer-schluessel monitor` immer) |
+| „Kein Schlüssel …“ oder „Der Monitor-Schlüssel gilt nicht (mehr)“ | den `adb shell am start …`-Befehl aus `sudo heypi konsole` noch einmal (nach `sudo heypi neuer-schluessel monitor` immer); bis HeyPi 0.2.14 vorher `adb shell am force-stop eu.e_ip.heypi`, sonst kommt der Schlüssel in der offenen App nicht an |
 | „Langes OK blendet nichts aus“ | `sudo heypi konsole ausblenden 'Name'` |
 | Unten „Wetter: Kein Ort …“ | Das Netz dieses Fernsehers fehlt in den Orten: `sudo heypi wetter` zeigt sie, mit `sudo heypi wetter '…'` alle Orte neu eintragen |
 | Unten „Wetter: Bright Sky …“ | Der Pi kommt gerade nicht an die Wetterdaten. Er versucht es nach 2 Minuten wieder, die Konsole fragt dann ebenso oft nach; ein Wetter von heute bleibt so lange stehen |

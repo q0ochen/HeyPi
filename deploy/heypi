@@ -247,7 +247,7 @@ console_link_lines() {
   link="https://$SERVER_NAME/konsole#token=$monitor"
   printf 'Konsole am Fernseher (TV-App, eigener Monitor-Schlüssel):\n  %s\n' "$link"
   printf 'Einmal per adb an den Fernseher geben (Chromecast oder Fire TV, Anleitung: docs/FERNSEHER.md):\n'
-  printf "  adb shell am start -n %s -d '%s'\n" "$TV_APP" "$link"
+  printf "  adb shell am start -S -n %s -d '%s'\n" "$TV_APP" "$link"
   if [[ -f $INSTALL_ROOT/current/tv/heypi-konsole.apk ]]; then
     printf 'TV-App zum Nachinstallieren (z. B. mit der App „Downloader“ am Fernseher):\n  https://%s/heypi.apk\n' "$SERVER_NAME"
   fi

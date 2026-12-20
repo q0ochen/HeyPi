@@ -171,7 +171,14 @@ test("zeigt, warum das Wetter fehlt, und fragt dann nach 2 Minuten wieder", asyn
   await expect.poll(() => calls).toBe(2);
 });
 
-test("braucht einen Schlüssel", async ({ page }) => {
+test("braucht einen Schlüssel und übernimmt einen nachgereichten Startlink", async ({ page }) => {
   await page.goto("/konsole");
-  await expect(konsole(page)).toContainText("Kein Schlüssel: die Konsole einmal mit dem Link aus „sudo heypi schluessel“ öffnen.");
+  await expect(konsole(page)).toContainText("Kein Schlüssel: Startbefehl oder Link aus „sudo heypi konsole“ nehmen.");
+  // So kommt der Link per adb an die schon laufende TV-App: nur der Teil hinter „#“ ändert sich.
+  await page.evaluate((token) => {
+    location.hash = `#token=${token}`;
+  }, E2E_MONITOR_TOKEN);
+  await expect(konsole(page)).toContainText("KW 50");
+  await expect(konsole(page)).not.toContainText("Kein Schlüssel");
+  expect(new URL(page.url()).hash).toBe("");
 });

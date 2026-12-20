@@ -59,6 +59,16 @@ export function screenToken(store: KeyValueStore | null, place: Pick<Location, "
   return token ?? read(SCREEN_TOKEN_KEY) ?? read(TOKEN_KEY);
 }
 
+/**
+ * Kommt ein neuer Link mit `#token=…`, während die Seite schon läuft (etwa per adb an die TV-App), ändert sich nur der Teil
+ * hinter „#“, und der Browser lädt nicht neu: dann selbst neu laden, damit `screenToken` den Schlüssel übernimmt.
+ */
+export function reloadOnNewToken(target: Pick<Window, "addEventListener"> = window, place: Pick<Location, "hash" | "reload"> = location): void {
+  target.addEventListener("hashchange", () => {
+    if (tokenFromHash(place.hash) !== null) place.reload();
+  });
+}
+
 export class Settings {
   private memoryToken: string | null = null;
   private memorySpeak = true;
