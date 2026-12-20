@@ -64,6 +64,13 @@ class Grundlage(unittest.TestCase):
         m.BOOT_ID, m.UPTIME, m.SPEICHER, m.THERMOMETER = (os.path.join(self.w, n) for n in ("boot_id", "uptime", "meminfo", "temp"))
         m.WAECHTER_STATUS, m.WAECHTER_EREIGNISSE = os.path.join(self.w, "status.json"), os.path.join(self.w, "ereignisse.json")
         m.HEYPI = "http://127.0.0.1:9/api/statusseite"           # dort antwortet niemand
+        # Sicherungen: alles in den Probeordner, auch /proc (für die Suche nach einem Lauf ohne systemd)
+        for name, rel in (("ABBILD_KONF", "etc/pi-abbild.conf"), ("ABBILD_ZUSTAND", "var/lib/pi-abbild/zustand"), ("ABBILD_SCHRITT", "run/pi-abbild/schritt"),
+                          ("KONTAKTE_KONF", "etc/kontakte-sicherung.conf"), ("KONTAKTE_STATUS", "var/log/kontakte-sicherung.status"),
+                          ("EINHAENGUNGEN", "proc/self/mountinfo"), ("NACH_KENNUNG", "dev/disk/by-uuid"), ("PROZESSE", "proc")):
+            setattr(m, name, os.path.join(self.w, rel))
+        os.makedirs(m.NACH_KENNUNG)
+        datei(m.EINHAENGUNGEN, "29 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw\n")
         datei(m.BOOT_ID, "boot-1\n")
         datei(m.UPTIME, "3700.12 14000.00\n")
         datei(m.SPEICHER, "MemTotal:        8005820 kB\nMemFree:         5000000 kB\nMemAvailable:    6246400 kB\n")
@@ -77,6 +84,17 @@ class Grundlage(unittest.TestCase):
         self.befehl("systemctl", f'''ebene=system; [ "$1" = --user ] && {{ ebene=user; shift; }}
 was="$1"; shift
 if [ "$was" = is-active ]; then for d in "$@"; do cat "{self.w}/zustand-$d" 2>/dev/null || echo active; done; exit 3; fi
+if [ "$was" = show ]; then
+  [ -e "{self.w}/ohne-timestamp" ] && [[ " $* " == *" --timestamp=unix "* ]] && {{ echo "Unknown option" >&2; exit 1; }}
+  erst=1
+  while [ $# -gt 0 ]; do
+    case "$1" in -p) shift 2; continue;; -*) shift; continue;; esac
+    [ $erst = 1 ] || echo; erst=0
+    if [ -e "{self.w}/show-$1" ]; then cat "{self.w}/show-$1"; else printf 'Id=%s\\nLoadState=not-found\\nActiveState=inactive\\nUnitFileState=\\n' "$1"; fi
+    shift
+  done
+  exit 0
+fi
 [ "$was" = list-units ] && cat "{self.w}/ausgefallen-$ebene" 2>/dev/null; exit 0''')
         self.pfad = os.environ["PATH"]
         os.environ["PATH"] = self.bin + ":" + self.pfad
@@ -87,6 +105,10 @@ if [ "$was" = is-active ]; then for d in "$@"; do cat "{self.w}/zustand-$d" 2>/d
 
     def befehl(self, name, text):
         datei(os.path.join(self.bin, name), "#!/bin/bash\n" + text + "\n", 0o755)
+
+    def einheit(self, name, **eigenschaften):
+        """Was „systemctl show“ über eine Einheit sagt."""
+        datei(os.path.join(self.w, f"show-{name}"), "".join(f"{k}={v}\n" for k, v in {"Id": name, "LoadState": "loaded", **eigenschaften}.items()))
 
 
 class Werte(Grundlage):
@@ -156,7 +178,7 @@ EXT4-fs error (device mmcblk0p2): ext4_find_entry:1611: inode #2: comm ls: readi
 Buffer I/O error on dev sda1, logical block 0, async page read
 Out of memory: Killed process 4242 (chromium) total-vm:1234kB
 X''')
-        self.assertEqual(self.m.kernel_fehler(), {"fehler_sd": 3, "fehler_platte": 1, "fehler_speicher": 1})
+        self.assertEqual(self.m.kernel_fehler(), {"fehler_sd": 3, "fehler_platte": 1, "fehler_speicher": 1, "aussetzer_platte": 0})
 
     def test_kernelmeldungen_nur_alle_zehn_minuten(self):
         zaehler = os.path.join(self.w, "zaehler")
@@ -180,6 +202,213 @@ X''')
             w = self.m.Sammler().werte(True)
             self.assertNotIn("netz", w)
             self.assertNotIn("netz_dauer", w)
+
+
+class Sicherungen(Grundlage):
+    """Pi-Abbild und Kontakte: nur gelesen, was auf der SD-Karte und in systemd steht."""
+    KONTAKTE_GUT = ("Letzter Lauf: {lauf}\nErgebnis: in Ordnung, unveraendert seit kontakte-2026-12-20_122104.tar.gz (kein neues Archiv noetig)\n"
+                    "Karten im Bestand: 870\nStaende in /var/backups/kontakte: 7\nZweites Ziel: in Ordnung: /media/q0ochen/Volume/1337-Pi-Sicherung (0 kopiert, 7 Staende dort)\n")
+
+    def setUp(self):
+        super().setUp()
+        self.jetzt = int(time.time())
+
+    def abbild(self, zustand=None, aktiv=False, uhr=("active", "enabled")):
+        datei(self.m.ABBILD_KONF, "# Einstellungen für pi-abbild\nPLATTE=/media/q0ochen/Volume\nPLATTE_UUID=C04AA7BD4AA7AF1A\nORDNER=1337-Pi-Abbild\nNAME=1337-pi\n"
+              "ABSTAND_TAGE=7\nVON=9\nBIS=21\n")
+        if zustand is not None:
+            datei(self.m.ABBILD_ZUSTAND, "".join(f"{k}={v}\n" for k, v in {"GUT_1": "", "GUT_2": "", "BEGONNEN_1": "", "BEGONNEN_2": "", "ZEIT": "", "DAUER": "",
+                                                                            "ERGEBNIS": "", "MELDUNG": "", **zustand}.items()))
+        self.einheit("pi-abbild.timer", ActiveState=uhr[0], UnitFileState=uhr[1], NextElapseUSecRealtime=f"@{self.jetzt + 3600}")
+        self.einheit("pi-abbild@jetzt.service", ActiveState="activating" if aktiv else "inactive", UnitFileState="static", StateChangeTimestamp=f"@{self.jetzt - 900}")
+        self.einheit("pi-abbild@faellig.service", ActiveState="inactive", UnitFileState="static", StateChangeTimestamp="")
+
+    def kontakte(self, text=None, uhr=("active", "enabled"), **dienst):
+        datei(self.m.KONTAKTE_KONF, "# Zweites Ziel\nZWEIT_EINHAENGEPUNKT=/media/q0ochen/Volume\nZWEIT_ORDNER=1337-Pi-Sicherung\n")
+        if text is not None:
+            datei(self.m.KONTAKTE_STATUS, text.format(lauf=time.strftime("%d.%m.%Y %H:%M", time.localtime(self.jetzt - 3600))))
+        self.einheit("kontakte-sicherung.timer", ActiveState=uhr[0], UnitFileState=uhr[1], NextElapseUSecRealtime=f"@{self.jetzt + 7200}")
+        self.einheit("kontakte-sicherung.service", **{"ActiveState": "inactive", "UnitFileState": "static", **dienst})
+
+    def platte(self, eingehaengt=True, steckt=True):
+        datei(self.m.EINHAENGUNGEN, "29 1 179:2 / / rw shared:1 - ext4 /dev/mmcblk0p2 rw\n"
+              + ("85 29 8:1 / /media/q0ochen/Volume rw,nosuid shared:2 - ntfs3 /dev/sda1 rw\n" if eingehaengt else ""))
+        kennung = os.path.join(self.m.NACH_KENNUNG, "C04AA7BD4AA7AF1A")
+        if steckt and not os.path.lexists(kennung):
+            os.symlink("../../sda1", kennung)
+        elif not steckt and os.path.lexists(kennung):
+            os.unlink(kennung)
+
+    def s(self):
+        return self.m.Sammler().werte(True).get("sicherungen")
+
+    def test_nicht_eingerichtet(self):
+        self.assertIsNone(self.s())
+
+    def test_die_erste_sicherung_laeuft(self):
+        self.abbild({"BEGONNEN_1": "ja", "ZEIT": self.jetzt - 1500, "ERGEBNIS": "laeuft"}, aktiv=True)
+        datei(self.m.ABBILD_SCHRITT, "Schritt 2 von 5: System kopieren: 8,1 GB von etwa 15,1 GB\n")
+        self.kontakte(self.KONTAKTE_GUT)
+        self.platte()
+        s = self.s()
+        a = s["abbild"]
+        self.assertEqual((a["uhr"], a["aktiv"], a["ergebnis"], a["abbilder"], a["abstand"], a["schritt"]),
+                         ("an", True, "laeuft", 0, 7, "Schritt 2 von 5: System kopieren: 8,1 GB von etwa 15,1 GB"))
+        self.assertAlmostEqual(a["lauf_alter"], 1500, delta=3)
+        self.assertAlmostEqual(a["uhr_in"], 3600, delta=3)
+        self.assertNotIn("gut_alter", a)
+        self.assertNotIn("fehlgeschlagen_alter", a)
+        k = s["kontakte"]
+        self.assertEqual((k["uhr"], k["aktiv"], k["ergebnis"], k["karten"], k["kopie"]), ("an", False, "ok", 870, "ok"))
+        self.assertTrue(3600 <= k["alter"] <= 3665, k["alter"])
+        self.assertAlmostEqual(k["uhr_in"], 7200, delta=3)
+        self.assertEqual(s["platte"], "da")
+
+    def test_fertig_mit_zwei_abbildern(self):
+        self.abbild({"GUT_1": self.jetzt - 8 * 86400, "GUT_2": self.jetzt - 2700, "BEGONNEN_1": "ja", "BEGONNEN_2": "ja", "ZEIT": self.jetzt - 100,
+                     "DAUER": 2600, "ERGEBNIS": "ok", "MELDUNG": "ohne den neuesten Stand von 2 Datei(en), die sich ständig ändern"})
+        datei(self.m.ABBILD_SCHRITT, "Schritt 5 von 5: Abbild prüfen\n")      # liegen geblieben; zählt nur, solange es läuft
+        a = self.s()["abbild"]
+        self.assertEqual((a["aktiv"], a["ergebnis"], a["abbilder"], a["dauer"], a["unruhig"]), (False, "ok", 2, 2600, 2))
+        self.assertAlmostEqual(a["gut_alter"], 2700, delta=3)
+        self.assertAlmostEqual(a["lauf_alter"], 100, delta=3)
+        self.assertNotIn("schritt", a)
+        self.assertNotIn("grund", a)
+
+    def test_warum_gescheitert_nur_als_stichwort(self):
+        for meldung, grund in (("Die Platte ist nicht da (/media/q0ochen/Volume ist nicht eingehängt).", "platte"),
+                               ("Die Platte war mitten in der Sicherung weg (abgezogen oder ohne Strom).", "platte"),
+                               ("Zu wenig Platz auf der Platte: frei 3,1 GB, nötig 24,3 GB.", "platte"),
+                               ("Das Dateisystem der SD-Karte meldet 3 Fehler. Die vorhandenen Abbilder bleiben unangetastet.", "karte"),
+                               ('Kopieren gescheitert (rsync 23): rsync: [sender] read errors mapping "/run/pi-abbild/quelle/home/q0ochen/Geheimes.txt"', "kopieren"),
+                               ("Die Prüfung des Abbilds meldet Fehler (e2fsck: 4).", "abbild"),
+                               ("Die Startpartition ließ sich nicht kopieren.", "abbild"),
+                               ("Es fehlen Programme: rsync", "programme"),
+                               ("abgebrochen", "abgebrochen"),
+                               ("unerwarteter Abbruch (Zeile 412)", "sonst")):
+            self.abbild({"GUT_1": self.jetzt - 86400, "ZEIT": self.jetzt - 60, "DAUER": 4, "ERGEBNIS": "fehler", "MELDUNG": meldung})
+            w = self.m.Sammler().werte(True)
+            self.assertEqual(w["sicherungen"]["abbild"]["grund"], grund, meldung)
+            self.assertNotIn("Geheimes", json.dumps(w))                      # Meldungen bleiben auf dem Pi
+            self.assertNotIn("q0ochen", json.dumps(w))
+
+    def test_schritt_nur_in_der_bekannten_form(self):
+        self.abbild({"ZEIT": self.jetzt - 60, "ERGEBNIS": "laeuft"}, aktiv=True)
+        for text, soll in (("Schritt 1 von 5: Abbilddatei anlegen (19,3 GB)", True), ("Schritt 1 von 5: Abbilddatei anlegen: 3,2 GB von etwa 19,3 GB", True),
+                           ("Schritt 3 von 5: Änderungen seither nachtragen", True), ("Schritt 4 von 5: Startpartition kopieren", True),
+                           ("Vergleiche das laufende System mit 1337-pi-1.img vom 20.12.2026, 21:31 Uhr", False), ("Schritt 2 von 5: <b>", False), ("", False)):
+            datei(self.m.ABBILD_SCHRITT, text + "\n")
+            self.assertEqual(self.s()["abbild"].get("schritt"), text if soll else None, text)
+
+    def test_laeuft_ohne_systemd(self):
+        self.abbild({"ZEIT": self.jetzt - 700, "ERGEBNIS": "laeuft"})
+        self.assertFalse(self.s()["abbild"]["aktiv"])                       # abgebrochen: Kein Dienst, kein Prozess
+        datei(os.path.join(self.m.PROZESSE, "4711", "cmdline"), "/bin/bash\0/usr/local/bin/pi-abbild\0lauf\0jetzt\0")
+        datei(os.path.join(self.m.PROZESSE, "4712", "cmdline"), "less\0/usr/local/bin/pi-abbild\0")
+        self.assertTrue(self.s()["abbild"]["aktiv"])
+
+    def test_die_taegliche_kontrolle_ist_kein_lauf(self):
+        # Um 12:40 Uhr startet der Dienst, sieht nach, ob eine Sicherung fällig ist, und hört wieder auf; der Zustand bleibt der alte.
+        self.abbild({"GUT_1": self.jetzt - 3 * 86400, "ZEIT": self.jetzt - 3 * 86400 + 1500, "DAUER": 1500, "ERGEBNIS": "ok"})
+        self.einheit("pi-abbild@faellig.service", ActiveState="activating", UnitFileState="static", StateChangeTimestamp=f"@{self.jetzt - 5}")
+        datei(self.m.ABBILD_SCHRITT, "Schritt 5 von 5: Abbild prüfen\n")
+        a = self.s()["abbild"]
+        self.assertEqual((a["aktiv"], a["ergebnis"]), (False, "ok"))
+        self.assertNotIn("schritt", a)
+        # Erst der Eintrag macht daraus einen Lauf.
+        self.abbild({"GUT_1": self.jetzt - 3 * 86400, "BEGONNEN_2": "ja", "ZEIT": self.jetzt - 5, "ERGEBNIS": "laeuft"})
+        self.einheit("pi-abbild@faellig.service", ActiveState="activating", UnitFileState="static", StateChangeTimestamp=f"@{self.jetzt - 5}")
+        self.assertTrue(self.s()["abbild"]["aktiv"])
+
+    def test_fehlschlag_in_systemd(self):
+        self.abbild({"GUT_1": self.jetzt - 86400, "ZEIT": self.jetzt - 86000, "DAUER": 400, "ERGEBNIS": "ok"})
+        self.einheit("pi-abbild@faellig.service", ActiveState="failed", UnitFileState="static", StateChangeTimestamp=f"@{self.jetzt - 1200}")
+        self.assertAlmostEqual(self.s()["abbild"]["fehlgeschlagen_alter"], 1200, delta=3)
+        # Ohne Zeitangabe (älteres systemd) lässt sich nicht sagen, ob er neuer ist als der Eintrag des Programms: dann nicht.
+        datei(os.path.join(self.w, "ohne-timestamp"), "")
+        self.einheit("pi-abbild@faellig.service", ActiveState="failed", UnitFileState="static", StateChangeTimestamp="Sun 2026-12-20 21:40:00 CET")
+        self.einheit("pi-abbild.timer", ActiveState="active", UnitFileState="enabled", NextElapseUSecRealtime="Mon 2026-12-21 12:42:17 CET")
+        a = self.s()["abbild"]
+        self.assertNotIn("fehlgeschlagen_alter", a)
+        self.assertEqual((a["uhr"], a["ergebnis"]), ("an", "ok"))
+        self.assertNotIn("uhr_in", a)
+
+    def test_zeitschaltung_aus(self):
+        self.abbild({"GUT_1": self.jetzt - 86400, "ZEIT": self.jetzt - 86000, "DAUER": 400, "ERGEBNIS": "ok"}, uhr=("inactive", "disabled"))
+        self.kontakte(self.KONTAKTE_GUT, uhr=("active", "disabled"))
+        s = self.s()
+        self.assertEqual((s["abbild"]["uhr"], s["kontakte"]["uhr"]), ("aus", "aus"))
+        self.assertNotIn("uhr_in", s["abbild"])
+
+    def test_kontakte(self):
+        self.kontakte("Letzter Lauf: {lauf}\nErgebnis: FEHLER bei der Gegenprobe\n")
+        k = self.s()["kontakte"]
+        self.assertEqual((k["ergebnis"], k["kopie"]), ("fehler", "keine"))
+        self.assertNotIn("karten", k)
+        for ziel, kopie in (("uebersprungen: /media/q0ochen/Volume ist nicht eingehaengt", "uebersprungen"), ("FEHLER: zu wenig Platz auf /media/q0ochen/Volume", "fehler"),
+                            ("nicht eingerichtet", "keine")):
+            self.kontakte(self.KONTAKTE_GUT.replace("in Ordnung: /media/q0ochen/Volume/1337-Pi-Sicherung (0 kopiert, 7 Staende dort)", ziel))
+            self.assertEqual(self.s()["kontakte"]["kopie"], kopie, ziel)
+        self.kontakte(self.KONTAKTE_GUT, ActiveState="failed", StateChangeTimestamp=f"@{self.jetzt - 3590}")
+        self.assertAlmostEqual(self.s()["kontakte"]["fehlgeschlagen_alter"], 3590, delta=3)
+        os.unlink(self.m.KONTAKTE_STATUS)
+        k = self.s()["kontakte"]
+        self.assertEqual((k["ergebnis"], k["kopie"]), ("keins", "keine"))
+        self.assertNotIn("alter", k)
+
+    def test_platte(self):
+        self.abbild({"GUT_1": self.jetzt - 86400, "ZEIT": self.jetzt - 86000, "DAUER": 400, "ERGEBNIS": "ok"})
+        for eingehaengt, steckt, soll in ((True, True, "da"), (False, True, "steckt"), (False, False, "fehlt"), (True, False, "fehlt")):
+            self.platte(eingehaengt, steckt)                               # eingehängt, aber abgezogen: Der Eintrag bleibt manchmal stehen
+            self.assertEqual(self.s()["platte"], soll, (eingehaengt, steckt))
+        # Leerzeichen im Pfad stehen im Kernel als \040.
+        datei(self.m.ABBILD_KONF, "PLATTE=/media/q0ochen/Meine Platte\nPLATTE_UUID=C04AA7BD4AA7AF1A\n")
+        datei(self.m.EINHAENGUNGEN, "85 29 8:1 / /media/q0ochen/Meine\\040Platte rw - ntfs3 /dev/sda1 rw\n")
+        os.symlink("../../sda1", os.path.join(self.m.NACH_KENNUNG, "C04AA7BD4AA7AF1A"))
+        self.assertEqual(self.s()["platte"], "da")
+        # Nur die Kontakte, ohne Kennung: Was eingehängt ist, zählt.
+        os.unlink(self.m.ABBILD_KONF)
+        os.unlink(os.path.join(self.w, "show-pi-abbild.timer"))
+        self.kontakte(self.KONTAKTE_GUT)
+        datei(self.m.EINHAENGUNGEN, "")
+        self.assertEqual(self.s()["platte"], "fehlt")
+
+    def test_aussetzer_beim_sichern_sind_keine_fehler(self):
+        beginn, ende = self.jetzt - 7200, self.jetzt - 4000
+        self.abbild({"GUT_1": beginn, "ZEIT": ende, "DAUER": ende - beginn, "ERGEBNIS": "ok"})
+        zeilen = [(beginn - 3600, "I/O error, dev sda, sector 274208952 op 0x0:(READ) flags 0x80700 phys_seg 32 prio class 2"),
+                  (beginn + 600, "I/O error, dev sda, sector 1 op 0x0:(READ) flags 0x80700 phys_seg 32 prio class 2"),
+                  (beginn + 610, "Buffer I/O error on dev sda1, logical block 9, async page read"),
+                  (beginn + 1240, "I/O error, dev sda, sector 2 op 0x0:(READ) flags 0x80700 phys_seg 32 prio class 2"),
+                  (ende + 200, "I/O error, dev sda, sector 3 op 0x0:(READ) flags 0x80700 phys_seg 32 prio class 2"),
+                  (ende + 900, "I/O error, dev sda, sector 4 op 0x0:(READ) flags 0x80700 phys_seg 32 prio class 2"),
+                  (beginn + 700, "I/O error, dev mmcblk0, sector 5 op 0x0:(READ) flags 0x80700")]
+        self.befehl("journalctl", "cat <<'X'\n" + "".join(f"{z:.6f} 1337-pi kernel: {t}\n" for z, t in zeilen) + "X")
+        w = self.m.Sammler().werte(True)
+        # Vor und lange nach dem Lauf: Fehler. Im Lauf: drei Aussetzer (zwei Meldungen binnen einer Minute sind einer).
+        self.assertEqual((w["fehler_platte"], w["aussetzer_platte"], w["fehler_sd"]), (2, 3, 1))
+        # Ein abgebrochener Lauf deckt nichts: Wann er endete, weiß niemand.
+        self.abbild({"GUT_1": beginn - 86400, "ZEIT": beginn, "ERGEBNIS": "laeuft"})
+        self.assertEqual(self.m.Sammler().werte(True)["aussetzer_platte"], 0)
+
+    def test_gescheiterte_sicherung_ist_kein_weiterer_dienst(self):
+        datei(os.path.join(self.w, "ausgefallen-system"), "pi-abbild@faellig.service loaded failed failed Pi-Abbild\nkontakte-sicherung.service loaded failed failed K\n"
+              "fwupd.service loaded failed failed x\n")
+        self.assertEqual(self.m.ausgefallene(), ["fwupd.service"])
+
+    def test_stand_nennt_die_sicherungen(self):
+        self.abbild({"ZEIT": self.jetzt - 1500, "ERGEBNIS": "laeuft"}, aktiv=True)
+        datei(self.m.ABBILD_SCHRITT, "Schritt 3 von 5: Änderungen seither nachtragen\n")
+        self.kontakte(self.KONTAKTE_GUT)
+        self.platte()
+        aus = []
+        self.m.print = lambda *a: aus.append(" ".join(map(str, a)))
+        datei(os.path.join(self.m.EINSTELLUNGEN, "adresse"), "http://127.0.0.1:9/\n")
+        self.m.einmal()
+        self.m.stand()
+        zeile = next(z for z in aus if "Sicherungen" in z)
+        lauf = time.strftime("%d.%m. %H:%M", time.localtime(self.jetzt - 3600))
+        self.assertTrue(zeile.endswith(f"Pi-Abbild läuft (Schritt 3 von 5: Änderungen seither nachtragen) · Kontakte {lauf} in Ordnung · Platte da"), zeile)
 
 
 class Stoerungen(Grundlage):
@@ -314,7 +543,8 @@ class Melden(Grundlage):
 import sys; sys.dont_write_bytecode = True; sys.path.insert(0, {HIER!r})
 from test_statusmelder import laden
 m = laden()
-for n, v in {[(n, getattr(self.m, n)) for n in ("EINSTELLUNGEN", "GEDAECHTNIS", "LAUFZEIT", "BOOT_ID", "UPTIME", "SPEICHER", "THERMOMETER", "WAECHTER_STATUS", "WAECHTER_EREIGNISSE", "HEYPI")]!r}: setattr(m, n, v)
+for n, v in {[(n, getattr(self.m, n)) for n in ("EINSTELLUNGEN", "GEDAECHTNIS", "LAUFZEIT", "BOOT_ID", "UPTIME", "SPEICHER", "THERMOMETER", "WAECHTER_STATUS", "WAECHTER_EREIGNISSE", "HEYPI",
+                                                 "ABBILD_KONF", "ABBILD_ZUSTAND", "ABBILD_SCHRITT", "KONTAKTE_KONF", "KONTAKTE_STATUS", "EINHAENGUNGEN", "NACH_KENNUNG", "PROZESSE")]!r}: setattr(m, n, v)
 echt = m.time.sleep
 m.time.sleep = lambda s: echt(0.3)
 m.dienst()

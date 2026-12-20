@@ -23,11 +23,22 @@ const GOOD = {
   ram_gesamt: 7818, ram_frei: 6409, sd_gesamt: 29_000, sd_frei: 12_200, sd_schreibbar: true, fehler_sd: 0, fehler_platte: 0, fehler_speicher: 0,
   netz: "kabel", netz_alter: 8, netz_dauer: 30_000, stoerungen: 0, stoerung_alter: 31_000, stoerungen_tag: [[31_000, 31_000]],
   dienste: Object.fromEntries(services.map((name) => [name, "active"])), ausgefallen: 0,
+  // Pi-Abbild vor drei Tagen, Kontakte heute früh
+  sicherungen: {
+    abbild: { uhr: "an", aktiv: false, ergebnis: "ok", abbilder: 2, gut_alter: 3 * 86_400, lauf_alter: 3 * 86_400 - 1500, dauer: 1500, abstand: 7, uhr_in: 50_000 },
+    kontakte: { uhr: "an", aktiv: false, ergebnis: "ok", kopie: "ok", alter: 30_000, karten: 870, uhr_in: 56_000 },
+    platte: "da",
+  },
 };
 /** Alles auf einmal kaputt: die längsten Texte auf der Seite. */
 const BAD = {
   ...GOOD, sauber: false, laeuft: 4000, last: 5.2, temperatur: 84.2, temperatur_dauer: 82, drossel: 0x50005, ram_frei: 300, sd_frei: 900, fehler_sd: 3, fehler_platte: 2,
   netz: "ausweich", stoerungen: 12, stoerung_alter: 100_000, ausgefallen: 3, dienste: { ...GOOD.dienste, "music-assistant": "failed", radicale: "failed" },
+  sicherungen: {
+    abbild: { uhr: "aus", aktiv: false, ergebnis: "fehler", grund: "abbild", abbilder: 1, gut_alter: 12 * 86_400, lauf_alter: 4000, dauer: 30, abstand: 7 },
+    kontakte: { uhr: "aus", aktiv: false, ergebnis: "ok", kopie: "uebersprungen", alter: 30_000, karten: 870 },
+    platte: "steckt",
+  },
 };
 
 let dir = "";
@@ -76,8 +87,15 @@ const day = (page: Page) => page.locator(".tag");
 const dayValues = (page: Page) =>
   page.evaluate(() => Array.from(document.querySelectorAll(".tag .wert")).filter((value) => getComputedStyle(value).visibility === "visible").map((value) => value.textContent));
 
-/** Schreibt der Statusseite einen ganzen Tag ins Gedächtnis: `ways` sind die Wege ins Internet, jeweils ab so vielen Minuten vor jetzt. */
-async function remember(ways: [minutesAgo: number, way: string][], degrees: (hoursAgo: number) => number): Promise<number> {
+/**
+ * Schreibt der Statusseite einen ganzen Tag ins Gedächtnis: `ways` sind die Wege ins Internet, jeweils ab so vielen Minuten vor jetzt,
+ * `runs` die Läufe des Pi-Abbilds (Beginn und Ende in Minuten vor jetzt, Ende `null`: läuft noch).
+ */
+async function remember(
+  ways: [minutesAgo: number, way: string][],
+  degrees: (hoursAgo: number) => number,
+  runs: [beginMinutesAgo: number, endMinutesAgo: number | null, result: string][] = [],
+): Promise<number> {
   // Alle 10 Minuten rückt der Verlauf ein Fach weiter; mitten im Test soll das nicht sein.
   const left = 600_000 - (Date.now() % 600_000);
   if (left < 8000) await new Promise((resolve) => setTimeout(resolve, left + 100));
@@ -87,7 +105,8 @@ async function remember(ways: [minutesAgo: number, way: string][], degrees: (hou
   const slot = Math.floor(now / 600);
   const temperatur = Object.fromEntries(Array.from({ length: 144 }, (_, ago) => [slot - ago, degrees(ago / 6)]));
   const wege = ways.map(([minutesAgo, way]) => [now - minutesAgo * 60, way]);
-  writeFileSync(file, JSON.stringify({ ...state, tag: { seit: now - 200_000, temperatur, wege, stoerungen: [[now - 31_000, now - 31_000]] } }));
+  const sicherungen = runs.map(([begin, end, result]) => [now - begin * 60, end === null ? null : now - end * 60, result]);
+  writeFileSync(file, JSON.stringify({ ...state, tag: { seit: now - 200_000, temperatur, wege, stoerungen: [[now - 31_000, now - 31_000]], sicherungen } }));
   return now;
 }
 /** Uhrzeit wie auf der Statusseite, `minutesAgo` vor `now`. */
@@ -125,7 +144,7 @@ test("zeigt die Werte, wenn man aus HeyPi kommt, sonst nur die Zeile", async ({ 
   const response = await outside.goto(STATUS_PAGE);
   await expect(outside.locator("h1")).toHaveText("Alles in Ordnung");
   await expect(insights(outside)).toHaveCount(0);
-  expect(await response!.text()).not.toMatch(/Temperatur|52 °C|Music Assistant|Letzte 24 Stunden/);
+  expect(await response!.text()).not.toMatch(/Temperatur|52 °C|Music Assistant|Letzte 24 Stunden|Pi-Abbild|Kontakte|870/);
 
   await page.goto(`${HEYPI}#token=${E2E_TOKEN}`);
   await expect(page.locator(".pi a")).toHaveText("Pi: Alles in Ordnung");
@@ -135,6 +154,7 @@ test("zeigt die Werte, wenn man aus HeyPi kommt, sonst nur die Zeile", async ({ 
   await expect(insights(statusPage)).toContainText("Temperatur 52 °C Grenze 80 °C");
   await expect(insights(statusPage)).toContainText("Verbindung Kabel");
   await expect(insights(statusPage)).toContainText("7 von 7 laufen");
+  await expect(insights(statusPage).locator(".karte", { hasText: "Sicherungen" })).toContainText(/Pi-Abbild \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr Dauer 25 Min\./);
   // Der Schlüssel verschwindet aus der Adresszeile; dieser Browser merkt ihn sich.
   expect(statusPage.url()).toBe(STATUS_PAGE);
   await statusPage.reload();
@@ -254,6 +274,29 @@ test("zeigt die letzten 24 Stunden, abzulesen mit Maus und Pfeiltasten", async (
   await expect(day(page).locator(".angaben")).toHaveAttribute("data-fach", "0");
 });
 
+test("zeigt eine laufende Sicherung, auch im Verlauf", async ({ page, context }) => {
+  const link = await linkFromHeyPi(page);
+  const step = "Schritt 2 von 5: System kopieren: 8,1 GB von etwa 15,1 GB";
+  await report({ ...GOOD, sicherungen: { ...GOOD.sicherungen, abbild: { uhr: "an", aktiv: true, ergebnis: "laeuft", abbilder: 0, lauf_alter: 1500, abstand: 7, uhr_in: 50_000, schritt: step } } });
+  await context.clock.install();
+  await page.goto(link);
+  await expect(page.locator("h1")).toHaveText("Alles in Ordnung");
+  const card = insights(page).locator(".karte", { hasText: "Sicherungen" });
+  await expect(card.locator("li").first()).toHaveText(/^Pi-Abbild läuft seit (gestern, )?\d\d:\d\d Uhr Schritt 2 von 5: System kopieren, 8,1 von 15,1 GB$/);
+  await expect(card.locator(".balken span")).toHaveAttribute("style", "width:53.6%");
+  await expect(card).toContainText("Kontakte");
+  await expect(card).toContainText("USB-Platte angeschlossen");
+  // Im Verlauf eine eigene Spur, mit dem Finger oder der Maus abzulesen.
+  const values = await dayValues(page);
+  expect(values).toHaveLength(3);
+  expect(values[2]).toMatch(/^läuft seit \d\d:\d\d Uhr$/);
+  const run = (await day(page).locator(".spur .lauf").boundingBox())!;
+  expect(run.width).toBeGreaterThanOrEqual(4);
+  await page.mouse.move(run.x + run.width / 2, run.y + run.height / 2);
+  expect((await dayValues(page))[2]).toMatch(/^läuft seit \d\d:\d\d Uhr$/);
+  await expect(day(page).locator(".spur .zeiger")).toBeVisible();
+});
+
 test.describe("am Handy", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 664 } });
 
@@ -316,7 +359,9 @@ for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     for (const values of [GOOD, BAD]) {
       await report(values);
-      if (values === BAD) await remember([[3000, "notweg"], [900, "ausweich"], [600, "still"], [500, "unbekannt"], [400, "kabel"]], (hoursAgo) => 45 + 2 * hoursAgo);
+      if (values === BAD) {
+        await remember([[3000, "notweg"], [900, "ausweich"], [600, "still"], [500, "unbekannt"], [400, "kabel"]], (hoursAgo) => 45 + 2 * hoursAgo, [[200, 160, "fehler"], [90, 88, "abgebrochen"]]);
+      }
       await page.goto("about:blank");
       await page.goto(link);
       await expect(insights(page)).toBeVisible();

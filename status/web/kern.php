@@ -18,7 +18,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && realpath((string) $_SERVER['SCRIPT_FIL
     exit;
 }
 
-const FASSUNG = '1.2';
+const FASSUNG = '1.3';
 const PI_NAME = '1337-Pi';
 /** So alt darf die letzte Meldung sein (Sekunden). Der Pi meldet sich alle 120 s; ein Neustart oder der Wechsel ins WLAN passt hinein. */
 const GRENZE = 360;
@@ -37,6 +37,23 @@ const SD_KNAPP_MB = 1500;        // freier Platz auf der SD-Karte
 const STOERUNGEN_VIELE = 3;      // Netzstörungen in den letzten 6 Stunden
 const NEUSTART_MELDEN = 43200;   // unerwarteten Neustart 12 Stunden lang zeigen
 const ANLAUF = 600;              // so lange nach dem Start dürfen Dienste noch fehlen
+const ABBILD_SPIELRAUM = 172800; // so lange darf das Pi-Abbild über seinen Abstand (meist 7 Tage) hinaus sein: 2 Tage
+const KONTAKTE_ALT = 176400;     // die Kontakte werden täglich gesichert; ein Lauf darf ausfallen, zwei nicht (2 Tage und 1 Stunde)
+const LAUF_STILL = 600;          // so lange darf eine Sicherung in ihrem Zustand „laufen“, ohne dass sie zu sehen ist (sie startet gerade)
+const FEHLSCHLAG_ABSTAND = 300;  // ein Fehlschlag in systemd bis so lange nach dem letzten Eintrag des Programms gehört zu diesem
+
+/** Warum ein Lauf von pi-abbild gescheitert ist. Der Pi schickt nur das Stichwort, seine Meldung kann Pfade enthalten. */
+const ABBILD_GRUENDE = [
+    'platte' => 'Platte nicht da, voll oder schreibgeschützt',
+    'karte' => 'SD-Karte meldet Fehler',
+    'kopieren' => 'Kopieren gescheitert',
+    'abbild' => 'Abbild ließ sich nicht schreiben oder prüfen',
+    'programme' => 'Programme fehlen',
+    'abgebrochen' => 'angehalten, etwa durch einen Neustart',
+    'sonst' => 'unerwarteter Fehler',
+];
+/** Was pi-abbild gerade tut, so wie es das schreibt (siehe statusmelder). */
+const SCHRITT = '/^Schritt [1-5] von 5: [A-Za-zÄÖÜäöüß ]{3,40}?(?: \(\d{1,4},\d GB\)|: (\d{1,4},\d) GB von etwa (\d{1,4},\d) GB)?$/u';
 
 /** Überwachte Dienste und wie sie in der Zeile heißen. */
 const DIENSTE = [
@@ -107,8 +124,8 @@ function werte_saeubern(array $roh): array
 {
     $werte = [];
     foreach (['laeuft', 'last', 'kerne', 'temperatur', 'temperatur_dauer', 'drossel', 'ram_gesamt', 'ram_frei', 'sd_gesamt',
-        'sd_frei', 'fehler_sd', 'fehler_platte', 'fehler_speicher', 'netz_alter', 'netz_dauer', 'stoerungen', 'stoerung_alter',
-        'ausgefallen'] as $name) {
+        'sd_frei', 'fehler_sd', 'fehler_platte', 'aussetzer_platte', 'fehler_speicher', 'netz_alter', 'netz_dauer', 'stoerungen',
+        'stoerung_alter', 'ausgefallen'] as $name) {
         if (isset($roh[$name]) && (is_int($roh[$name]) || is_float($roh[$name])) && is_finite((float) $roh[$name])) {
             $werte[$name] = $roh[$name];
         }
@@ -133,7 +150,123 @@ function werte_saeubern(array $roh): array
             $werte['dienste'][$dienst] = $zustand;
         }
     }
+    $sicherungen = sicherungen_saeubern($roh['sicherungen'] ?? null);
+    if ($sicherungen !== []) {
+        $werte['sicherungen'] = $sicherungen;
+    }
     return $werte;
+}
+
+/**
+ * Die Sicherungen in fester Form: das Pi-Abbild (`abbild`), die Kontakte (`kontakte`) und die USB-Platte, auf die beide schreiben.
+ * Zeiten kommen als Alter in Sekunden, wie alles vom Pi: Seine Uhr und die des Webspace müssen nicht übereinstimmen.
+ *
+ * @param mixed $roh
+ * @return array<string, mixed>
+ */
+function sicherungen_saeubern($roh): array
+{
+    if (!is_array($roh)) {
+        return [];
+    }
+    $zahl = function ($wert, int $hoechstens = 315360000): ?int {
+        return is_int($wert) && $wert >= 0 && $wert <= $hoechstens ? $wert : null;
+    };
+    $wahl = function ($wert, array $erlaubt): ?string {
+        return is_string($wert) && in_array($wert, $erlaubt, true) ? $wert : null;
+    };
+    $vorhanden = function (?array $teile): array {
+        return array_filter($teile ?? [], function ($wert): bool {
+            return $wert !== null;
+        });
+    };
+    $s = [];
+    if (is_array($roh['abbild'] ?? null)) {
+        $a = $roh['abbild'];
+        $s['abbild'] = $vorhanden([
+            'uhr' => $wahl($a['uhr'] ?? null, ['an', 'aus']) ?? 'aus',
+            'aktiv' => ($a['aktiv'] ?? false) === true,
+            'ergebnis' => $wahl($a['ergebnis'] ?? null, ['ok', 'fehler', 'laeuft']) ?? 'keins',
+            'grund' => $wahl($a['grund'] ?? null, array_keys(ABBILD_GRUENDE)),
+            'gut_alter' => $zahl($a['gut_alter'] ?? null),
+            'lauf_alter' => $zahl($a['lauf_alter'] ?? null),
+            'dauer' => $zahl($a['dauer'] ?? null, 86400),
+            'abbilder' => $zahl($a['abbilder'] ?? null, 2),
+            'unruhig' => $zahl($a['unruhig'] ?? null, 1000000),
+            'abstand' => $zahl($a['abstand'] ?? null, 365) ?: null,
+            'uhr_in' => $zahl($a['uhr_in'] ?? null),
+            'fehlgeschlagen_alter' => $zahl($a['fehlgeschlagen_alter'] ?? null),
+            'schritt' => is_string($a['schritt'] ?? null) && preg_match(SCHRITT, $a['schritt']) === 1 ? $a['schritt'] : null,
+        ]);
+    }
+    if (is_array($roh['kontakte'] ?? null)) {
+        $k = $roh['kontakte'];
+        $s['kontakte'] = $vorhanden([
+            'uhr' => $wahl($k['uhr'] ?? null, ['an', 'aus']) ?? 'aus',
+            'aktiv' => ($k['aktiv'] ?? false) === true,
+            'ergebnis' => $wahl($k['ergebnis'] ?? null, ['ok', 'fehler']) ?? 'keins',
+            'alter' => $zahl($k['alter'] ?? null),
+            'karten' => $zahl($k['karten'] ?? null, 1000000),
+            'kopie' => $wahl($k['kopie'] ?? null, ['ok', 'uebersprungen', 'fehler', 'keine']) ?? 'keine',
+            'uhr_in' => $zahl($k['uhr_in'] ?? null),
+            'fehlgeschlagen_alter' => $zahl($k['fehlgeschlagen_alter'] ?? null),
+        ]);
+    }
+    $platte = $wahl($roh['platte'] ?? null, ['da', 'steckt', 'fehlt']);
+    if ($platte !== null && $s !== []) {
+        $s['platte'] = $platte;
+    }
+    return $s;
+}
+
+/**
+ * Wie es um das Pi-Abbild steht: „aktiv“ (läuft gerade), „fehler“, „abgebrochen“, „keins“ (noch kein gutes), „alt“ (überfällig) oder „gut“.
+ * `$laeuft`: Sekunden seit dem Start des Pi. Eine Sicherung, die vor dem Start begann und nicht fertig wurde, ist abgebrochen.
+ *
+ * @param array<string, mixed> $a
+ */
+function abbild_lage(array $a, int $laeuft): string
+{
+    $lauf = $a['lauf_alter'] ?? null;
+    if ($a['aktiv'] || ($a['ergebnis'] === 'laeuft' && $lauf !== null && $lauf <= LAUF_STILL && $lauf <= $laeuft)) {
+        return 'aktiv';
+    }
+    // Scheitert der Dienst, bevor das Programm etwas eintragen kann, weiß es nur systemd.
+    $fehlschlag = $a['fehlgeschlagen_alter'] ?? null;
+    if ($a['ergebnis'] === 'fehler' || ($fehlschlag !== null && ($lauf === null || $fehlschlag < $lauf - FEHLSCHLAG_ABSTAND))) {
+        return ($a['grund'] ?? '') === 'abgebrochen' ? 'abgebrochen' : 'fehler';
+    }
+    if ($a['ergebnis'] === 'laeuft') {
+        return 'abgebrochen';
+    }
+    if (!isset($a['gut_alter'])) {
+        return 'keins';
+    }
+    return $a['gut_alter'] > ($a['abstand'] ?? 7) * 86400 + ABBILD_SPIELRAUM ? 'alt' : 'gut';
+}
+
+/**
+ * Wie es um die Sicherung der Kontakte steht: „aktiv“, „fehler“, „keins“, „alt“, „kopie“ (die Kopie auf die Platte ist gescheitert) oder „gut“.
+ *
+ * @param array<string, mixed> $k
+ */
+function kontakte_lage(array $k): string
+{
+    if ($k['aktiv']) {
+        return 'aktiv';
+    }
+    $alter = $k['alter'] ?? null;
+    $fehlschlag = $k['fehlgeschlagen_alter'] ?? null;
+    if ($k['ergebnis'] === 'fehler' || ($fehlschlag !== null && ($alter === null || $fehlschlag < $alter - FEHLSCHLAG_ABSTAND))) {
+        return 'fehler';
+    }
+    if ($alter === null || $k['ergebnis'] === 'keins') {
+        return 'keins';
+    }
+    if ($alter > KONTAKTE_ALT) {
+        return 'alt';
+    }
+    return $k['kopie'] === 'fehler' ? 'kopie' : 'gut';
 }
 
 /**
@@ -220,6 +353,39 @@ function deuten(array $w, int $jetzt): array
     if (isset($w['sd_frei']) && $w['sd_frei'] < SD_KNAPP_MB) {
         $neu('sd-voll', 'SD-Karte fast voll: ' . komma($w['sd_frei'] / 1000, 1) . ' GB frei');
     }
+
+    // Sicherungen laufen nur ab und zu. Es zählt, ob sie gelingen und wie alt die letzte ist.
+    $s = $w['sicherungen'] ?? [];
+    $platte = $s['platte'] ?? 'da';
+    if ($platte !== 'da' && $angelaufen) {
+        $neu('platte-' . $platte, $platte === 'fehlt' ? 'Platte für Sicherungen fehlt' : 'Platte für Sicherungen nicht eingehängt');
+    }
+    if (isset($s['abbild'])) {
+        $a = $s['abbild'];
+        $lage = abbild_lage($a, $laeuft);
+        $texte = ['fehler' => 'Sicherung des Pi gescheitert', 'abgebrochen' => 'Sicherung des Pi abgebrochen', 'keins' => 'Noch keine Sicherung des Pi'];
+        if (isset($texte[$lage])) {
+            $neu('abbild-' . $lage, $texte[$lage]);
+        } elseif ($lage === 'alt') {
+            $neu('abbild-alt', 'Letzte Sicherung des Pi vor ' . intdiv((int) $a['gut_alter'], 86400) . ' Tagen');
+        }
+        if ($a['uhr'] !== 'an') {
+            $neu('abbild-uhr', 'Pi-Sicherung: Zeitschaltung aus');
+        }
+    }
+    if (isset($s['kontakte'])) {
+        $k = $s['kontakte'];
+        $lage = kontakte_lage($k);
+        $texte = ['fehler' => 'Sicherung der Kontakte gescheitert', 'keins' => 'Noch keine Sicherung der Kontakte', 'kopie' => 'Kopie der Kontakte gescheitert'];
+        if (isset($texte[$lage])) {
+            $neu('kontakte-' . $lage, $texte[$lage]);
+        } elseif ($lage === 'alt') {
+            $neu('kontakte-alt', 'Kontakte seit ' . intdiv((int) $k['alter'], 86400) . ' Tagen nicht gesichert');
+        }
+        if ($k['uhr'] !== 'an') {
+            $neu('kontakte-uhr', 'Kontakte-Sicherung: Zeitschaltung aus');
+        }
+    }
     return $hinweise;
 }
 
@@ -305,7 +471,7 @@ function weg(array $w): string
  *
  * @param array<string, mixed>|null $alt
  * @param array<string, mixed> $werte
- * @return array{seit: int, temperatur: array<int, int|float>, wege: list<array{0: int, 1: string}>, stoerungen: list<array{0: int, 1: int}>}
+ * @return array<string, mixed> mit `seit`, `temperatur`, `wege`, `stoerungen` und `sicherungen` (siehe laeufe_fortschreiben)
  */
 function tag_fortschreiben(?array $alt, array $werte, int $jetzt): array
 {
@@ -350,7 +516,50 @@ function tag_fortschreiben(?array $alt, array $werte, int $jetzt): array
     $tag['stoerungen'] = array_values(array_filter($tag['stoerungen'], function (array $s) use ($ab): bool {
         return $s[1] >= $ab;
     }));
+    $tag['sicherungen'] = laeufe_fortschreiben($tag['sicherungen'] ?? [], $werte, $jetzt, $zuletzt, $ab);
     return $tag;
+}
+
+/**
+ * Die Läufe des Pi-Abbilds für den Tagesverlauf: [Beginn, Ende, Ergebnis], Ende `null`, solange er läuft.
+ * Gemeldet wird alle 2 Minuten, das Programm weiß es auf die Sekunde: Beginn und Ende kommen aus seinem Zustand.
+ *
+ * @param list<array{0: int, 1: ?int, 2: string}> $liste
+ * @param array<string, mixed> $werte
+ * @return list<array{0: int, 1: ?int, 2: string}>
+ */
+function laeufe_fortschreiben(array $liste, array $werte, int $jetzt, int $zuletzt, int $ab): array
+{
+    $a = $werte['sicherungen']['abbild'] ?? null;
+    $lauf = null;
+    if ($a !== null && isset($a['lauf_alter'])) {
+        if (in_array($a['ergebnis'], ['ok', 'fehler'], true) && isset($a['dauer'])) {
+            $ende = $jetzt - $a['lauf_alter'];
+            $lauf = [$ende - $a['dauer'], $ende, $a['ergebnis']];
+        } elseif ($a['ergebnis'] === 'laeuft' && ($a['aktiv'] || $a['lauf_alter'] <= LAUF_STILL)) {
+            $lauf = [$jetzt - $a['lauf_alter'], null, 'laeuft'];
+        }
+    }
+    $neu = $lauf !== null;
+    foreach ($liste as $i => $l) {
+        if ($lauf !== null && abs($l[0] - $lauf[0]) <= 120) {
+            $liste[$i] = $lauf;
+            $neu = false;
+        } elseif ($l[1] === null) {
+            // Er läuft nicht mehr und hat kein Ende eingetragen (Strom weg, hart beendet): bis zur letzten Meldung, die ihn noch sah.
+            $liste[$i] = [$l[0], max($l[0], $zuletzt), 'abgebrochen'];
+        }
+    }
+    if ($neu && ($lauf[1] ?? $jetzt) >= $ab) {
+        $liste[] = $lauf;
+    }
+    $liste = array_values(array_filter($liste, function (array $l) use ($ab): bool {
+        return $l[1] === null || $l[1] >= $ab;
+    }));
+    usort($liste, function (array $x, array $y): int {
+        return $x[0] <=> $y[0];
+    });
+    return array_slice($liste, -20);
 }
 
 /**

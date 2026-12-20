@@ -57,7 +57,7 @@ function angabe(string $name, string $wert, string $dazu = '', bool $auffaellig 
  * Die letzte Meldung in Gruppen. Was der Pi nicht gemeldet hat, fehlt einfach.
  *
  * @param array<string, mixed> $stand
- * @return array{auslastung: list<array<string, mixed>>, internet: list<array<string, mixed>>, stabilitaet: list<array<string, mixed>>}
+ * @return array{auslastung: list<array<string, mixed>>, internet: list<array<string, mixed>>, stabilitaet: list<array<string, mixed>>, sicherungen: list<array<string, mixed>>}
  */
 function einblicke(array $stand, int $jetzt): array
 {
@@ -116,9 +116,127 @@ function einblicke(array $stand, int $jetzt): array
         $stabilitaet[] = angabe('SD-Karte', $w['fehler_sd'] > 0 ? 'Fehler' : 'keine Fehler', 'in 24 Stunden', $hinweis('sd-fehler'));
     }
     if (isset($w['fehler_platte'])) {
-        $stabilitaet[] = angabe('USB-Platte', $w['fehler_platte'] > 0 ? 'Fehler' : 'keine Fehler', 'in 24 Stunden', $hinweis('platte'));
+        // Unter Dauerlast schläft die Platte nach 10 Minuten ein und wird zurückgesetzt; während einer Sicherung ist das zu erwarten.
+        $aussetzer = (int) ($w['aussetzer_platte'] ?? 0);
+        $stabilitaet[] = angabe('USB-Platte', $w['fehler_platte'] > 0 ? 'Fehler' : 'keine Fehler',
+            'in 24 Stunden' . ($aussetzer > 0 ? ', ' . ($aussetzer === 1 ? '1 Aussetzer' : $aussetzer . ' Aussetzer') . ' beim Sichern' : ''), $hinweis('platte'));
     }
-    return ['auslastung' => $auslastung, 'internet' => $internet, 'stabilitaet' => $stabilitaet];
+    return ['auslastung' => $auslastung, 'internet' => $internet, 'stabilitaet' => $stabilitaet,
+        'sicherungen' => sicherungen_angaben($w['sicherungen'] ?? [], $gemeldet, $jetzt, (int) ($w['laeuft'] ?? PHP_INT_MAX), $hinweis)];
+}
+
+/** „heute, 12:42 Uhr“, „morgen, 12:42 Uhr“ oder „27.12., 12:42 Uhr“: für Zeiten, die noch kommen. */
+function demnaechst(int $zeit, int $jetzt): string
+{
+    $uhr = date('H:i', $zeit) . ' Uhr';
+    if (date('Y-m-d', $zeit) === date('Y-m-d', $jetzt)) {
+        return 'heute, ' . $uhr;
+    }
+    if (date('Y-m-d', $zeit) === date('Y-m-d', (int) strtotime('tomorrow noon', $jetzt))) {
+        return 'morgen, ' . $uhr;
+    }
+    return date('d.m.', $zeit) . ', ' . $uhr;
+}
+
+/**
+ * Wann das Pi-Abbild wieder gesichert wird. Die Zeitschaltung sieht täglich nach; fällig ist es, wenn das neueste gute
+ * `abstand` Kalendertage alt ist.
+ *
+ * @param array<string, mixed> $a
+ */
+function naechstes_abbild(array $a, int $gemeldet, int $jetzt): string
+{
+    if ($a['uhr'] !== 'an') {
+        return 'Zeitschaltung ist aus';
+    }
+    $versuch = isset($a['uhr_in']) ? $gemeldet + (int) $a['uhr_in'] : null;
+    if (isset($a['gut_alter'])) {
+        $faellig = (int) strtotime(date('Y-m-d', $gemeldet - (int) $a['gut_alter']) . ' 12:00 +' . ($a['abstand'] ?? 7) . ' days');
+        if (date('Y-m-d', $faellig) > date('Y-m-d', $jetzt) && ($versuch === null || date('Y-m-d', $faellig) > date('Y-m-d', $versuch))) {
+            return 'nächste am ' . date('d.m.', $faellig);
+        }
+    }
+    return $versuch === null ? '' : 'nächste ' . demnaechst($versuch, $jetzt);
+}
+
+/**
+ * Die Sicherungen: wann zuletzt, was als Nächstes kommt, was gerade läuft. Markiert ist, was auch die Zeile sagt.
+ *
+ * @param array<string, mixed> $s
+ * @param callable(string...): bool $hinweis
+ * @return list<array<string, mixed>>
+ */
+function sicherungen_angaben(array $s, int $gemeldet, int $jetzt, int $laeuft, callable $hinweis): array
+{
+    $angaben = [];
+    $wann = function (int $alter) use ($gemeldet, $jetzt): string {
+        return zeitpunkt($gemeldet - $alter, $jetzt);
+    };
+    $dazu = function (array $teile): string {
+        return implode(' · ', array_filter($teile, 'strlen'));
+    };
+    if (isset($s['abbild'])) {
+        $a = $s['abbild'];
+        $lage = abbild_lage($a, $laeuft);
+        $markiert = $hinweis('abbild-fehler', 'abbild-abgebrochen', 'abbild-keins', 'abbild-alt', 'abbild-uhr');
+        $letzte = isset($a['gut_alter']) ? 'letzte gute ' . $wann((int) $a['gut_alter']) : '';
+        $naechste = naechstes_abbild($a, $gemeldet, $jetzt);
+        if ($lage === 'aktiv') {
+            $anteil = null;
+            $schritt = (string) ($a['schritt'] ?? '');
+            if (preg_match(SCHRITT, $schritt, $t) === 1 && isset($t[2])) {
+                $anteil = (float) str_replace(',', '.', $t[1]) / max(0.1, (float) str_replace(',', '.', $t[2]));
+                $schritt = preg_replace('/: (\S+) GB von etwa (\S+) GB$/', ', $1 von $2 GB', $schritt);
+            }
+            $angaben[] = angabe('Pi-Abbild', 'läuft seit ' . $wann((int) ($a['lauf_alter'] ?? 0)), $schritt, $markiert, $anteil);
+        } elseif ($lage === 'fehler' || $lage === 'abgebrochen') {
+            // Wer zuletzt etwas wusste: systemd (das Programm kam nicht mehr dazu) oder das Programm selbst.
+            $fehlschlag = $a['fehlgeschlagen_alter'] ?? null;
+            if ($fehlschlag !== null && (!isset($a['lauf_alter']) || $fehlschlag < $a['lauf_alter'] - FEHLSCHLAG_ABSTAND)) {
+                $was = $wann((int) $fehlschlag) . ': Dienst gescheitert';
+            } elseif ($a['ergebnis'] === 'fehler') {
+                $was = (isset($a['lauf_alter']) ? $wann((int) $a['lauf_alter']) . ': ' : '') . ABBILD_GRUENDE[$a['grund'] ?? 'sonst'];
+            } else {
+                $was = 'begonnen ' . $wann((int) ($a['lauf_alter'] ?? 0)) . ', nicht fertig geworden';
+            }
+            $angaben[] = angabe('Pi-Abbild', $lage === 'fehler' ? 'gescheitert' : 'abgebrochen', $dazu([$was, $letzte, 'Näheres: pi-abbild stand']), $markiert);
+        } elseif ($lage === 'keins') {
+            $angaben[] = angabe('Pi-Abbild', 'noch keins', $naechste, $markiert);
+        } else {
+            $eben = $a['ergebnis'] === 'ok' && isset($a['dauer'], $a['lauf_alter']) && abs($a['lauf_alter'] + $a['dauer'] - $a['gut_alter']) < 120;
+            $unruhig = (int) ($a['unruhig'] ?? 0);
+            $angaben[] = angabe('Pi-Abbild', $wann((int) $a['gut_alter']), $dazu([
+                $eben ? 'Dauer ' . dauer((int) $a['dauer']) : '',
+                $eben && $unruhig > 0 ? 'ohne ' . ($unruhig === 1 ? '1 Datei' : $unruhig . ' Dateien') . ', die sich ständig ändern' : '',
+                $naechste,
+            ]), $markiert);
+        }
+    }
+    if (isset($s['kontakte'])) {
+        $k = $s['kontakte'];
+        $lage = kontakte_lage($k);
+        $markiert = $hinweis('kontakte-fehler', 'kontakte-keins', 'kontakte-alt', 'kontakte-kopie', 'kontakte-uhr');
+        $uhr = $k['uhr'] === 'an' ? '' : 'Zeitschaltung ist aus';
+        if ($lage === 'aktiv') {
+            $angaben[] = angabe('Kontakte', 'läuft gerade', $uhr, $markiert);
+        } elseif ($lage === 'fehler') {
+            $fehlschlag = $k['fehlgeschlagen_alter'] ?? null;
+            $zuletzt = $fehlschlag !== null && (!isset($k['alter']) || $fehlschlag < $k['alter'] - FEHLSCHLAG_ABSTAND) ? $fehlschlag : ($k['alter'] ?? null);
+            $angaben[] = angabe('Kontakte', 'gescheitert', $dazu([$zuletzt === null ? '' : $wann((int) $zuletzt), $uhr, 'Näheres: kontakte-sicherung --status']), $markiert);
+        } elseif ($lage === 'keins') {
+            $angaben[] = angabe('Kontakte', 'noch keine', $uhr, $markiert);
+        } else {
+            $kopie = ['ok' => 'auch auf der Platte', 'uebersprungen' => 'nur auf der SD-Karte, Platte war nicht eingehängt',
+                'fehler' => 'Kopie auf die Platte gescheitert', 'keine' => 'nur auf der SD-Karte'][$k['kopie']];
+            $karten = isset($k['karten']) ? ($k['karten'] === 1 ? '1 Karte' : $k['karten'] . ' Karten') : '';
+            $angaben[] = angabe('Kontakte', $wann((int) $k['alter']), $dazu([$karten, $kopie, $uhr]), $markiert);
+        }
+    }
+    if (isset($s['platte'])) {
+        $angaben[] = angabe('USB-Platte', ['da' => 'angeschlossen', 'steckt' => 'nicht eingehängt', 'fehlt' => 'nicht angeschlossen'][$s['platte']],
+            '', $hinweis('platte-steckt', 'platte-fehlt'));
+    }
+    return $angaben;
 }
 
 /**
@@ -218,6 +336,16 @@ function tagesverlauf(array $stand, int $jetzt): ?array
         return true;
     }));
 
+    // Die Läufe des Pi-Abbilds. Ist der Pi weg, endet ein offener Lauf vorerst mit der letzten Meldung.
+    $ende_offen = $jetzt - (int) $stand['empfangen'] > GRENZE ? (int) $stand['empfangen'] : $jetzt;
+    $laeufe = [];
+    foreach ($stand['tag']['sicherungen'] ?? [] as [$beginn, $ende, $ergebnis]) {
+        $bis = $ende ?? $ende_offen;
+        if ($bis >= $ab) {
+            $laeufe[] = ['beginn' => $beginn, 'ende' => $ende, 'bis' => max($bis, $beginn), 'ergebnis' => $ergebnis];
+        }
+    }
+
     $temperatur = $stand['tag']['temperatur'];
     $faecher = [];
     for ($i = 0; $i < TAG / FACH; $i++) {
@@ -239,7 +367,14 @@ function tagesverlauf(array $stand, int $jetzt): ?array
                 $netz[1] = 'Störung ' . date('H:i', $zeit) . ' Uhr';
             }
         }
-        $faecher[] = ['grad' => $grad, 'temperatur' => [$grad === null ? 'kein Wert' : komma((float) $grad, 1) . ' °C', $uhr], 'netz' => $netz];
+        $sicherung = ['keine', $uhr];
+        foreach ($laeufe as $l) {
+            if ($l['bis'] >= $beginn && $l['beginn'] < $beginn + FACH) {
+                $sicherung = lauf_text($l);
+            }
+        }
+        $faecher[] = ['grad' => $grad, 'temperatur' => [$grad === null ? 'kein Wert' : komma((float) $grad, 1) . ' °C', $uhr], 'netz' => $netz,
+            'sicherung' => $sicherung];
     }
     $grade = array_filter(array_column($faecher, 'grad'), 'is_numeric');
     return [
@@ -251,15 +386,33 @@ function tagesverlauf(array $stand, int $jetzt): ?array
             return $a + ['links' => $stelle($a['beginn']), 'breite' => $stelle($a['ende']) - $stelle($a['beginn'])];
         }, $abschnitte),
         'punkte' => array_map($stelle, $punkte),
+        'laeufe' => array_map(function (array $l) use ($stelle): array {
+            return $l + ['links' => $stelle($l['beginn']), 'breite' => $stelle($l['bis']) - $stelle($l['beginn'])];
+        }, $laeufe),
         'stunden' => tag_stunden($ab),
         'skala' => $grade === [] ? null : skala((float) min($grade), (float) max($grade)),
     ];
 }
 
-/** „14:37–15:02 Uhr“ oder „seit 14:37 Uhr“. */
+/**
+ * Ein Lauf des Pi-Abbilds in zwei Teilen: was (fett) und wann (blass).
+ *
+ * @param array<string, mixed> $l
+ * @return array{0: string, 1: string}
+ */
+function lauf_text(array $l): array
+{
+    $was = ['ok' => 'Pi-Abbild', 'laeuft' => 'läuft', 'fehler' => 'gescheitert', 'abgebrochen' => 'abgebrochen'][$l['ergebnis']] ?? 'Pi-Abbild';
+    return [$was, zeitraum((int) $l['beginn'], $l['ende'] === null ? null : (int) $l['ende'])];
+}
+
+/** „14:37–15:02 Uhr“, „seit 14:37 Uhr“ oder, wenn es nicht einmal eine Minute dauerte, „14:37 Uhr“. */
 function zeitraum(int $beginn, ?int $ende): string
 {
-    return $ende === null ? 'seit ' . date('H:i', $beginn) . ' Uhr' : date('H:i', $beginn) . '–' . date('H:i', $ende) . ' Uhr';
+    if ($ende === null) {
+        return 'seit ' . date('H:i', $beginn) . ' Uhr';
+    }
+    return date('H:i', $beginn) . (date('H:i', $beginn) === date('H:i', $ende) ? '' : '–' . date('H:i', $ende)) . ' Uhr';
 }
 
 /**
@@ -383,6 +536,16 @@ function band_html(array $t): string
     return $html . '<span class="zeiger"></span></div>';
 }
 
+/** @param array<string, mixed> $t aus tagesverlauf() */
+function spur_html(array $t): string
+{
+    $html = '<div class="bild spur" aria-hidden="true">';
+    foreach ($t['laeufe'] as $l) {
+        $html .= '<span class="lauf ' . $l['ergebnis'] . '" style="left:' . prozent($l['links']) . ';width:' . prozent($l['breite']) . '"></span>';
+    }
+    return $html . '<span class="zeiger"></span></div>';
+}
+
 /**
  * Der Tagesverlauf: Temperatur als Kurve, darunter der Weg ins Internet als Band, beide auf derselben Zeitachse.
  * Ablesen (Finger, Maus, Pfeiltasten) macht einblicke.js mit den Angaben je Fach.
@@ -431,7 +594,14 @@ function tag_html(array $stand, int $jetzt): string
     if (isset($stand['werte']['stoerungen_tag'])) {
         $dazu[] = $t['stoerungen'] === 0 ? 'keine Störung' : ($t['stoerungen'] === 1 ? '1 Störung' : $t['stoerungen'] . ' Störungen');
     }
-    $html .= $zeile('Internet', $wert, $dazu, band_html($t)) . "</ul>\n<p class=\"uhrzeiten\" aria-hidden=\"true\">";
+    $html .= $zeile('Internet', $wert, $dazu, band_html($t));
+    // Gesichert wird nur ab und zu: Die Spur steht nur da, wenn in diesen 24 Stunden etwas lief.
+    if ($t['laeufe'] !== []) {
+        $html .= $zeile('Sicherung', array_map(function (array $l): string {
+            return implode(' ', lauf_text($l));
+        }, array_slice($t['laeufe'], -2)), [], spur_html($t));
+    }
+    $html .= "</ul>\n<p class=\"uhrzeiten\" aria-hidden=\"true\">";
     foreach ($t['stunden'] as $s) {
         $html .= '<span style="left:' . prozent($s['links']) . '">' . $s['uhr'] . '</span>';
     }
@@ -445,8 +615,8 @@ function tag_html(array $stand, int $jetzt): string
         }
         $html .= ($t['punkte'] === [] ? '' : '<span><i class="stoerung"></i>Störung</span>') . "</p>\n";
     }
-    $ablesen = array_map(function (array $f): array {
-        return [$f['temperatur'], $f['netz']];
+    $ablesen = array_map(function (array $f) use ($t): array {
+        return $t['laeufe'] === [] ? [$f['temperatur'], $f['netz']] : [$f['temperatur'], $f['netz'], $f['sicherung']];
     }, $t['faecher']);
     return $html . '<script type="application/json">' . json_encode($ablesen, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) . "</script>\n</section>\n";
 }
@@ -473,7 +643,7 @@ function einblicke_html(array $stand, int $jetzt): string
         }
         $html .= "</ul></section>\n";
     }
-    $html .= "</div>\n<div class=\"spalte\">\n" . angaben_html('Stabilität', $e['stabilitaet']);
+    $html .= "</div>\n<div class=\"spalte\">\n" . angaben_html('Stabilität', $e['stabilitaet']) . angaben_html('Sicherungen', $e['sicherungen']);
 
     $html .= "<section class=\"karte\"><h2>Frühere Auffälligkeiten</h2>\n<ul class=\"frueher\">\n";
     $frueher = frueher($stand, $jetzt);

@@ -129,6 +129,11 @@ small { color: var(--blass); font-size: .85rem; font-weight: 400; }
 .notweg { background: var(--orange); } .still { min-width: 5px; border: 2px solid var(--rot); background: var(--flaeche); } .unbekannt { background: var(--blass); }
 .ausweich { background: repeating-linear-gradient(135deg, var(--orange) 0 2px, var(--warnspur) 2px 4px); }
 .stoerung { top: 50%; background: var(--orange); }
+/* Sicherungen: eine schmale Spur, nur wenn in den 24 Stunden eine lief. */
+.spur { height: 10px; margin-top: .35rem; }
+.spur::before { content: ""; position: absolute; inset: 4px 0; border-radius: 2px; background: var(--spur); }
+.lauf { top: 0; bottom: 0; min-width: 4px; border-radius: 2px; background: var(--balken); box-shadow: 0 0 0 1px var(--flaeche); }
+.lauf.fehler, .lauf.abgebrochen { background: var(--orange); }
 .uhrzeiten { position: relative; height: 1.1rem; margin-right: 2.6rem; color: var(--blass); font-size: .75rem; }
 .uhrzeiten span { position: absolute; transform: translateX(-50%); }
 .legende { display: flex; flex-wrap: wrap; gap: .1rem .9rem; margin-top: .4rem; color: var(--blass); font-size: .85rem; }

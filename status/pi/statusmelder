@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""statusmelder 1.2 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
+"""statusmelder 1.3 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
 
-Läuft als Benutzerdienst, ohne sudo. Liest nur: Auslastung, Temperatur, Speicher, Dienste, Kernelmeldungen und den
-Zustand des Wächters „internetstabilitaet“. Gedeutet wird auf der Statusseite (status/web/kern.php), der Pi schickt nur Werte:
-keine Namen, keine Adressen, nichts aus Musik, Kalender oder Kontakten. Dazu kommt von HeyPi der Fingerabdruck des Schlüssels,
-mit dem die Statusseite ihre Einblicke öffnet; der Schlüssel selbst bleibt in HeyPi.
+Läuft als Benutzerdienst, ohne sudo. Liest nur: Auslastung, Temperatur, Speicher, Dienste, Kernelmeldungen, den Zustand des
+Wächters „internetstabilitaet“ und den der Sicherungen (pi-abbild, kontakte-sicherung). Gedeutet wird auf der Statusseite
+(status/web/kern.php), der Pi schickt nur Werte: keine Namen, keine Adressen, keine Meldungstexte, nichts aus Musik, Kalender oder
+Kontakten. Die USB-Platte fasst er nie an (sie soll nachts ruhen): Was die Sicherungen tun, steht auf der SD-Karte und in systemd.
+Dazu kommt von HeyPi der Fingerabdruck des Schlüssels, mit dem die Statusseite ihre Einblicke öffnet; der Schlüssel bleibt in HeyPi.
 
 Aufruf:  statusmelder stand     Werte und letzte Antwort der Statusseite zeigen
          statusmelder einmal    jetzt einmal melden
@@ -21,7 +22,7 @@ import subprocess
 import sys
 import time
 
-FASSUNG = "1.2"
+FASSUNG = "1.3"
 TAKT = 120              # Sekunden zwischen zwei Meldungen
 NOCHMAL = 20            # nach einer gescheiterten Meldung; nach drei Minuten ohne Erfolg im Minutentakt
 KERNEL_TAKT = 600       # so oft die Kernelmeldungen durchsehen (das Journal zu lesen kostet am meisten)
@@ -44,6 +45,31 @@ BENUTZERDIENSTE = ["heypi-squeezelite"]
 # cupsd darf sich bei Untätigkeit beenden; die Steckdose weckt ihn beim nächsten Druck.
 AUF_ABRUF = {"cups": "cups.socket"}
 UEBERWACHT = {f"{d}.service" for d in SYSTEMDIENSTE + BENUTZERDIENSTE}
+
+# Sicherungen. Sie laufen nur ab und zu; was zählt, steht in ihren Zustandsdateien und in systemd.
+ABBILD_KONF = "/etc/pi-abbild.conf"
+ABBILD_ZUSTAND = "/var/lib/pi-abbild/zustand"
+ABBILD_SCHRITT = "/run/pi-abbild/schritt"
+ABBILD_PROGRAMM = "/usr/local/bin/pi-abbild"
+KONTAKTE_KONF = "/etc/kontakte-sicherung.conf"
+KONTAKTE_STATUS = "/var/log/kontakte-sicherung.status"
+EINHAENGUNGEN = "/proc/self/mountinfo"
+NACH_KENNUNG = "/dev/disk/by-uuid"
+PROZESSE = "/proc"
+SICHERUNGEN = {"abbild": ("pi-abbild.timer", ["pi-abbild@jetzt.service", "pi-abbild@faellig.service"]),
+               "kontakte": ("kontakte-sicherung.timer", ["kontakte-sicherung.service"])}
+# Scheitert eine Sicherung, sagt das ihr eigener Abschnitt; als „weiterer Dienst ausgefallen“ zählt sie nicht.
+SICHERUNGSDIENST = re.compile(r"^(pi-abbild@[\w-]*|kontakte-sicherung)\.service$")
+# Was pi-abbild gerade tut, genau so, wie es das schreibt; anderes schickt der Melder nicht weiter.
+SCHRITT = re.compile(r"Schritt [1-5] von 5: [A-Za-zÄÖÜäöüß ]{3,40}?(?: \(\d{1,4},\d GB\)|: \d{1,4},\d GB von etwa \d{1,4},\d GB)?")
+# Warum ein Lauf von pi-abbild gescheitert ist, als Stichwort: Die Meldung selbst kann Pfade enthalten und bleibt auf dem Pi.
+GRUENDE = [("abgebrochen", re.compile(r"^abgebrochen$")), ("karte", re.compile(r"SD-Karte")), ("platte", re.compile(r"Platte|Platz")),
+           ("kopieren", re.compile(r"^Kopieren gescheitert")), ("programme", re.compile(r"^Es fehlen Programme")),
+           ("abbild", re.compile(r"Abbild|Startbereich|ließ sich nicht|lässt sich nicht"))]
+# Die Platte schläft 10 Minuten nach dem Anlaufen ein, auch mitten in der Arbeit; der Kernel setzt sie dann zurück und meldet
+# manchmal einen Lesefehler. Bei langen Sicherungen ist das zu erwarten und hat noch nie geschadet: Das zählt als Aussetzer.
+VOR_DEM_LAUF, NACH_DEM_LAUF = 60, 300
+EIN_AUSSETZER = 60       # Meldungen so dicht beieinander gehören zu einem Aussetzer
 
 KERNEL_FEHLER = {
     # mmc0/mmcblk0 ist die SD-Karte; mmc1 (WLAN-Chip) zählt nicht.
@@ -168,17 +194,36 @@ def ausgefallene():
     namen = []
     for ebene in ([], ["--user"]):
         for z in (befehl("systemctl", *ebene, "list-units", "--failed", "--no-legend", "--plain") or "").splitlines():
-            if z.strip() and z.split()[0] not in UEBERWACHT:
+            if z.strip() and z.split()[0] not in UEBERWACHT and not SICHERUNGSDIENST.match(z.split()[0]):
                 namen.append(z.split()[0])
     return namen
 
 
-def kernel_fehler():
-    aus = befehl("journalctl", "-k", "-p", "err", "--since=-24h", "-o", "cat", "-q", "--no-pager", zeitlimit=60)
+def kernel_fehler(laeufe=()):
+    """Fehlermeldungen des Kernels in 24 Stunden. Was die USB-Platte während einer Sicherung meldet (`laeufe`: Beginn und Ende),
+    zählt als Aussetzer; das Ergebnis der Sicherung sagt, ob es geschadet hat."""
+    aus = befehl("journalctl", "-k", "-p", "err", "--since=-24h", "-o", "short-unix", "-q", "--no-pager", zeitlimit=60)
     if aus is None:
         return {}
-    zeilen = aus.splitlines()
-    return {name: sum(1 for z in zeilen if muster.search(z)) for name, muster in KERNEL_FEHLER.items()}
+    werte, aussetzer = {name: 0 for name in KERNEL_FEHLER}, []
+    for zeile in aus.splitlines():
+        stempel, _, text = zeile.partition(" ")
+        try:
+            zeit = float(stempel)
+        except ValueError:
+            zeit, text = None, zeile
+        for name, muster in KERNEL_FEHLER.items():
+            if not muster.search(text):
+                continue
+            if name == "fehler_platte" and zeit is not None and any(von - VOR_DEM_LAUF <= zeit <= bis + NACH_DEM_LAUF for von, bis in laeufe):
+                if not aussetzer or zeit - aussetzer[-1] > EIN_AUSSETZER:
+                    aussetzer.append(zeit)
+                else:
+                    aussetzer[-1] = zeit
+            else:
+                werte[name] += 1
+    werte["aussetzer_platte"] = len(aussetzer)
+    return werte
 
 
 def stoerungen(ereignisse, start):
@@ -219,6 +264,184 @@ def netz(jetzt, laeuft):
     return werte
 
 
+def konf_lesen(pfad):
+    """Einstellungen und Zustände in der Form NAME=Wert, wie die Sicherungen sie schreiben."""
+    werte = {}
+    for zeile in lesen(pfad).splitlines():
+        zeile = zeile.strip()
+        if zeile and not zeile.startswith("#") and "=" in zeile:
+            name, _, wert = zeile.partition("=")
+            werte[name.strip()] = wert.strip().strip('"').strip("'")
+    return werte
+
+
+def zahl(text):
+    return int(text) if isinstance(text, str) and text.isdigit() else None
+
+
+def unix(wert):
+    """Zeitpunkt aus „systemctl show --timestamp=unix“ (@1797800000); sonst None."""
+    treffer = re.fullmatch(r"@(\d+)(?:\.\d+)?", wert or "")
+    return int(treffer[1]) if treffer else None
+
+
+def einheiten(namen):
+    """Zustand von systemd-Einheiten in einem Aufruf: Name → Eigenschaften."""
+    eigenschaften = "Id,LoadState,ActiveState,UnitFileState,NextElapseUSecRealtime,StateChangeTimestamp"
+    aus = befehl("systemctl", "show", "--timestamp=unix", "-p", eigenschaften, *namen) or ""
+    if "Id=" not in aus:
+        aus = befehl("systemctl", "show", "-p", eigenschaften, *namen) or ""
+    alle = {}
+    for block in aus.split("\n\n"):
+        e = dict(z.split("=", 1) for z in block.splitlines() if "=" in z)
+        if e.get("Id") in namen:
+            alle[e["Id"]] = e
+    return alle
+
+
+def laufend(e):
+    return e.get("ActiveState") in ("activating", "active", "deactivating", "reloading")
+
+
+def zeitschaltung(e):
+    """„an“, „aus“, oder None, wenn es sie nicht gibt."""
+    if not e or e.get("LoadState") != "loaded":
+        return None
+    return "an" if e.get("ActiveState") == "active" and e.get("UnitFileState") in ("enabled", "enabled-runtime", "static", "linked") else "aus"
+
+
+def fehlgeschlagen_alter(dienste, jetzt):
+    """Seit wann systemd einen dieser Dienste als „failed“ führt; None, wenn keiner (oder die Zeit unbekannt ist)."""
+    zeiten = [unix(d.get("StateChangeTimestamp")) for d in dienste if d.get("ActiveState") == "failed"]
+    zeiten = [z for z in zeiten if z is not None]
+    return max(0, int(jetzt - max(zeiten))) if zeiten else None
+
+
+def naechste(e, jetzt):
+    zeit = unix((e or {}).get("NextElapseUSecRealtime"))
+    return int(zeit - jetzt) if zeit and zeit > jetzt else None
+
+
+def abbild_prozess():
+    """Läuft pi-abbild ohne systemd (von Hand mit „lauf“)? Schaut nur in /proc."""
+    try:
+        nummern = [n for n in os.listdir(PROZESSE) if n.isdigit()]
+    except OSError:
+        return False
+    for n in nummern:
+        try:
+            with open(os.path.join(PROZESSE, n, "cmdline"), "rb") as f:
+                teile = f.read().split(b"\0")
+        except OSError:
+            continue
+        if ABBILD_PROGRAMM.encode() in teile and b"lauf" in teile:
+            return True
+    return False
+
+
+def abbild(e, konf, jetzt):
+    """Das Pi-Abbild: ob es läuft, wie der letzte Lauf ausging, wie alt das neueste gute ist. None: nicht eingerichtet."""
+    z = konf_lesen(ABBILD_ZUSTAND)
+    uhr = zeitschaltung(e.get(SICHERUNGEN["abbild"][0]))
+    if uhr is None and not z:
+        return None
+    dienste = [e.get(n, {}) for n in SICHERUNGEN["abbild"][1]]
+    ergebnis = z.get("ERGEBNIS") if z.get("ERGEBNIS") in ("ok", "fehler", "laeuft") else "keins"
+    # Es läuft nur, was sich als Lauf eingetragen hat: Die tägliche Kontrolle (12:40 Uhr) startet denselben Dienst, sieht nach
+    # und hört meist gleich wieder auf. Auch vor dem Eintrag und nach dem Ende ist der Dienst ein paar Sekunden aktiv.
+    aktiv = ergebnis == "laeuft" and (any(laufend(d) for d in dienste) or abbild_prozess())
+    werte = {"uhr": uhr or "aus", "aktiv": aktiv, "ergebnis": ergebnis}
+    gut = [g for g in (zahl(z.get("GUT_1")), zahl(z.get("GUT_2"))) if g]
+    werte["abbilder"] = len(gut)
+    if gut:
+        werte["gut_alter"] = max(0, int(jetzt - max(gut)))
+    # ZEIT: Beginn, solange er läuft, sonst sein Ende
+    if zahl(z.get("ZEIT")):
+        werte["lauf_alter"] = max(0, int(jetzt - zahl(z["ZEIT"])))
+    if ergebnis in ("ok", "fehler") and zahl(z.get("DAUER")) is not None:
+        werte["dauer"] = zahl(z["DAUER"])
+    meldung = z.get("MELDUNG", "")
+    if ergebnis == "fehler":
+        werte["grund"] = next((name for name, muster in GRUENDE if muster.search(meldung)), "sonst")
+    unruhig = re.search(r"ohne den neuesten Stand von (\d+) Datei", meldung)
+    if ergebnis == "ok" and unruhig:
+        werte["unruhig"] = int(unruhig[1])
+    if zahl(konf.get("ABSTAND_TAGE")):
+        werte["abstand"] = zahl(konf["ABSTAND_TAGE"])
+    werte["uhr_in"] = naechste(e.get(SICHERUNGEN["abbild"][0]), jetzt) if uhr == "an" else None
+    werte["fehlgeschlagen_alter"] = fehlgeschlagen_alter(dienste, jetzt)
+    if werte["aktiv"]:
+        schritt = SCHRITT.fullmatch(lesen(ABBILD_SCHRITT).strip())
+        werte["schritt"] = schritt[0] if schritt else None
+    return {name: wert for name, wert in werte.items() if wert is not None}
+
+
+def kontakte(e, jetzt):
+    """Die Sicherung der Kontakte: ihr letzter Lauf aus der Statusdatei (lesbar für alle). None: nicht eingerichtet."""
+    text = lesen(KONTAKTE_STATUS)
+    uhr = zeitschaltung(e.get(SICHERUNGEN["kontakte"][0]))
+    if uhr is None and not text:
+        return None
+    dienst = e.get(SICHERUNGEN["kontakte"][1][0], {})
+    felder = dict(z.split(": ", 1) for z in text.splitlines() if ": " in z)
+    ergebnis, ziel = felder.get("Ergebnis", ""), felder.get("Zweites Ziel", "")
+    werte = {"uhr": uhr or "aus", "aktiv": laufend(dienst),
+             "ergebnis": "ok" if ergebnis.startswith("in Ordnung") else "fehler" if ergebnis.startswith("FEHLER") else "keins",
+             "kopie": {"in Ordnung": "ok", "uebersprungen": "uebersprungen", "FEHLER": "fehler"}.get(re.split(r"[:,]", ziel)[0], "keine")}
+    try:
+        werte["alter"] = max(0, int(jetzt - time.mktime(time.strptime(felder.get("Letzter Lauf", ""), "%d.%m.%Y %H:%M"))))
+    except (ValueError, OverflowError):
+        pass
+    werte["karten"] = zahl(felder.get("Karten im Bestand"))
+    werte["uhr_in"] = naechste(e.get(SICHERUNGEN["kontakte"][0]), jetzt) if uhr == "an" else None
+    werte["fehlgeschlagen_alter"] = fehlgeschlagen_alter([dienst], jetzt)
+    return {name: wert for name, wert in werte.items() if wert is not None}
+
+
+def eingehaengt(punkt):
+    """Hängt unter `punkt` etwas? Fragt nur den Kernel, die Platte selbst bleibt in Ruhe."""
+    for zeile in lesen(EINHAENGUNGEN).splitlines():
+        teile = zeile.split()
+        if len(teile) > 4 and re.sub(r"\\([0-7]{3})", lambda t: chr(int(t[1], 8)), teile[4]) == punkt:
+            return True
+    return False
+
+
+def platte(punkt, kennung):
+    """„da“, „steckt“ (angeschlossen, aber nicht eingehängt) oder „fehlt“; None, wenn keine Sicherung eine braucht."""
+    if not punkt:
+        return None
+    steckt = os.path.lexists(os.path.join(NACH_KENNUNG, kennung)) if re.fullmatch(r"[A-Za-z0-9-]{4,64}", kennung or "") else None
+    if eingehaengt(punkt) and steckt is not False:
+        return "da"
+    return "steckt" if steckt else "fehlt"
+
+
+def sicherungen(jetzt):
+    e = einheiten([n for uhr, dienste in SICHERUNGEN.values() for n in (uhr, *dienste)])
+    konf, k = konf_lesen(ABBILD_KONF), konf_lesen(KONTAKTE_KONF)
+    werte = {"abbild": abbild(e, konf, jetzt), "kontakte": kontakte(e, jetzt)}
+    werte = {name: wert for name, wert in werte.items() if wert}
+    if werte:
+        p = platte(konf.get("PLATTE") or k.get("ZWEIT_EINHAENGEPUNKT"), konf.get("PLATTE_UUID"))
+        if p:
+            werte["platte"] = p
+    return werte or None
+
+
+def laeufe(a, jetzt):
+    """Beginn und Ende des letzten Laufs von pi-abbild (läuft er noch, bis jetzt)."""
+    if not a or "lauf_alter" not in a:
+        return []
+    if a.get("ergebnis") == "laeuft":
+        # Abgebrochen (etwa Strom weg): Wann er endete, weiß niemand. Was die Platte danach meldet, ist dann ein Fehler.
+        return [(jetzt - a["lauf_alter"], jetzt)] if a.get("aktiv") else []
+    if "dauer" in a:
+        ende = jetzt - a["lauf_alter"]
+        return [(ende - a["dauer"], ende)]
+    return []
+
+
 def einblicke():
     """Fingerabdruck des Schlüssels für die Einblicke, von HeyPi (ab 0.2.13). Antwortet es nicht, behält die Statusseite den alten."""
     try:
@@ -236,10 +459,11 @@ class Sammler:
 
     def werte(self, sauber):
         jetzt, laeuft = time.time(), laeuft_seit()
+        s = sicherungen(jetzt)
         if time.monotonic() - self.kernel_zeit >= KERNEL_TAKT:
-            self.kernel, self.kernel_zeit = kernel_fehler(), time.monotonic()
+            self.kernel, self.kernel_zeit = kernel_fehler(laeufe((s or {}).get("abbild"), jetzt)), time.monotonic()
         w = {"format": 1, "laeuft": laeuft, "sauber": sauber, **auslastung(), **sd_karte(), **strom(), **self.kernel,
-             **netz(jetzt, laeuft), "dienste": dienste(), "ausgefallen": len(ausgefallene()), "einblicke": einblicke()}
+             **netz(jetzt, laeuft), "dienste": dienste(), "ausgefallen": len(ausgefallene()), "sicherungen": s, "einblicke": einblicke()}
         if "temperatur" in w:
             # Erst wenn drei Meldungen hintereinander heiß sind, ist es mehr als eine kurze Spitze.
             self.temperaturen = (self.temperaturen + [w["temperatur"]])[-3:]
@@ -345,6 +569,34 @@ def dienst():
         sag("beendet")
 
 
+def sicherungen_text(s, zeit):
+    """Eine Zeile für „stand“ und den Bericht des Einrichtungsskripts."""
+    um = lambda alter: time.strftime("%d.%m. %H:%M", time.localtime(zeit - alter))      # noqa: E731
+    teile = []
+    a = s.get("abbild")
+    if a:
+        if a.get("aktiv"):
+            teile.append("Pi-Abbild läuft" + (f" ({a['schritt']})" if a.get("schritt") else ""))
+        elif a.get("ergebnis") == "fehler":
+            teile.append(f"Pi-Abbild NICHT FERTIG ({a.get('grund')}, Näheres: pi-abbild stand)")
+        elif a.get("ergebnis") == "laeuft":
+            teile.append("Pi-Abbild ABGEBROCHEN (Näheres: pi-abbild stand)")
+        elif "gut_alter" in a:
+            teile.append(f"Pi-Abbild vom {um(a['gut_alter'])}")
+        else:
+            teile.append("Pi-Abbild: noch keins")
+        if a.get("uhr") != "an":
+            teile.append("Zeitschaltung Pi-Abbild AUS")
+    k = s.get("kontakte")
+    if k:
+        teile.append(f"Kontakte {um(k['alter'])} {'in Ordnung' if k.get('ergebnis') == 'ok' else 'FEHLER'}" if "alter" in k else "Kontakte: noch keine")
+        if k.get("uhr") != "an":
+            teile.append("Zeitschaltung Kontakte AUS")
+    if s.get("platte"):
+        teile.append({"da": "Platte da", "steckt": "Platte NICHT EINGEHÄNGT", "fehlt": "Platte FEHLT"}[s["platte"]])
+    return " · ".join(teile)
+
+
 def komma(zahl, stellen=1):
     return "?" if zahl is None else f"{zahl:.{stellen}f}".replace(".", ",")
 
@@ -369,6 +621,8 @@ def stand():
     namen = ausgefallene()
     if namen:
         print(f"  Ausgefallen  {', '.join(namen)}")
+    if w.get("sicherungen"):
+        print(f"  Sicherungen  {sicherungen_text(w['sicherungen'], d['zeit'])}")
     print("  Einblicke    " + ("offen über den Link in HeyPi" if w.get("einblicke") else "noch zu: HeyPi ab 0.2.13 muss laufen"))
     return 0
 

@@ -25,6 +25,10 @@ $gut = ['format' => 1, 'laeuft' => 3700, 'sauber' => true, 'last' => 0.35, 'kern
     'fehler_sd' => 0, 'fehler_platte' => 0, 'fehler_speicher' => 0, 'netz' => 'kabel', 'netz_alter' => 8, 'netz_dauer' => 3000, 'stoerungen' => 0,
     'dienste' => array_fill_keys(array_keys(DIENSTE), 'active'), 'ausgefallen' => 0];
 $mit = function (array $anders) use ($gut): array { return werte_saeubern(array_replace_recursive($gut, $anders)); };
+// Die Sicherungen, wenn alles gut ist: das Pi-Abbild von gestern (40 Minuten), die Kontakte von heute Mittag.
+$sg = ['abbild' => ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'ok', 'abbilder' => 1, 'gut_alter' => 86400, 'lauf_alter' => 84000, 'dauer' => 2400, 'abstand' => 7, 'uhr_in' => 69300],
+    'kontakte' => ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'ok', 'kopie' => 'ok', 'alter' => 18000, 'karten' => 870, 'uhr_in' => 68700], 'platte' => 'da'];
+$sich = function (array $anders) use ($sg): array { return ['sicherungen' => array_replace_recursive($sg, $anders)]; };
 $zeile = function (array $anders) use ($mit, $jetzt): string { return zeile(deuten($mit($anders), $jetzt)); };
 
 // --- Deuten -----------------------------------------------------------------------------------------------------
@@ -62,6 +66,39 @@ $faelle = [
     [['sauber' => false, 'laeuft' => 43300], 'Alles in Ordnung'],                          // nach 12 Stunden vergessen
     [['netz' => 'notweg', 'dienste' => ['cups' => 'failed'], 'last' => 9], 'Kabel gestört, läuft über WLAN (+2)'],
 ];
+// Sicherungen: Es zählt, ob sie gelingen und wie alt die letzte ist; dass sie gerade nicht laufen, ist normal.
+$faelle = array_merge($faelle, [
+    [$sich([]), 'Alles in Ordnung'],
+    [$sich(['abbild' => ['aktiv' => true, 'ergebnis' => 'laeuft', 'lauf_alter' => 1500, 'schritt' => 'Schritt 2 von 5: System kopieren: 8,1 GB von etwa 15,1 GB']]), 'Alles in Ordnung'],
+    [$sich(['abbild' => ['gut_alter' => 9 * 86400]]), 'Alles in Ordnung'],                                       // 7 Tage und 2 Tage Spielraum
+    [$sich(['abbild' => ['gut_alter' => 9 * 86400 + 1]]), 'Letzte Sicherung des Pi vor 9 Tagen'],
+    [$sich(['abbild' => ['gut_alter' => 12 * 86400, 'abstand' => 14]]), 'Alles in Ordnung'],
+    [$sich(['abbild' => ['ergebnis' => 'fehler', 'grund' => 'platte', 'lauf_alter' => 600, 'dauer' => 4]]), 'Sicherung des Pi gescheitert'],
+    [$sich(['abbild' => ['ergebnis' => 'fehler', 'grund' => 'abgebrochen', 'lauf_alter' => 600]]), 'Sicherung des Pi abgebrochen'],
+    [$sich(['abbild' => ['ergebnis' => 'laeuft', 'lauf_alter' => 300, 'gut_alter' => null]]), 'Alles in Ordnung'],      // startet gerade
+    [$sich(['abbild' => ['ergebnis' => 'laeuft', 'lauf_alter' => 900]]), 'Sicherung des Pi abgebrochen'],
+    [$sich(['abbild' => ['ergebnis' => 'laeuft', 'lauf_alter' => 300]]) + ['laeuft' => 200], 'Sicherung des Pi abgebrochen'],  // begann vor dem Neustart
+    [$sich(['abbild' => ['ergebnis' => 'keins', 'gut_alter' => null, 'lauf_alter' => null, 'dauer' => null, 'abbilder' => 0]]), 'Noch keine Sicherung des Pi'],
+    [$sich(['abbild' => ['uhr' => 'aus']]), 'Pi-Sicherung: Zeitschaltung aus'],
+    [$sich(['abbild' => ['fehlgeschlagen_alter' => 3600]]), 'Sicherung des Pi gescheitert'],          // das Programm kam nicht mehr dazu, etwas einzutragen
+    [$sich(['abbild' => ['fehlgeschlagen_alter' => 83900]]), 'Alles in Ordnung'],                     // gehört zum letzten Eintrag
+    [$sich(['abbild' => ['fehlgeschlagen_alter' => 90000]]), 'Alles in Ordnung'],                     // älter, danach lief es gut
+    [$sich(['kontakte' => ['alter' => 2 * 86400 + 3601]]), 'Kontakte seit 2 Tagen nicht gesichert'],
+    [$sich(['kontakte' => ['alter' => 2 * 86400]]), 'Alles in Ordnung'],                              // ein Lauf darf ausfallen
+    [$sich(['kontakte' => ['ergebnis' => 'fehler']]), 'Sicherung der Kontakte gescheitert'],
+    [$sich(['kontakte' => ['kopie' => 'fehler', 'fehlgeschlagen_alter' => 17990]]), 'Kopie der Kontakte gescheitert'],  // dafür scheitert auch der Dienst
+    [$sich(['kontakte' => ['fehlgeschlagen_alter' => 600]]), 'Sicherung der Kontakte gescheitert'],    // abgestürzt, bevor die Statusdatei neu war
+    [$sich(['kontakte' => ['kopie' => 'uebersprungen']]), 'Alles in Ordnung'],                        // wird nachgeholt
+    [$sich(['kontakte' => ['uhr' => 'aus']]), 'Kontakte-Sicherung: Zeitschaltung aus'],
+    [$sich(['kontakte' => ['aktiv' => true, 'ergebnis' => 'fehler']]), 'Alles in Ordnung'],          // der nächste Versuch läuft gerade
+    [$sich(['kontakte' => ['ergebnis' => 'keins', 'alter' => null]]), 'Noch keine Sicherung der Kontakte'],
+    [$sich(['platte' => 'fehlt']), 'Platte für Sicherungen fehlt'],
+    [$sich(['platte' => 'steckt']), 'Platte für Sicherungen nicht eingehängt'],
+    [$sich(['platte' => 'fehlt']) + ['laeuft' => 120], 'Alles in Ordnung'],                         // gleich nach dem Start hängt sie noch nicht
+    [['aussetzer_platte' => 3], 'Alles in Ordnung'],                                                  // beim Sichern zu erwarten
+    [['aussetzer_platte' => 3, 'fehler_platte' => 1], 'USB-Platte meldet Fehler'],
+    [$sich(['platte' => 'fehlt', 'abbild' => ['ergebnis' => 'fehler', 'grund' => 'platte', 'lauf_alter' => 300]]), 'Platte für Sicherungen fehlt (+1)'],
+]);
 foreach ($faelle as $i => [$anders, $soll]) gleich($zeile($anders), $soll, "Fall $i " . json_encode($anders));
 gleich(zeile(deuten($mit(['sauber' => false, 'laeuft' => 7200]), strtotime('2026-12-20 01:00'))), 'Unerwarteter Neustart: gestern, 23:00 Uhr', 'Neustart gestern');
 
@@ -70,6 +107,15 @@ gleich(deuten(werte_saeubern(['format' => 1]), $jetzt), [], 'leere Meldung ist k
 gleich(werte_saeubern(['last' => '9', 'kerne' => [], 'sauber' => 'nein', 'netz' => '<b>', 'temperatur' => INF,
     'dienste' => ['heypi' => "<script>", 'fremd' => 'failed', 'cups' => 'active']]), ['dienste' => ['cups' => 'active']], 'Unsinn fällt weg');
 gleich(werte_saeubern(['dienste' => 'x']), ['dienste' => []], 'Dienste in falscher Form');
+gleich(werte_saeubern(['sicherungen' => 'x']), ['dienste' => []], 'Sicherungen in falscher Form');
+gleich(werte_saeubern(['sicherungen' => ['platte' => 'da']]), ['dienste' => []], 'eine Platte ohne Sicherung zählt nicht');
+gleich(werte_saeubern(['sicherungen' => ['abbild' => ['uhr' => 'vielleicht', 'aktiv' => 'ja', 'ergebnis' => '<b>', 'grund' => 'Pfad /home/x', 'gut_alter' => -5,
+    'lauf_alter' => '9', 'dauer' => 999999, 'abbilder' => 3, 'abstand' => 0, 'uhr_in' => 1.5, 'schritt' => 'Schritt 2 von 5: <script>', 'fremd' => 1],
+    'kontakte' => ['karten' => 1.5, 'kopie' => 'ja', 'alter' => PHP_INT_MAX], 'platte' => 'irgendwo', 'noch' => []]])['sicherungen'],
+    ['abbild' => ['uhr' => 'aus', 'aktiv' => false, 'ergebnis' => 'keins'], 'kontakte' => ['uhr' => 'aus', 'aktiv' => false, 'ergebnis' => 'keins', 'kopie' => 'keine']],
+    'Unsinn bei den Sicherungen fällt weg');
+$sortiert = function (array $a) use (&$sortiert): array { ksort($a); return array_map(function ($w) use ($sortiert) { return is_array($w) ? $sortiert($w) : $w; }, $a); };
+gleich($sortiert(werte_saeubern(['sicherungen' => $sg])['sicherungen']), $sortiert($sg), 'was der Melder schickt, kommt durch');
 
 // --- Stand und Verlauf -------------------------------------------------------------------------------------------
 gleich(status_jetzt(null, $jetzt)['text'], 'Noch keine Meldung vom Pi', 'vor der ersten Meldung');
@@ -153,6 +199,47 @@ gleich(array_filter(einblicke(aufnehmen(null, werte_saeubern(['format' => 1]), $
 gleich(dienste_liste($stand(['laeuft' => 120, 'dienste' => ['cups' => 'inactive', 'nginx' => 'failed']]))[3], ['name' => 'Druckserver', 'zustand' => 'startet', 'text' => 'startet'], 'gleich nach dem Start ist das kein Alarm');
 gleich(array_column(dienste_liste($stand(['laeuft' => 120, 'dienste' => ['nginx' => 'failed']])), 'zustand')[4], 'fehlt', 'ausgefallen gilt auch dann');
 
+// Sicherungen: wann zuletzt, wann als Nächstes, was gerade läuft.
+$karte_s = function (array $anders, array $sonst = []) use ($stand, $jetzt, $lesen, $sich): array { return $lesen(einblicke($stand($sich($anders) + $sonst), $jetzt)['sicherungen']); };
+gleich($karte_s([]), ['Pi-Abbild: gestern, 17:25 Uhr (Dauer 40 Min. · nächste am 25.12.)', 'Kontakte: 12:25 Uhr (870 Karten · auch auf der Platte)', 'USB-Platte: angeschlossen'], 'Sicherungen, alles gut');
+$e = einblicke($stand($sich(['abbild' => ['aktiv' => true, 'ergebnis' => 'laeuft', 'lauf_alter' => 1500, 'gut_alter' => null, 'abbilder' => 0,
+    'schritt' => 'Schritt 2 von 5: System kopieren: 8,1 GB von etwa 15,1 GB']])), $jetzt)['sicherungen'][0];
+gleich([$lesen([$e])[0], round($e['anteil'], 2)], ['Pi-Abbild: läuft seit 17:00 Uhr (Schritt 2 von 5: System kopieren, 8,1 von 15,1 GB)', 0.54], 'die erste Sicherung läuft, mit Balken');
+gleich($karte_s(['abbild' => ['aktiv' => true, 'ergebnis' => 'laeuft', 'lauf_alter' => 60, 'schritt' => 'Schritt 1 von 5: Abbilddatei anlegen (19,3 GB)']])[0],
+    'Pi-Abbild: läuft seit 17:24 Uhr (Schritt 1 von 5: Abbilddatei anlegen (19,3 GB))', 'ohne Fortschritt kein Balken');
+gleich($karte_s(['abbild' => ['ergebnis' => 'fehler', 'grund' => 'platte', 'lauf_alter' => 600, 'dauer' => 4, 'gut_alter' => 8 * 86400], 'platte' => 'fehlt']),
+    ['!Pi-Abbild: gescheitert (17:15 Uhr: Platte nicht da, voll oder schreibgeschützt · letzte gute 11.12.2026, 17:25 Uhr · Näheres: pi-abbild stand)',
+        'Kontakte: 12:25 Uhr (870 Karten · auch auf der Platte)', '!USB-Platte: nicht angeschlossen'], 'gescheitert, die Platte fehlt');
+gleich($karte_s(['abbild' => ['ergebnis' => 'laeuft', 'lauf_alter' => 900]])[0],
+    '!Pi-Abbild: abgebrochen (begonnen 17:10 Uhr, nicht fertig geworden · letzte gute gestern, 17:25 Uhr · Näheres: pi-abbild stand)', 'abgebrochen');
+gleich($karte_s(['abbild' => ['fehlgeschlagen_alter' => 3600]])[0],
+    '!Pi-Abbild: gescheitert (16:25 Uhr: Dienst gescheitert · letzte gute gestern, 17:25 Uhr · Näheres: pi-abbild stand)', 'nur systemd weiß davon');
+gleich($karte_s(['abbild' => ['ergebnis' => 'keins', 'gut_alter' => null, 'lauf_alter' => null, 'dauer' => null, 'abbilder' => 0]])[0], '!Pi-Abbild: noch keins (nächste morgen, 12:40 Uhr)', 'noch keins');
+gleich($karte_s(['abbild' => ['uhr' => 'aus']])[0], '!Pi-Abbild: gestern, 17:25 Uhr (Dauer 40 Min. · Zeitschaltung ist aus)', 'Zeitschaltung aus');
+gleich($karte_s(['abbild' => ['gut_alter' => 10 * 86400, 'lauf_alter' => 10 * 86400 - 2400]])[0], '!Pi-Abbild: 09.12.2026, 17:25 Uhr (Dauer 40 Min. · nächste morgen, 12:40 Uhr)', 'überfällig');
+gleich($karte_s(['abbild' => ['unruhig' => 3]])[0], 'Pi-Abbild: gestern, 17:25 Uhr (Dauer 40 Min. · ohne 3 Dateien, die sich ständig ändern · nächste am 25.12.)', 'unruhige Dateien');
+gleich($karte_s(['abbild' => ['ergebnis' => 'fehler', 'grund' => 'karte', 'lauf_alter' => 3600, 'dauer' => 9, 'gut_alter' => 86400 * 3]])[0],
+    '!Pi-Abbild: gescheitert (16:25 Uhr: SD-Karte meldet Fehler · letzte gute 16.12.2026, 17:25 Uhr · Näheres: pi-abbild stand)', 'die letzte gute Sicherung bleibt sichtbar');
+gleich(array_slice($karte_s(['kontakte' => ['kopie' => 'uebersprungen']]), 1, 1), ['Kontakte: 12:25 Uhr (870 Karten · nur auf der SD-Karte, Platte war nicht eingehängt)'], 'Kopie übersprungen');
+gleich(array_slice($karte_s(['kontakte' => ['kopie' => 'fehler']]), 1, 1), ['!Kontakte: 12:25 Uhr (870 Karten · Kopie auf die Platte gescheitert)'], 'Kopie gescheitert');
+gleich(array_slice($karte_s(['kontakte' => ['ergebnis' => 'fehler', 'karten' => null]]), 1, 1), ['!Kontakte: gescheitert (12:25 Uhr · Näheres: kontakte-sicherung --status)'], 'Kontakte gescheitert');
+gleich(array_slice($karte_s(['kontakte' => ['alter' => 3 * 86400 + 60]]), 1, 1), ['!Kontakte: 16.12.2026, 17:24 Uhr (870 Karten · auch auf der Platte)'], 'Kontakte überfällig');
+gleich(array_slice($karte_s(['kontakte' => ['uhr' => 'aus']]), 1, 1), ['!Kontakte: 12:25 Uhr (870 Karten · auch auf der Platte · Zeitschaltung ist aus)'], 'Kontakte ohne Zeitschaltung');
+gleich(array_slice($karte_s(['kontakte' => ['aktiv' => true]]), 1, 1), ['Kontakte: läuft gerade'], 'Kontakte laufen gerade');
+gleich($karte_s(['platte' => 'fehlt'], ['laeuft' => 120])[2], 'USB-Platte: nicht angeschlossen', 'gleich nach dem Start: nicht markiert, wie die Zeile');
+gleich([$lesen(einblicke($stand(['aussetzer_platte' => 3]), $jetzt)['stabilitaet'])[3], $lesen(einblicke($stand(['aussetzer_platte' => 1, 'fehler_platte' => 2]), $jetzt)['stabilitaet'])[3]],
+    ['USB-Platte: keine Fehler (in 24 Stunden, 3 Aussetzer beim Sichern)', '!USB-Platte: Fehler (in 24 Stunden, 1 Aussetzer beim Sichern)'], 'Aussetzer beim Sichern');
+gleich(einblicke($stand(), $jetzt)['sicherungen'], [], 'ohne Sicherungen kein Abschnitt');
+gleich(strpos(einblicke_html($stand(), $jetzt), 'Sicherungen'), false, 'ohne Sicherungen keine Karte');
+gleich(strpos(einblicke_html($stand($sich([])), $jetzt), '<h2>Sicherungen</h2>') !== false, true, 'mit Sicherungen eine Karte');
+
+// Wann die nächste kommt: Die Zeitschaltung sieht täglich nach, fällig ist sie nach dem Abstand in Kalendertagen.
+$naechste = function (array $anders) use ($sg, $jetzt): string { return naechstes_abbild(array_replace($sg['abbild'], $anders), $jetzt, $jetzt); };
+gleich([$naechste([]), $naechste(['gut_alter' => 7 * 86400 - 1, 'uhr_in' => 3600]), $naechste(['gut_alter' => 7 * 86400 - 1, 'uhr_in' => 20 * 3600]),
+    $naechste(['gut_alter' => 6 * 86400, 'uhr_in' => 20 * 3600]), $naechste(['uhr_in' => null, 'gut_alter' => 20 * 86400]), $naechste(['uhr' => 'aus'])],
+    ['nächste am 25.12.', 'nächste heute, 18:25 Uhr', 'nächste morgen, 13:25 Uhr', 'nächste morgen, 13:25 Uhr', '', 'Zeitschaltung ist aus'], 'nächste Sicherung');
+gleich([demnaechst($jetzt + 60, $jetzt), demnaechst($jetzt + 86400, $jetzt), demnaechst($jetzt + 2 * 86400, $jetzt)], ['heute, 17:26 Uhr', 'morgen, 17:25 Uhr', '21.12., 17:25 Uhr'], 'Zeiten, die kommen');
+
 // Zeile und Einblicke widersprechen sich nie: Ist die Zeile orange, ist unten etwas markiert, sonst nichts.
 foreach ($faelle as $i => [$anders]) {
     $w = $mit($anders);
@@ -194,7 +281,7 @@ $laufen = function (?array $s, int $ab, int $bis, array $anders = []) use ($mit,
 $uhren = function (array $wege): array { return array_map(function ($w) { return date('H:i:s', $w[0]) . ' ' . $w[1]; }, $wege); };
 
 $s = $laufen(null, 0, 2);
-gleich($s['tag'], ['seit' => $jetzt, 'temperatur' => [intdiv($jetzt, 600) => 52.1], 'wege' => [[$jetzt, 'kabel']], 'stoerungen' => []], 'die erste Meldung');
+gleich($s['tag'], ['seit' => $jetzt, 'temperatur' => [intdiv($jetzt, 600) => 52.1], 'wege' => [[$jetzt, 'kabel']], 'stoerungen' => [], 'sicherungen' => []], 'die erste Meldung');
 $s = $laufen($s, 2, 10, ['temperatur' => 55.4]);
 $s = $laufen($s, 10, 12, ['temperatur' => 50]);
 gleich($s['tag']['temperatur'], [intdiv($jetzt, 600) => 55.4, intdiv($jetzt, 600) + 1 => 55.4], 'je 10 Minuten zählt die höchste Temperatur');
@@ -293,6 +380,53 @@ gleich($karte($laufen($laufen(null, 0, 60), 60, 64, ['netz' => 'fehlt', 'laeuft'
 gleich($karte($laufen($laufen(null, 0, 60), 60, 120, ['netz' => 'heim']), $jetzt + 7200)[1], 'immer über Kabel oder über WLAN seit 17:25 Uhr', 'beide Normalfälle');
 gleich([substr_count(tag_html($u, (int) $u['empfangen']), 'Grenze'), substr_count(tag_html($laufen(null, 0, 60, ['temperatur' => 79.5]), $jetzt + 3500), 'Grenze 80 °C')], [0, 1], 'die Grenze steht nur da, wenn sie nahe ist');
 gleich($karte($u, (int) $u['empfangen'] + 30 * 3600), ['immer ohne Meldung keine Störung', 'keine Meldung'], 'länger als einen Tag weg: keine Kurve mehr');
+
+// Sicherungen im Tagesverlauf: Beginn und Ende auf die Sekunde, aus dem Zustand des Programms.
+$beginn = $jetzt + 370;              // 17:31:10
+$ende = $jetzt + 37 * 60 + 40;       // 18:02:40
+$je = function (int $m) use ($jetzt, $beginn, $ende): array {
+    $t = $jetzt + $m * 60;
+    if ($t < $beginn) {
+        $a = ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'keins', 'abbilder' => 0];
+    } elseif ($t < $ende) {
+        $a = ['uhr' => 'an', 'aktiv' => true, 'ergebnis' => 'laeuft', 'abbilder' => 0, 'lauf_alter' => $t - $beginn];
+    } else {
+        $a = ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'ok', 'abbilder' => 1, 'gut_alter' => $t - $beginn, 'lauf_alter' => $t - $ende, 'dauer' => $ende - $beginn];
+    }
+    return ['sicherungen' => ['abbild' => $a]];
+};
+$s = $laufen(null, 0, 20, ['je' => $je]);
+gleich($s['tag']['sicherungen'], [[$beginn, null, 'laeuft']], 'eine Sicherung beginnt');
+gleich($karte($s, $jetzt + 19 * 60), ['52 °C seit 17:25 Uhr', 'immer über Kabel seit 17:25 Uhr', 'läuft seit 17:31 Uhr', ''], 'sie läuft');
+$s = $laufen($s, 20, 60, ['je' => $je]);
+gleich($s['tag']['sicherungen'], [[$beginn, $ende, 'ok']], 'und endet, auf die Sekunde');
+$nun = $jetzt + 59 * 60;
+gleich($karte($s, $nun), ['52 °C seit 17:25 Uhr', 'immer über Kabel seit 17:25 Uhr', 'Pi-Abbild 17:31–18:02 Uhr', ''], 'die Spur unter dem Band');
+$x = simplexml_load_string(tag_html($s, $nun));
+$ablesen_s = function (string $uhr) use ($x): string {
+    foreach (json_decode((string) $x->script, true) as $f) if ($f[0][1] === $uhr . ' Uhr') return implode(' ', $f[2]);
+    return '';
+};
+gleich([$ablesen_s('17:20'), $ablesen_s('17:30'), $ablesen_s('18:00'), $ablesen_s('18:10')], ['keine 17:20 Uhr', 'Pi-Abbild 17:31–18:02 Uhr', 'Pi-Abbild 17:31–18:02 Uhr', 'keine 18:10 Uhr'], 'Ablesen der Spur');
+gleich([count($x->xpath('//span[@class="lauf ok"]')), count($x->xpath('//div[@class="bild spur"]/span[@class="zeiger"]'))], [1, 1], 'ein Lauf, ein Zeiger');
+gleich(strpos(tag_html($s, $nun + 25 * 3600), 'Sicherung'), false, 'nach einem Tag keine Spur mehr');
+// Strom weg mitten im Lauf: Die Statusseite hört nichts mehr; danach steht im Zustand weiter „laeuft“, aber nichts läuft.
+$s = $laufen(null, 0, 10, ['je' => $je]);
+$s = $laufen($s, 30, 34, ['sicherungen' => ['abbild' => ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'laeuft', 'abbilder' => 0, 'lauf_alter' => 30 * 60 - 370]], 'laeuft' => 60]);
+gleich($s['tag']['sicherungen'], [[$beginn, $jetzt + 8 * 60, 'abgebrochen']], 'abgebrochen: bis zur letzten Meldung, die ihn sah');
+gleich([$s['text'], $karte($s, $jetzt + 33 * 60)[2]], ['Sicherung des Pi abgebrochen', 'abgebrochen 17:31–17:33 Uhr'], 'und so steht es da');
+// Gescheitert nach Sekunden (Platte fehlt): ein kurzer Strich in Orange.
+$s = $laufen(null, 0, 4, ['je' => function (int $m): array {
+    return ['sicherungen' => ['abbild' => ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'fehler', 'grund' => 'platte', 'abbilder' => 0, 'lauf_alter' => 30 + $m * 60, 'dauer' => 4]]];
+}]);
+gleich([$s['tag']['sicherungen'], substr_count(tag_html($s, $jetzt + 240), 'class="lauf fehler"')], [[[$jetzt - 34, $jetzt - 30, 'fehler']], 1], 'gescheitert');
+gleich($karte($laufen(null, 0, 4, $sich(['abbild' => ['gut_alter' => 3 * 86400, 'lauf_alter' => 3 * 86400 - 2400]])), $jetzt + 240),
+    ['52 °C seit 17:25 Uhr', 'immer über Kabel seit 17:25 Uhr', ''], 'eine Sicherung von vorgestern braucht keine Spur');
+
+$minute = 1797796080;
+gleich([zeitraum($minute, $minute + 3), zeitraum($minute, $minute + 60), zeitraum($minute, null)],
+    [date('H:i', $minute) . ' Uhr', date('H:i', $minute) . '–' . date('H:i', $minute + 60) . ' Uhr', 'seit ' . date('H:i', $minute) . ' Uhr'],
+    'was nicht einmal eine Minute dauerte, hat eine Uhrzeit');
 
 // --- Speichern ---------------------------------------------------------------------------------------------------
 gleich(stand_lesen(), null, 'noch nichts gespeichert');

@@ -1,7 +1,7 @@
 #!/bin/bash
-# statusmonitor-einrichten.sh, Fassung 1.3 (20.12.2026): der Statusmonitor für den 1337-Pi
+# statusmonitor-einrichten.sh, Fassung 1.4 (20.12.2026): der Statusmonitor für den 1337-Pi
 #   Statusseite bei lima-city (Ordner /status): eine Zeile in Grün, Orange oder Rot, dazu RSS; über HeyPi auch die Werte dahinter
-#   Melder am Pi (Benutzerdienst statusmelder): schickt ihr alle 2 Minuten Auslastung, Internet und Stabilität
+#   Melder am Pi (Benutzerdienst statusmelder): schickt ihr alle 2 Minuten Auslastung, Internet, Stabilität und Sicherungen
 # Aufruf ohne sudo:
 #   bash ~/Claude/statusmonitor-einrichten.sh           einrichten oder erneuern (ein zweiter Lauf schadet nicht)
 #   bash ~/Claude/statusmonitor-einrichten.sh stand     was der Pi meldet und was die Seite zeigt
@@ -53,7 +53,7 @@ auspacken() {
   cp -r "$hier/web" "$hier/pi" "$T/"
 }
 
-sag "== Statusmonitor einrichten (Skript 1.3), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
+sag "== Statusmonitor einrichten (Skript 1.4), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
 for p in python3 rsync ssh ssh-keygen curl systemctl journalctl; do command -v $p >/dev/null || aus "$p fehlt"; done
 auspacken && [ -f "$T/web/kern.php" ] && [ -f "$T/web/einblicke.js" ] && [ -f "$T/web/daten/.htaccess" ] && python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$T/pi/statusmelder" || aus "Das Skript ist beschädigt"
 FASSUNG="$(sed -n "s/^const FASSUNG = '\(.*\)';/\1/p" "$T/web/kern.php")"
@@ -117,6 +117,12 @@ systemctl --user daemon-reload && systemctl --user enable --now statusmelder 2>/
 laeuft() { [ "$(systemctl --user is-active statusmelder)" = active ] && [ "${XDG_RUNTIME_DIR:-/tmp}/statusmelder/stand.json" -nt "$T/fehler" ]; }
 warten 60 laeuft || aus "Der Dienst meldet nicht: $(journalctl --user -u statusmelder -n 2 --no-pager -o cat 2>/dev/null | tail -1)"
 gut "Dienst läuft und startet mit dem Pi"
+# Die Sicherungen liest der Melder nur (Zustandsdateien und systemd); ist eine eingerichtet, muss er sie sehen.
+if [ -x /usr/local/bin/pi-abbild ] || [ -s /var/log/kontakte-sicherung.status ]; then
+  SICH="$("$P" stand | sed -n 's/^  Sicherungen  //p')"
+  [ -n "$SICH" ] || aus "Der Melder sieht die Sicherungen nicht"
+  gut "Sicherungen: $SICH"
+fi
 "$P" stand | tail -n +2 | tee -a "$B"
 sag "Die Seite zeigt jetzt: $(seite "$WEB?json" | feld text)"
 sag "Ergebnis: ALLES BESTANDEN"
