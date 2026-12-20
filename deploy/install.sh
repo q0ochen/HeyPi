@@ -305,6 +305,10 @@ install_release() {
     for item in server web deploy VERSION LICENSE README.md THIRD-PARTY-LICENSES.txt; do
       [[ -e $RELEASE_DIR/$item ]] && cp -a "$RELEASE_DIR/$item" "$target.neu/"
     done
+    # Die TV-App legt „heypi update“ dazu (nicht im Archiv): HeyPi bietet sie unter /heypi.apk zum Nachinstallieren an.
+    if [[ -f $RELEASE_DIR/tv/heypi-konsole.apk ]]; then
+      install -D -m 0644 "$RELEASE_DIR/tv/heypi-konsole.apk" "$target.neu/tv/heypi-konsole.apk"
+    fi
     chown -R root:root "$target.neu"
     chmod -R u+rwX,go+rX,go-w "$target.neu"
     chmod 0755 "$target.neu/deploy/heypi" "$target.neu/deploy/install.sh"

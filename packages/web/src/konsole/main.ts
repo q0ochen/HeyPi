@@ -1,8 +1,9 @@
-// Konsole am Fernseher (/konsole): die Text-Ansicht des Monitors als Seite, bedient mit der Fernbedienung des Chromecast.
+// Konsole am Fernseher (/konsole): die Text-Ansicht des Monitors als Seite, bedient mit der Fernbedienung.
 // ←/→ Woche · ↑/↓ scrollen · OK kurz: neu laden · OK lang: Kalender aus der Einstellung aus- und einblenden ·
-// Zurück: Woche ↔ Liste, dabei zu heute. Fragt HeyPi wie die Text-Ansicht: Status alle 15 s, Kalender alle 5 min.
-import { clockTime, musicLine, renderWeek, type CalendarResponse, type Day } from "@heypi/core";
-import { ApiError, createApi, UnauthorizedError, type ConsoleSettings, type HeyPiApi, type StatusResponse } from "../api";
+// Zurück: Woche ↔ Liste, dabei zu heute. Unten steht das Wetter am Ort des Fernsehers (der Pi erkennt ihn am Netz),
+// in beiden Wohnungen dieselbe Art Zeile. Fragt HeyPi: Kalender alle 5 min, Wetter alle 10 min, Fassung jede Minute.
+import { clockTime, renderWeek, weatherLines, type CalendarResponse, type Day, type WeatherResponse } from "@heypi/core";
+import { ApiError, createApi, UnauthorizedError, type ConsoleSettings, type HeyPiApi } from "../api";
 import { calendarKeys, hiddenIndices, loadHidden, saveHidden, visibleEntries } from "../monitor/legend";
 import { browserStore, screenToken, type KeyValueStore } from "../settings";
 import { lineNodes, metrics } from "./draw";
@@ -21,8 +22,13 @@ import {
 } from "./state";
 import "./konsole.css";
 
-const STATUS_EVERY = 15_000;
+/** Nur die Fassung (nach einem Update neu laden) und ob HeyPi lebt – ohne Musik, das schont Music Assistant. */
+const HEALTH_EVERY = 60_000;
 const CALENDAR_EVERY = 5 * 60_000;
+/** Der Pi holt das Wetter höchstens alle 30 Minuten neu; öfter zu fragen, bringt nichts. */
+const WEATHER_EVERY = 10 * 60_000;
+/** Meldet der Pi einen Fehler (Bright Sky weg, kein Ort eingetragen), bald wieder fragen: Er versucht es nach 2 Minuten. */
+const WEATHER_RETRY = 2 * 60_000;
 const RETRY_AFTER = 30_000;
 const IDLE_AFTER = 10 * 60_000;
 const MESSAGE_FOR = 8_000;
@@ -36,20 +42,21 @@ type Timer = ReturnType<typeof setTimeout>;
 
 class Konsole {
   private state: ConsoleState;
-  private status: StatusResponse | null = null;
-  private statusProblem: string | null = null;
+  private healthProblem: string | null = null;
+  private weather: WeatherResponse | null = null;
+  private weatherProblem: string | null = null;
   private readonly calendars = new Map<Day, CalendarResponse>();
   private settings: ConsoleSettings | null = null;
   private hidden = loadHidden();
   private zone = "Europe/Berlin";
-  /** Bleibt stehen (falscher Schlüssel); sonst zeigt die Zeile unten die Musik oder kurz eine Meldung. */
+  /** Bleibt stehen (falscher Schlüssel); sonst zeigt die Zeile unten das Wetter oder kurz eine Meldung. */
   private problem: string | null;
   private message: string | null = null;
   private shown = 0;
   private lastText = "";
   private advance = 0.602;
   private firstVersion: string | null = null;
-  private readonly timers: Partial<Record<"status" | "calendar" | "idle" | "clock" | "message", Timer>> = {};
+  private readonly timers: Partial<Record<"health" | "calendar" | "weather" | "idle" | "clock" | "message", Timer>> = {};
   private readonly ok = new OkPress(
     () => this.refresh(),
     () => this.toggle(),
@@ -78,8 +85,9 @@ class Konsole {
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) return;
       // Der Fernseher war aus oder die App im Hintergrund: gleich nachsehen, was sich getan hat.
-      this.loadStatusSoon(0);
+      this.loadHealthSoon(0);
       this.loadCalendarSoon(0);
+      this.loadWeatherSoon(0);
       this.draw();
     });
     this.tick();
@@ -94,8 +102,9 @@ class Konsole {
         document.body.dataset.fertig = "ja";
       });
     this.measure();
-    this.loadStatusSoon(0);
+    this.loadHealthSoon(0);
     this.loadCalendarSoon(0);
+    this.loadWeatherSoon(0);
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -120,12 +129,13 @@ class Konsole {
     this.draw();
   }
 
-  /** OK kurz: Kalender jetzt neu von Google (der Pi lädt höchstens alle 30 s neu) und den Status. */
+  /** OK kurz: Kalender jetzt neu von Google (der Pi lädt höchstens alle 30 s neu), dazu Wetter und Fassung. */
   private refresh(): void {
     if (this.api === null) return;
     this.show("Lade den Kalender neu …");
-    this.loadStatusSoon(0);
+    this.loadHealthSoon(0);
     this.loadCalendarSoon(0, true);
+    this.loadWeatherSoon(0);
   }
 
   /** OK lang: die Kalender aus der Einstellung des Pi aus- oder wieder einblenden (gemerkt im Browser des Fernsehers). */
@@ -166,30 +176,50 @@ class Konsole {
   // ---------------------------------------------------------------------------------------------------------------
   // Daten
 
-  private loadStatusSoon(ms: number): void {
-    clearTimeout(this.timers.status);
+  private loadHealthSoon(ms: number): void {
+    clearTimeout(this.timers.health);
     if (this.api === null || this.problem !== null) return;
-    this.timers.status = setTimeout(() => void this.loadStatus(), ms);
+    this.timers.health = setTimeout(() => void this.loadHealth(), ms);
   }
 
-  private async loadStatus(): Promise<void> {
+  private async loadHealth(): Promise<void> {
     if (this.api === null) return;
     try {
-      const next = await this.api.status({ volume: false });
+      const next = await this.api.health();
       // Nach einem Update auf dem Pi lädt sich die Seite selbst neu (Schlüssel und Ansicht sind gespeichert).
       if (this.firstVersion === null) this.firstVersion = next.version;
       else if (next.version !== this.firstVersion) {
         location.reload();
         return;
       }
-      this.status = next;
-      this.statusProblem = null;
+      this.healthProblem = null;
     } catch (error) {
-      if (this.stopOnWrongToken(error)) return;
-      this.statusProblem = error instanceof ApiError ? error.message : "HeyPi antwortet gerade nicht.";
+      this.healthProblem = error instanceof ApiError && error.status !== 0 ? error.message : "HeyPi ist gerade nicht erreichbar.";
     }
     this.draw();
-    this.loadStatusSoon(STATUS_EVERY);
+    this.loadHealthSoon(HEALTH_EVERY);
+  }
+
+  private loadWeatherSoon(ms: number): void {
+    clearTimeout(this.timers.weather);
+    if (this.api === null || this.problem !== null) return;
+    this.timers.weather = setTimeout(() => void this.loadWeather(), ms);
+  }
+
+  private async loadWeather(): Promise<void> {
+    if (this.api === null) return;
+    let next = WEATHER_EVERY;
+    try {
+      this.weather = await this.api.weather();
+      this.weatherProblem = null;
+      if (this.weather.fehler !== undefined) next = WEATHER_RETRY;
+    } catch (error) {
+      if (this.stopOnWrongToken(error)) return;
+      next = RETRY_AFTER;
+      this.weatherProblem = error instanceof ApiError && error.status !== 0 ? error.message : "HeyPi ist gerade nicht erreichbar.";
+    }
+    this.draw();
+    this.loadWeatherSoon(next);
   }
 
   private loadCalendarSoon(ms: number, fresh = false): void {
@@ -228,8 +258,9 @@ class Konsole {
   private stopOnWrongToken(error: unknown): boolean {
     if (!(error instanceof UnauthorizedError)) return false;
     this.problem = WRONG_TOKEN;
-    clearTimeout(this.timers.status);
+    clearTimeout(this.timers.health);
     clearTimeout(this.timers.calendar);
+    clearTimeout(this.timers.weather);
     this.draw();
     return true;
   }
@@ -285,7 +316,7 @@ class Konsole {
     const rendered = renderWeek({
       monday,
       calendar: response === null ? null : { ...response, termine: visibleEntries(response.termine, hidden) },
-      music: this.problem ?? this.message ?? this.statusProblem ?? musicLine(this.status),
+      music: this.problem ?? this.message ?? this.healthProblem ?? weatherLines(this.weather, this.weatherProblem),
       note: null,
       prompt: null,
       nowMs,

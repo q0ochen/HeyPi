@@ -48,3 +48,5 @@ export {
 export type { ColorMode, RenderedView, StatusLike, TextView } from "./textview/render";
 export { parseAnsi } from "./textview/ansi";
 export type { AnsiSegment } from "./textview/ansi";
+export { degrees, isWeatherIcon, WET_ICONS, weatherLines, weatherWord } from "./weather";
+export type { WeatherDay, WeatherIcon, WeatherResponse } from "./weather";

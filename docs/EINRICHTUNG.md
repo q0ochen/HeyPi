@@ -134,6 +134,14 @@ Am Pi auch über Startmenü → Zubehör → **HeyPi-Monitor (Text)**; F11 schal
 
 Dieselbe Woche groß auf dem Fernseher, bedient mit der Fernbedienung des Chromecast mit Google TV oder eines Fire TV Sticks: eine kleine App zeigt die Seite `/konsole` des Pi im Vollbild. Einrichten (einmal per adb vom Pi aus) und Tasten: [FERNSEHER.md](FERNSEHER.md). Auf dem Pi braucht es dafür nur `sudo heypi konsole` (Link und `adb`-Befehl) und, wenn langes OK einen Kalender ausblenden soll, `sudo heypi konsole ausblenden 'Name'`.
 
+Unten in der Konsole steht ab 0.2.14 das Wetter am Ort des Fernsehers: jetzt, Warnungen des Deutschen Wetterdienstes, heute und morgen. Welcher Ort gilt, erkennt HeyPi am Netz, aus dem der Fernseher fragt. Die Orte trägt einmal ein (Name, Netz der Wohnung, Breite und Länge der Ortsmitte):
+
+```sh
+sudo heypi wetter 'Sonneberg 192.168.137.0/24 50.35 11.17; Bamberg 192.168.178.0/24 49.89 10.89'
+```
+
+Der Befehl prüft die Schreibweise, startet HeyPi neu und zeigt das Wetter je Ort. Die Daten kommen kostenlos und ohne Konto vom DWD über Bright Sky; HeyPi fragt je Ort höchstens alle 30 Minuten.
+
 ## 9. Lautstärke (ab 0.2.0)
 
 „Lauter“, „leiser“ und „Lautstärke 30 Prozent“ regeln die Lautstärke des ganzen Pi – dieselbe, die der Lautsprecher-Regler auf dem Desktop zeigt. Music Assistant spielt immer mit 100 %; HeyPi stellt das beim Abspielen und Weiterspielen sicher. Dafür richtet `install.sh` den kleinen Helfer `heypi-lautstaerke` ein: Er läuft als `q0ochen` (nur der kommt an PipeWire) und kann nur die Lautstärke lesen und setzen. `sudo heypi status` zeigt sie; `sudo heypi lautstaerke 30` setzt sie direkt über den Helfer und sagt, wie lange das gedauert hat.
@@ -167,6 +175,7 @@ Unter der Lautstärke steht in der Web-App, wie es dem Pi geht: „Pi: Alles in 
 | `heypi-monitor text` | die Woche als Text im Terminal (auch per `ssh -t`); `--einmal` gibt sie nur aus |
 | `sudo heypi konsole` | Link und `adb`-Befehl für die Konsole am Fernseher ([FERNSEHER.md](FERNSEHER.md)) |
 | `sudo heypi konsole ausblenden ['Name; …'\|aus]` | welchen Kalender langes OK an der Konsole aus- und einblendet |
+| `sudo heypi wetter ['Ort Netz Breite Länge; …'\|aus]` | Orte für das Wetter unten in der Konsole zeigen oder setzen, mit dem Wetter je Ort |
 | `sudo heypi statusseite [ADRESSE\|aus]` | Statuszeile der Web-App: Statusseite zeigen, setzen oder abschalten |
 | `sudo heypi lautstaerke [N]` | Lautstärke des Pi zeigen oder auf N % setzen, mit Dauer |
 | `sudo systemctl restart heypi-lautstaerke` | Lautstärke-Helfer neu starten (macht auch `heypi neustart`) |
@@ -193,6 +202,7 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | `~/.local/share/applications/heypi-monitor.desktop` | Eintrag „HeyPi-Monitor“ im Startmenü (legt `heypi monitor an` an, nur mit Chromium) |
 | `~/.local/share/applications/heypi-monitor-text.desktop` | Eintrag „HeyPi-Monitor (Text)“ im Startmenü (öffnet das Terminal mit `heypi-monitor text`) |
 | `/opt/heypi/current/server/heypi-monitor-text.mjs` | die Text-Ansicht (Node, läuft als der Benutzer, der sie öffnet) |
+| `/opt/heypi/current/tv/heypi-konsole.apk` | die TV-App zum Nachinstallieren unter `https://hey.pi.e-ip.eu/heypi.apk` (legt `heypi update` dazu, wenn das Release sie hat) |
 | `~/.config/heypi-kiosk` | eigenes Chromium-Profil des Kiosks |
 
 ## Wenn es hakt

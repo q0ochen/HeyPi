@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Symbol der TV-App, ohne Kachel: Fire TV setzt selbst installierte Apps mit diesem Symbol in seine breite graue
+       Kachel. Das π der Web-App, weiß mit Rand in deren Indigo, damit es auf hellem und dunklem Grau steht. -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" transform="translate(256 256) scale(1.15) translate(-276 -264)">
+    <g stroke="#3730a3">
+      <path d="M104 176 H300" stroke-width="68"/>
+      <path d="M160 180 V352" stroke-width="68"/>
+      <path d="M246 180 V318 Q246 352 280 352" stroke-width="68"/>
+      <path d="M352 214 Q384 264 352 314" stroke-width="54"/>
+      <path d="M404 176 Q456 264 404 352" stroke-width="54"/>
+    </g>
+    <g stroke="#ffffff">
+      <path d="M104 176 H300" stroke-width="44"/>
+      <path d="M160 180 V352" stroke-width="44"/>
+      <path d="M246 180 V318 Q246 352 280 352" stroke-width="44"/>
+      <path d="M352 214 Q384 264 352 314" stroke-width="30" opacity="0.9"/>
+      <path d="M404 176 Q456 264 404 352" stroke-width="30" opacity="0.6"/>
+    </g>
+  </g>
+</svg>

@@ -12,8 +12,11 @@ export interface TextView {
   readonly monday: Day;
   /** null: noch nicht geladen. */
   readonly calendar: CalendarResponse | null;
-  /** Zeile über die Musik, z. B. „▶ Titel – Künstler“. */
-  readonly music: string;
+  /**
+   * Die Zeile unter dem Kalender: die Musik („▶ Titel – Künstler“) oder, an der Konsole, das Wetter.
+   * Mehrere Fassungen von ausführlich bis knapp: Es gilt die erste, die in die Zeile passt.
+   */
+  readonly music: string | readonly string[];
   /** Antwort oder Hinweis statt der Tastenhilfe. */
   readonly note: string | null;
   /** Musikwunsch, der gerade getippt wird; null: keiner. */
@@ -473,12 +476,18 @@ function legendLine(info: readonly CalendarInfo[], width: number, mode: ColorMod
   return line;
 }
 
-/** Die Zeile über die Musik; `corner` (z. B. „Stand 14:27“) blass am rechten Rand, wenn der Platz reicht. */
-function musicRow(music: string, corner: string | null | undefined, width: number, mode: ColorMode): string {
+/** Die erste Fassung, die in `width` Spalten passt; sonst die knappste (gekürzt). */
+function firstFitting(variants: string | readonly string[], width: number): string {
+  if (typeof variants === "string") return variants;
+  return variants.find((text) => textWidth(text) <= width) ?? variants.at(-1) ?? "";
+}
+
+/** Die Zeile über die Musik bzw. das Wetter; `corner` (z. B. „Stand 14:27“) blass am rechten Rand, wenn der Platz reicht. */
+function musicRow(music: string | readonly string[], corner: string | null | undefined, width: number, mode: ColorMode): string {
   const right = corner === null || corner === undefined ? "" : cleanText(corner);
   const room = width - textWidth(right) - 2;
-  if (right === "" || room < 8) return fit(music, width);
-  return `${fit(music, room)}  ${paint(right, { dim: true }, mode)}`;
+  if (right === "" || room < 8) return fit(firstFitting(music, width), width);
+  return `${fit(firstFitting(music, room), room)}  ${paint(right, { dim: true }, mode)}`;
 }
 
 /** Text links, Uhr rechts; reicht der Platz nicht, nur der Text. */

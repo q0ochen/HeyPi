@@ -11,6 +11,7 @@
 #   sudo heypi monitor an|aus    Monitor einrichten oder austragen – öffnen mit heypi-monitor (als Text: heypi-monitor text)
 #   sudo heypi konsole           Link und adb-Befehl für die Konsole am Fernseher (TV-App) zeigen
 #   sudo heypi konsole ausblenden ['Name; …'|aus]  Kalender, die langes OK an der Konsole aus- und einblendet
+#   sudo heypi wetter ['Ort Netz Breite Länge; …'|aus]  Orte für das Wetter unten in der Konsole zeigen oder setzen
 #   sudo heypi statusseite [ADRESSE|aus]  Statuszeile der Web-App: Adresse der Statusseite zeigen, setzen oder abschalten
 #   sudo heypi lautstaerke [N]   Lautstärke des Pi zeigen oder auf N % setzen (mit Dauer, zum Prüfen)
 #   sudo heypi ma-schluessel     HeyPi bei Music Assistant anmelden (fragt Benutzername und Passwort)
@@ -247,6 +248,9 @@ console_link_lines() {
   printf 'Konsole am Fernseher (TV-App, eigener Monitor-Schlüssel):\n  %s\n' "$link"
   printf 'Einmal per adb an den Fernseher geben (Chromecast oder Fire TV, Anleitung: docs/FERNSEHER.md):\n'
   printf "  adb shell am start -n %s -d '%s'\n" "$TV_APP" "$link"
+  if [[ -f $INSTALL_ROOT/current/tv/heypi-konsole.apk ]]; then
+    printf 'TV-App zum Nachinstallieren (z. B. mit der App „Downloader“ am Fernseher):\n  https://%s/heypi.apk\n' "$SERVER_NAME"
+  fi
 }
 
 # Welche Kalender langes OK ausblendet; mit Einstellung (Argument) auch, welche Namen auf keinen Kalender passen.
@@ -321,6 +325,101 @@ cmd_konsole() {
     "") console_link_lines ;;
     ausblenden) console_hide "${2-}" ;;
     *) fail "sudo heypi konsole [ausblenden ['Name; …'|aus]]" ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Wetter unten in der Konsole: welcher Ort gilt, erkennt HeyPi am Netz des Fernsehers. Die Orte stehen nur hier auf
+# dem Pi, nicht im Code (das Repo ist öffentlich).
+
+# Die Namen der Orte (alles vor Netz, Breite und Länge), einer je Zeile.
+weather_place_names() {
+  local part parts=() tokens=()
+  IFS=';' read -ra parts <<< "${1-}"
+  for part in "${parts[@]}"; do
+    read -ra tokens <<< "$part"
+    if ((${#tokens[@]} >= 4)); then printf '%s\n' "${tokens[*]:0:${#tokens[@]}-3}"; fi
+  done
+}
+
+# Eine Zeile je Ort aus der Antwort von /api/wetter.
+weather_summary() {
+  # shellcheck disable=SC2016 # JavaScript-Vorlagen, keine Shell-Variablen
+  node -e '
+    const name = process.argv[1];
+    let input = "";
+    process.stdin.on("data", (chunk) => (input += chunk)).on("end", () => {
+      let data;
+      try { data = JSON.parse(input); } catch { console.log(`  ✗ ${name}: HeyPi antwortet nicht wie erwartet`); return; }
+      const degrees = (value) => (typeof value === "number" ? `${Math.round(value)} °C` : "?");
+      if (data.jetzt === null && data.heute === null) { console.log(`  ✗ ${name}: ${data.fehler ?? "kein Wetter"}`); return; }
+      const parts = [`jetzt ${degrees(data.jetzt?.temperatur)}`];
+      if (data.heute) parts.push(`heute ${degrees(data.heute.min)} bis ${degrees(data.heute.max)}`);
+      if (data.morgen) parts.push(`morgen ${degrees(data.morgen.min)} bis ${degrees(data.morgen.max)}`);
+      if (data.warnungen.length > 0) parts.push(`Warnung: ${data.warnungen.join(", ")}`);
+      console.log(`  ${data.fehler ? "·" : "✓"} ${name}: ${parts.join(" · ")}${data.fehler ? ` (${data.fehler})` : ""}`);
+    });
+  ' "$1"
+}
+
+weather_now() {
+  local token name body
+  wait_for_heypi || fail "HeyPi antwortet nicht – sudo heypi protokoll"
+  token="$(env_get HEYPI_TOKEN)"
+  while IFS= read -r name; do
+    [[ -n $name ]] || continue
+    body="$(curl -fsS --max-time 40 -G --data-urlencode "ort=$name" -H "Authorization: Bearer $token" "http://127.0.0.1:$(port)/api/wetter" 2> /dev/null || true)"
+    weather_summary "$name" <<< "$body"
+  done < <(weather_place_names "$(env_get HEYPI_ORTE)")
+}
+
+# Wie wait_for_heypi, gibt aber gleich auf, wenn HeyPi wegen falscher Einstellungen aufgehört hat (Code 78, kein
+# Neustart) – sonst wartete ein Tippfehler 30 Sekunden.
+heypi_comes_up() {
+  for ((i = 0; i < 30; i++)); do
+    curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$(port)/api/gesund" 2> /dev/null && return 0
+    systemctl is-failed --quiet heypi.service && return 1
+    sleep 1
+  done
+  return 1
+}
+
+cmd_wetter() {
+  need_root wetter
+  local value=${1-} old reason
+  case "$value" in
+    "")
+      value="$(env_get HEYPI_ORTE)"
+      if [[ -z $value ]]; then
+        printf 'Noch kein Ort eingetragen – unten in der Konsole steht dann nur ein Hinweis.\n'
+      else
+        printf 'Orte: %s\n' "$value"
+        weather_now
+      fi
+      printf '\nSetzen (Name, Netz der Wohnung, Breite und Länge der Ortsmitte; mehrere Orte durch ; getrennt):\n'
+      printf "  sudo heypi wetter 'Sonneberg 192.168.137.0/24 50.35 11.17; Bamberg 192.168.178.0/24 49.89 10.89'\n"
+      printf 'Kein Wetter:  sudo heypi wetter aus\n'
+      ;;
+    aus)
+      env_set HEYPI_ORTE ""
+      systemctl restart heypi.service
+      ok "Kein Wetter mehr in der Konsole"
+      ;;
+    *)
+      [[ $value != *$'\n'* ]] || fail "Bitte alles in einer Zeile, mehrere Orte durch ; getrennt"
+      old="$(env_get HEYPI_ORTE)"
+      env_set HEYPI_ORTE "$value"
+      systemctl restart heypi.service
+      # Die Schreibweise prüft HeyPi selbst (eine Stelle für die Regeln); nimmt es sie nicht an, gilt die alte wieder.
+      if ! heypi_comes_up; then
+        reason="$(journalctl -u heypi.service -n 30 --no-pager -o cat 2> /dev/null | sed -n 's/^HeyPi startet nicht: //p' | tail -n 1)"
+        env_set HEYPI_ORTE "$old"
+        systemctl restart heypi.service
+        fail "Nicht übernommen – ${reason:-HeyPi startet damit nicht}${reason:+ }Die alte Einstellung gilt wieder."
+      fi
+      ok "Gespeichert – die Konsole zeigt es beim nächsten Laden (OK drücken oder höchstens 10 Minuten warten)"
+      weather_now
+      ;;
   esac
 }
 
@@ -988,7 +1087,22 @@ cmd_update() {
   (cd "$tmp" && sha256sum -c --quiet "heypi-$version.tar.gz.sha256") || fail "Prüfsumme stimmt nicht – nichts geändert"
   ok "Prüfsumme in Ordnung"
   tar -xzf "$tmp/heypi-$version.tar.gz" -C "$tmp"
+  tv_app_fetch "$base" "$version" "$tmp"
   bash "$tmp/heypi-$version/deploy/install.sh"
+}
+
+# Die TV-App baut GitHub getrennt vom Archiv; fehlt sie (oder stimmt ihre Prüfsumme nicht), läuft das Update trotzdem.
+# install.sh legt sie neben den Server, HeyPi bietet sie unter /heypi.apk an.
+tv_app_fetch() {
+  local base=$1 version=$2 tmp=$3 apk="heypi-konsole-$2.apk"
+  if curl -fsSL --proto '=https' --max-time 120 -o "$tmp/$apk" "$base/$apk" 2> /dev/null &&
+    curl -fsSL --proto '=https' --max-time 60 -o "$tmp/$apk.sha256" "$base/$apk.sha256" 2> /dev/null &&
+    (cd "$tmp" && sha256sum -c --quiet "$apk.sha256" > /dev/null 2>&1); then
+    install -D -m 0644 "$tmp/$apk" "$tmp/heypi-$version/tv/heypi-konsole.apk"
+    ok "TV-App $version geladen – zum Nachinstallieren unter https://$SERVER_NAME/heypi.apk"
+  else
+    info "TV-App $version nicht geladen (fehlt im Release oder Prüfsumme falsch) – HeyPi läuft trotzdem"
+  fi
 }
 
 cmd_ma_update() {
@@ -1048,6 +1162,7 @@ case "${1:-hilfe}" in
     shift
     cmd_konsole "$@"
     ;;
+  wetter) cmd_wetter "${2-}" ;;
   statusseite) cmd_statusseite "${2:-}" ;;
   lautstaerke) cmd_lautstaerke "${2:-}" ;;
   ma-schluessel) cmd_ma_schluessel ;;

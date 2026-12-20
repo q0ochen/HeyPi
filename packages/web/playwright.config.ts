@@ -55,6 +55,9 @@ export default defineConfig({
         HEYPI_NEUSTART_DATEI: E2E_REBOOT_FILE,
         // Langes OK an der Konsole blendet diesen Kalender aus und wieder ein.
         HEYPI_KONSOLE_AUSBLENDEN: "schule",
+        // Wetter in der Konsole: Die Tests rufen direkt von 127.0.0.1 an, das gilt hier als Sonneberg.
+        HEYPI_ORTE: "Sonneberg 127.0.0.0/8 50.35 11.17",
+        HEYPI_FAKE_WETTER: "1",
         HEYPI_STATUSSEITE: `http://127.0.0.1:${E2E_STATUS_PORT}/`,
       },
     },

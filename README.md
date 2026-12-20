@@ -2,7 +2,7 @@
 
 Sprachsteuerung für den Raspberry Pi: „Hey Pi, spiel Musik von Norah Jones“ – und die Lautsprecher am Pi spielen. Bedienung über einen Siri-Kurzbefehl oder eine Web-App mit großem Mikrofon-Knopf. Die Spracherkennung läuft auf dem iPhone bzw. im Browser; der Pi bekommt nur Text, versteht ihn mit festen deutschen Satzmustern und steuert [Music Assistant](https://www.music-assistant.io/). Keine Cloud, keine Kosten.
 
-Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche. Dieselbe Woche gibt es als sparsame **Text-Ansicht** fürs Terminal, auch per SSH (`heypi-monitor text`), und als **Konsole für den Fernseher** (`/konsole`): eine kleine App für den Chromecast mit Google TV oder einen Fire TV Stick zeigt sie im Vollbild, bedient mit der Fernbedienung – [docs/FERNSEHER.md](docs/FERNSEHER.md).
+Dazu eine **Monitor-Seite** für den Bildschirm am Pi: der Google-Kalender als Wochenansicht und darunter, was gerade läuft – mit Pause/Weiter, Nächstes und einem Feld für Musikwünsche. Dieselbe Woche gibt es als sparsame **Text-Ansicht** fürs Terminal, auch per SSH (`heypi-monitor text`), und als **Konsole für den Fernseher** (`/konsole`): eine kleine App für den Chromecast mit Google TV oder einen Fire TV Stick zeigt sie im Vollbild, bedient mit der Fernbedienung, darunter das Wetter am Ort des Fernsehers – [docs/FERNSEHER.md](docs/FERNSEHER.md).
 
 Im Kopf der Web-App steht in einer Zeile, **wie es dem Pi geht**: grün, orange oder rot. Sie kommt von einer eigenen kleinen Statusseite außerhalb des Heimnetzes (auch als RSS-Feed) und erscheint deshalb auch dann, wenn der Pi weg ist. Antippen zeigt dort die Werte dahinter, von der Temperatur bis zu den Diensten; Fremde sehen nur die Zeile – [status/README.md](status/README.md).
 
@@ -84,6 +84,17 @@ Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrsch
 
 Ganztägiges steht als Tag mit ausschließendem Ende (`"beginn": "2026-12-09", "ende": "2026-12-12"`). Der Monitor hat einen eigenen Schlüssel (`HEYPI_MONITOR_TOKEN`), der sich getrennt erneuern lässt; er darf Kalender und Status lesen und Befehle schicken. `GET /api/konsole` nennt der Konsole die Kalender, die langes OK aus- und einblendet (`{ "ausblenden": ["Work & Family"] }`).
 
+`GET /api/wetter` liefert das Wetter für den Ort, aus dessen Netz die Anfrage kommt (`HEYPI_ORTE`; `?ort=Bamberg` wählt einen Ort mit Namen). Temperaturen in °C, `nass` sagt, ab welcher Stunde es regnet oder schneit (heute ab jetzt, morgen tagsüber), Warnungen des DWD stehen als kurze Namen da:
+
+```json
+{ "ort": "Bamberg", "stand": "2026-12-20T11:45:13.272Z", "jetzt": { "temperatur": 4.9, "wetter": "cloudy" },
+  "heute": { "tag": "2026-12-20", "min": 0.6, "max": 6.3, "wetter": "cloudy", "nass": { "wetter": "rain", "ab": 16 } },
+  "morgen": { "tag": "2026-12-21", "min": 0.5, "max": 3.9, "wetter": "cloudy", "nass": null },
+  "warnungen": ["Frost"], "quelle": "Deutscher Wetterdienst (über Bright Sky)" }
+```
+
+`GET /heypi.apk` (ohne Schlüssel) liefert die TV-App, die `heypi update` neben den Server legt – zum Nachinstallieren am Fernseher.
+
 ## Einstellungen
 
 Der Server liest seine Einstellungen aus der Umgebung (auf dem Pi aus `/etc/heypi/heypi.env`):
@@ -105,6 +116,7 @@ Der Server liest seine Einstellungen aus der Umgebung (auf dem Pi aus `/etc/heyp
 | `HEYPI_ZEITZONE` | `Europe/Berlin` | Tagesgrenzen und Zeiten ohne Zone |
 | `HEYPI_STATUSSEITE` | – | Adresse der Statusseite (https), deren Zeile die Web-App zeigt (setzt `sudo heypi statusseite`); leer: keine Statuszeile |
 | `HEYPI_KONSOLE_AUSBLENDEN` | – | Kalender (Namen wie in Google Kalender, mehrere durch `;`), die langes OK an der Konsole aus- und einblendet (setzt `sudo heypi konsole ausblenden`) |
+| `HEYPI_ORTE` | – | Orte für das Wetter in der Konsole: `Name Netz Breite Länge`, mehrere durch `;`, etwa `Bamberg 192.168.178.0/24 49.89 10.89` (setzt `sudo heypi wetter`). Welcher Ort gilt, erkennt HeyPi am Netz des Fernsehers; leer: kein Wetter |
 
 ## Entwickeln
 
@@ -115,7 +127,7 @@ npm ci
 npm run check        # Typen, Lint, Tests, Bau, Rauchtest, Browsertests
 ```
 
-Server mit Musik- und Kalender-Attrappe und Web-App starten (Monitor unter `/monitor`):
+Server mit Attrappen für Musik, Kalender und Wetter und Web-App starten (Monitor unter `/monitor`, Konsole unter `/konsole`):
 
 ```sh
 cp packages/server/.env.example packages/server/.env
@@ -127,7 +139,7 @@ Wird auf GitHub ein Release veröffentlicht (Tag `v<Version>`), baut GitHub Acti
 
 ## Auf dem Pi einrichten
 
-Kurz: Release laden, Prüfsumme prüfen, `sudo bash heypi-<Version>/deploy/install.sh`. Das Skript richtet HeyPi, Music Assistant (Podman-Container), squeezelite und nginx ein und lässt sich gefahrlos wiederholen. Danach verwaltet der Befehl `heypi` alles (`status`, `schluessel`, `ma-schluessel`, `kalender`, `monitor an`, `konsole`, `update` …). Schritt für Schritt: [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md).
+Kurz: Release laden, Prüfsumme prüfen, `sudo bash heypi-<Version>/deploy/install.sh`. Das Skript richtet HeyPi, Music Assistant (Podman-Container), squeezelite und nginx ein und lässt sich gefahrlos wiederholen. Danach verwaltet der Befehl `heypi` alles (`status`, `schluessel`, `ma-schluessel`, `kalender`, `monitor an`, `konsole`, `wetter`, `update` …). Schritt für Schritt: [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md).
 
 ## Siri-Kurzbefehl
 
@@ -136,3 +148,5 @@ Anleitung: [docs/SIRI-KURZBEFEHL.md](docs/SIRI-KURZBEFEHL.md).
 ## Lizenz
 
 [CC0 1.0](LICENSE) – gemeinfrei. Teile der Sprachlogik und der Spracheingabe stammen aus [Drink With Me](https://github.com/q0ochen/DrinkWithMe) (ebenfalls CC0). Die Lizenzen der eingebündelten Pakete liegen jedem Release bei (`THIRD-PARTY-LICENSES.txt`); darunter [ical.js](https://github.com/kewisch/ical.js) unter der MPL-2.0, unverändert eingebündelt. Die Konsole liefert [DejaVu Sans Mono](https://dejavu-fonts.github.io/) mit, auf die nötigen Zeichen verkleinert (Lizenz in `packages/web/src/konsole/schrift/LICENSE-DejaVu.txt` und in der Schrift selbst).
+
+Wetterdaten: Datenbasis Deutscher Wetterdienst, abgerufen über [Bright Sky](https://brightsky.dev/) (kostenlos, ohne Konto). HeyPi fragt je Ort höchstens alle 30 Minuten.

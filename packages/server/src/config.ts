@@ -2,6 +2,7 @@ import { parseCalendarColors, type CalendarColors } from "./calendar/colors";
 import { resolve } from "node:path";
 import { isTimeZone } from "@heypi/core";
 import { isValidLocation } from "./calendar/load";
+import { parsePlaces, type Place } from "./weather/places";
 
 /** Einstellungen aus der Umgebung (auf dem Pi aus /etc/heypi/heypi.env). */
 export interface Config {
@@ -40,6 +41,10 @@ export interface Config {
   readonly consoleHide: readonly string[];
   /** HEYPI_STATUSSEITE: Adresse der Statusseite (Ordner status/) mit Schrägstrich am Ende; `null`: keine Statuszeile. */
   readonly statusPage: string | null;
+  /** HEYPI_ORTE: Orte für das Wetter in der Konsole, erkannt am Netz des Aufrufers; leer: kein Wetter. */
+  readonly places: readonly Place[];
+  /** Wetter-Attrappe statt Bright Sky (Entwicklung, Tests). */
+  readonly fakeWeather: boolean;
 }
 
 export class ConfigError extends Error {
@@ -91,6 +96,14 @@ function statusPage(value: string | undefined): string | null {
     throw new ConfigError(`HEYPI_STATUSSEITE ist keine https-Adresse: ${address}`);
   }
   return url.href.endsWith("/") ? url.href : `${url.href}/`;
+}
+
+function places(value: string | undefined): Place[] {
+  try {
+    return parsePlaces(value);
+  } catch (error) {
+    throw new ConfigError(`HEYPI_ORTE: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** Die Adressen sind Geheimnisse: Fehlermeldungen nennen nur ihre Nummer. */
@@ -169,5 +182,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
     rebootFile,
     consoleHide: consoleHide(env.HEYPI_KONSOLE_AUSBLENDEN),
     statusPage: statusPage(env.HEYPI_STATUSSEITE),
+    places: places(env.HEYPI_ORTE),
+    fakeWeather: flag(env.HEYPI_FAKE_WETTER),
   };
 }

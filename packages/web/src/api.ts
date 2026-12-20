@@ -1,4 +1,4 @@
-import type { CalendarResponse, Day } from "@heypi/core";
+import type { CalendarResponse, Day, WeatherResponse } from "@heypi/core";
 
 /** Antwort von `POST /api/befehl`. */
 export interface CommandResponse {
@@ -38,6 +38,12 @@ export interface StatusResponse {
   };
 }
 
+/** Antwort von `GET /api/gesund` (ohne Schlüssel): lebt HeyPi, und in welcher Fassung. */
+export interface HealthResponse {
+  readonly ok: boolean;
+  readonly version: string;
+}
+
 /** Antwort von `GET /api/konsole` (ab 0.2.10): Einstellungen der Konsole am Fernseher. */
 export interface ConsoleSettings {
   /** Kalender (Namen), die langes OK aus- und wieder einblendet. */
@@ -69,6 +75,10 @@ export interface HeyPiApi {
   reboot(): Promise<CommandResponse>;
   /** Einstellungen der Konsole am Fernseher. */
   consoleSettings(): Promise<ConsoleSettings>;
+  /** Wetter am Ort des Aufrufers (Konsole am Fernseher). */
+  weather(): Promise<WeatherResponse>;
+  /** Lebt HeyPi, und in welcher Fassung (ohne Musik: schont Music Assistant). */
+  health(): Promise<HealthResponse>;
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -121,6 +131,8 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
       ),
     reboot: () => request<CommandResponse>("/api/neustart", { method: "POST" }),
     consoleSettings: () => request<ConsoleSettings>("/api/konsole", { method: "GET" }),
+    weather: () => request<WeatherResponse>("/api/wetter", { method: "GET", signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) }),
+    health: () => request<HealthResponse>("/api/gesund", { method: "GET", signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) }),
   };
 }
 

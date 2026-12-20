@@ -1,6 +1,6 @@
 # HeyPi auf dem Fernseher (Chromecast mit Google TV, Fire TV)
 
-Die **Konsole** (`/konsole`) zeigt den Kalender als Text, wie die Text-Ansicht am Pi (`heypi-monitor text`), nur größer und für die Fernbedienung gemacht. Die kleine App **HeyPi** zeigt am Chromecast oder an einem Fire TV Stick nur diese Seite im Vollbild. Der Pi schickt nur die Daten, gestreamt wird nichts. Das WLAN am Pi braucht es nicht: Der Pi hängt per Kabel an der Fritzbox, der Chromecast in ihrem WLAN – beide sind im selben Heimnetz.
+Die **Konsole** (`/konsole`) zeigt den Kalender als Text, wie die Text-Ansicht am Pi (`heypi-monitor text`), nur größer und für die Fernbedienung gemacht, darunter das Wetter am Ort des Fernsehers. Die kleine App **HeyPi** zeigt am Chromecast oder an einem Fire TV Stick nur diese Seite im Vollbild. Der Pi schickt nur die Daten, gestreamt wird nichts. Das WLAN am Pi braucht es nicht: Der Pi hängt per Kabel an der Fritzbox, der Chromecast in ihrem WLAN – beide sind im selben Heimnetz.
 
 ## Tasten
 
@@ -8,12 +8,12 @@ Die **Konsole** (`/konsole`) zeigt den Kalender als Text, wie die Text-Ansicht a
 |---|---|
 | ← / → | eine Woche zurück oder vor |
 | ↑ / ↓ | drei Zeilen hoch oder runter |
-| OK kurz | Kalender neu laden (der Pi holt höchstens alle 30 Sekunden neu von Google) |
+| OK kurz | Kalender neu laden (der Pi holt höchstens alle 30 Sekunden neu von Google), dazu das Wetter vom Pi |
 | OK lang (ab 0,6 Sekunden) | den Kalender aus `sudo heypi konsole ausblenden` aus- oder wieder einblenden |
 | Zurück | zwischen Woche und Liste wechseln, dabei zu heute |
 | Haus | die App verlassen |
 
-Nach 10 Minuten ohne Taste springt die Konsole zurück zu heute. Unten links steht, was läuft (oder kurz eine Meldung), unten rechts „Stand 14:27“: So alt ist der Kalender. Ein ausgeblendeter Kalender steht blass ganz vorn in der Legende („□ ohne Work & Family“). Das merkt sich der Fernseher auch über einen Neustart hinweg. Ein Termin, der auch in einem sichtbaren Kalender steht, bleibt sichtbar.
+Nach 10 Minuten ohne Taste springt die Konsole zurück zu heute. Unten links steht das Wetter am Ort des Fernsehers (oder kurz eine Meldung): jetzt, Warnungen des Deutschen Wetterdienstes, heute und morgen, etwa „Bamberg 5°, bedeckt · Warnung: Frost · heute 1 bis 6° · morgen 1 bis 4°, bedeckt“. Ist die Zeile zu kurz (in der Liste), fällt zuerst Nebensächliches weg: °C, die Lage von jetzt, Uhrzeiten, der Ortsname. Welcher Ort gilt, erkennt der Pi am Netz, aus dem der Fernseher fragt (`sudo heypi wetter`, siehe [EINRICHTUNG.md](EINRICHTUNG.md)). Unten rechts „Stand 14:27“: So alt ist der Kalender. Ein ausgeblendeter Kalender steht blass ganz vorn in der Legende („□ ohne Work & Family“). Das merkt sich der Fernseher auch über einen Neustart hinweg. Ein Termin, der auch in einem sichtbaren Kalender steht, bleibt sichtbar.
 
 Am Rechner geht die Konsole auch im Browser: `https://hey.pi.e-ip.eu/konsole#token=…` (Link aus `sudo heypi konsole`), Esc oder die Rücktaste statt Zurück, Enter statt OK.
 
@@ -30,7 +30,7 @@ sudo heypi konsole ausblenden 'Work & Family'
 sudo heypi konsole
 ```
 
-Die erste Zeile legt fest, welchen Kalender langes OK schaltet. Mehrere Kalender trennt ein Semikolon. Die Namen schreibst du wie in Google Kalender. Der Befehl zeigt danach, welcher Name zu welchem Kalender passt. Die zweite Zeile zeigt den Link mit dem Monitor-Schlüssel und den fertigen `adb`-Befehl für Schritt 5. Den Schlüssel nicht weitergeben, auch nicht in einen Chat. Ist das passiert: `sudo heypi neuer-schluessel monitor`, das zeigt dieselben Zeilen mit dem neuen Schlüssel.
+Für das Wetter unten einmal `sudo heypi wetter '…'` mit den Orten und Netzen der Wohnungen (ab 0.2.14, siehe [EINRICHTUNG.md](EINRICHTUNG.md)). Die erste Zeile oben legt fest, welchen Kalender langes OK schaltet. Mehrere Kalender trennt ein Semikolon. Die Namen schreibst du wie in Google Kalender. Der Befehl zeigt danach, welcher Name zu welchem Kalender passt. Die zweite Zeile zeigt den Link mit dem Monitor-Schlüssel und den fertigen `adb`-Befehl für Schritt 5. Den Schlüssel nicht weitergeben, auch nicht in einen Chat. Ist das passiert: `sudo heypi neuer-schluessel monitor`, das zeigt dieselben Zeilen mit dem neuen Schlüssel.
 
 Dazu einmal adb (aus Debian, kann das Koppeln ab Android 11) und die App:
 
@@ -89,7 +89,7 @@ Vom Laptop aus geht es genauso. Unter Windows: „SDK Platform-Tools“ von http
 
 Ab Fassung 0.2.12 steht die App auch auf einem Fire TV Stick mit Fire OS in der App-Liste, etwa dem Fire TV Stick 4K Max der 2. Generation (Fire OS 8). Sticks mit Vega OS nehmen keine fremden Apps an. Ausprobiert an einem Fire TV Stick 4K Max im gekoppelten Heimnetz: vom Pi aus installiert, die Konsole läuft. Die Tasten sind dort noch nicht geprüft.
 
-Steht der Stick im anderen Heimnetz (Bamberg), kommt die Konsole über die Kopplung der beiden Fritzboxen. Ist die Kopplung weg, meldet die App „HeyPi ist nicht erreichbar“ und versucht es alle 30 Sekunden neu. Die Musikzeile zeigt, was am Pi läuft.
+Steht der Stick im anderen Heimnetz (Bamberg), kommt die Konsole über die Kopplung der beiden Fritzboxen. Ist die Kopplung weg, meldet die App „HeyPi ist nicht erreichbar“ und versucht es alle 30 Sekunden neu. Unten steht das Wetter des Orts, zu dessen Netz der Stick gehört.
 
 1. Am Stick: Einstellungen → Mein Fire TV → Info → siebenmal OK auf den Gerätenamen (etwa „Fire TV Stick 4K Max“), bis die Entwickleroptionen frei sind. Dann Mein Fire TV → Entwickleroptionen → „ADB-Debugging“ einschalten. Die IP-Adresse steht unter Mein Fire TV → Info → Netzwerk (am LAN-Adapter eine andere als im WLAN).
 2. Auf dem Pi (aus dem anderen Heimnetz per `ssh q0ochen@192.168.137.42`): die APK holen wie in Schritt 1, dann
@@ -105,31 +105,36 @@ Steht der Stick im anderen Heimnetz (Bamberg), kommt die Konsole über die Koppl
 
 ## Neue Fassung der App
 
-Meist ist keine nötig: Die Seite kommt vom Pi und wird mit jedem HeyPi-Update neu. Nur wenn die Versionshinweise eine neue TV-App nennen: die APK wie in Schritt 1 holen, am Chromecast Kabelloses Debugging einschalten und `adb connect` mit der neuen Verbinden-Adresse (koppeln nicht noch einmal), am Fire TV „ADB-Debugging“ einschalten und `adb connect IP:5555`. Dann:
+Meist ist keine nötig: Die Seite kommt vom Pi und wird mit jedem HeyPi-Update neu – so kam auch das Wetter. Eine neue App braucht es nur, wenn die Versionshinweise sie nennen. `sudo heypi update` legt sie dann auf den Pi, unter `https://hey.pi.e-ip.eu/heypi.apk`.
 
-- **Ohne festen Signaturschlüssel** (so baut GitHub die App, solange keiner hinterlegt ist): erst `adb uninstall eu.e_ip.heypi`, dann Schritt 5 ganz. Der Fernseher vergisst dabei den Schlüssel und den ausgeblendeten Kalender.
-- **Mit festem Signaturschlüssel:** `adb install -r /tmp/heypi-konsole-<Version>.apk` – alles bleibt.
+**Mit festem Signaturschlüssel** (siehe unten) geht das ohne Debugging, mit der kostenlosen App „Downloader“ von AFTVnews (Amazon Appstore, Google Play):
 
-## Fester Signaturschlüssel (freiwillig)
+1. Downloader installieren und einmal erlauben, Apps zu installieren: am Fire TV unter Mein Fire TV → Entwickleroptionen → Apps unbekannter Herkunft, am Chromecast unter Einstellungen → Apps → Sicherheit und Einschränkungen → Unbekannte Quellen. Die Namen können je nach Fassung abweichen.
+2. In Downloader `https://hey.pi.e-ip.eu/heypi.apk` eingeben, laden lassen, „Installieren“. Schlüssel und ausgeblendeter Kalender bleiben.
 
-Damit eine neue Fassung über die alte passt, signiert GitHub die App mit einem Schlüssel, der in den Secrets des Repos liegt. Ins Repo gehört er nicht. Einmal in der Linux-VM des Laptops (`keytool` kommt mit `sudo apt install openjdk-17-jre-headless`):
+**Ohne festen Signaturschlüssel** (so baut GitHub die App, solange keiner hinterlegt ist) passt eine neue Fassung nicht über die alte; Downloader meldet dann „App nicht installiert“. Dann per adb: die APK wie in Schritt 1 holen, am Chromecast Kabelloses Debugging einschalten und `adb connect` mit der neuen Verbinden-Adresse (koppeln nicht noch einmal), am Fire TV „ADB-Debugging“ einschalten und `adb connect IP:5555`. Dann `adb uninstall eu.e_ip.heypi` und Schritt 5 ganz. Der Fernseher vergisst dabei den Schlüssel und den ausgeblendeten Kalender. Mit festem Schlüssel genügt per adb `adb install -r /tmp/heypi-konsole-<Version>.apk` – alles bleibt.
+
+## Fester Signaturschlüssel
+
+Damit eine neue Fassung über die alte passt, signiert GitHub die App mit einem Schlüssel, der in den Secrets des Repos liegt. Ins Repo gehört er nicht. Einmal auf dem Pi (openssl ist dort schon drauf, Java braucht es nicht):
 
 ```sh
-keytool -genkeypair -keystore heypi-konsole.p12 -storetype PKCS12 -alias heypi -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=HeyPi-Konsole"
-base64 -w0 heypi-konsole.p12 > heypi-konsole.p12.txt
+cd ~ && umask 077
+openssl req -x509 -newkey rsa:3072 -keyout heypi-key.pem -out heypi-cert.pem -days 10000 -noenc -subj "/CN=HeyPi-Konsole"
+openssl pkcs12 -export -inkey heypi-key.pem -in heypi-cert.pem -name heypi -out heypi-konsole.p12
+rm heypi-key.pem heypi-cert.pem
+base64 -w0 heypi-konsole.p12; echo
 ```
 
-Unter Windows statt der zweiten Zeile in PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\heypi-konsole.p12")) > heypi-konsole.p12.txt`.
-
-Auf GitHub: Repo → Settings → Secrets and variables → Actions → New repository secret:
+Die dritte Zeile fragt zweimal nach einem Passwort. Die letzte gibt eine lange Zeile aus: Die kommt in GitHub, unter Repo → Settings → Secrets and variables → Actions → New repository secret:
 
 | Secret | Inhalt |
 |---|---|
-| `KONSOLE_KEYSTORE_B64` | der Inhalt von `heypi-konsole.p12.txt` |
-| `KONSOLE_KEYSTORE_PASSWORT` | das Passwort, das `keytool` erfragt hat |
+| `KONSOLE_KEYSTORE_B64` | die lange Zeile |
+| `KONSOLE_KEYSTORE_PASSWORT` | das Passwort von eben |
 | `KONSOLE_KEY_ALIAS` | `heypi` |
 
-Die Datei `heypi-konsole.p12` gut aufheben, sonst geht es später nur wieder mit Deinstallieren. Die App, die schon auf dem Fernseher liegt, hat noch den alten Schlüssel: einmal `adb uninstall eu.e_ip.heypi`, danach passt jede neue Fassung.
+Die Datei `heypi-konsole.p12` und das Passwort gut aufheben (etwa im Passwortmanager), nicht in einen Chat. Ohne sie passt eine spätere Fassung wieder nur nach Deinstallieren. Die App, die schon auf dem Fernseher liegt, hat noch einen Wegwerf-Schlüssel: einmal `adb uninstall eu.e_ip.heypi` und die neue Fassung installieren (Schritt 5), danach passt jede weitere – auch über Downloader.
 
 ## Wenn etwas nicht geht
 
@@ -143,10 +148,15 @@ Die Datei `heypi-konsole.p12` gut aufheben, sonst geht es später nur wieder mit
 | `adb pair` meldet „Failed“ | Der Bildschirm mit dem Code war schon zu, oder ein Port war vertauscht: noch einmal „Gerät mit Kopplungscode koppeln“ |
 | „Kein Schlüssel …“ oder „Der Monitor-Schlüssel gilt nicht (mehr)“ | den `adb shell am start …`-Befehl aus `sudo heypi konsole` noch einmal (nach `sudo heypi neuer-schluessel monitor` immer) |
 | „Langes OK blendet nichts aus“ | `sudo heypi konsole ausblenden 'Name'` |
+| Unten „Wetter: Kein Ort …“ | Das Netz dieses Fernsehers fehlt in den Orten: `sudo heypi wetter` zeigt sie, mit `sudo heypi wetter '…'` alle Orte neu eintragen |
+| Unten „Wetter: Bright Sky …“ | Der Pi kommt gerade nicht an die Wetterdaten. Er versucht es nach 2 Minuten wieder, die Konsole fragt dann ebenso oft nach; ein Wetter von heute bleibt so lange stehen |
+| Downloader meldet „App nicht installiert“ | Die App auf dem Fernseher hat einen anderen Schlüssel: einmal per adb deinstallieren und neu installieren (Neue Fassung der App) |
 | Eine Taste wirkt nicht, oder der Bildschirmschoner kommt trotzdem | Am echten Chromecast und Fire TV ist das noch nicht geprüft. Bitte melden, welche Taste was tut. |
 
 ## Gut zu wissen
 
 - Die App öffnet nur `https://hey.pi.e-ip.eu/konsole`, keine andere Adresse. Sie hält den Bildschirm wach. Im Hintergrund (Haus-Taste, Fernseher aus) fragt sie nichts ab und lädt beim Zurückkommen neu.
-- Ab Januar 2027 prüft Android schrittweise, ob Apps von registrierten Entwicklern stammen. Installationen per `adb` sind davon ausgenommen.
+- Am Fire TV stehen selbst installierte Apps mit ihrem Symbol auf einer grauen Kachel (das π mit Wellen), das breite Banner zeigt nur Google TV.
+- Ab 2027 prüft Android schrittweise, ob Apps von registrierten Entwicklern stammen. Installationen per `adb` sind davon ausgenommen. Ob und wann das auch für Google TV gilt, ist offen; dann ginge Downloader am Chromecast nur noch über Googles „erweiterten Ablauf“ für unbestätigte Apps. Der Fire TV ist kein Gerät mit Google-Diensten und davon nicht betroffen.
+- Das Wetter kommt vom Deutschen Wetterdienst über Bright Sky (kostenlos, ohne Konto). Der Pi fragt je Ort höchstens alle 30 Minuten, die Konsole den Pi alle 10 Minuten.
 - Gebaut wird die App ohne Gradle mit `tv/build.sh`, aus einer Activity mit WebView und ohne Zusatzbibliotheken. GitHub Actions hängt `heypi-konsole-<Version>.apk` samt Prüfsumme an jedes Release.

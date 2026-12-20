@@ -25,7 +25,7 @@ async function open(page: Page): Promise<void> {
 
 const konsole = (page: Page) => page.locator("#konsole");
 
-test("zeigt die Woche als Text, mit Musik und Stand, in der mitgelieferten Schrift", async ({ page, request }) => {
+test("zeigt die Woche als Text, unten das Wetter am Ort und den Stand, in der mitgelieferten Schrift", async ({ page, request }) => {
   const errors = collectErrors(page);
   const play = await request.post("/api/befehl", { headers: { Authorization: `Bearer ${E2E_TOKEN}` }, data: { text: "spiel Bohemian Rhapsody von Queen" } });
   expect(play.ok()).toBe(true);
@@ -37,7 +37,9 @@ test("zeigt die Woche als Text, mit Musik und Stand, in der mitgelieferten Schri
   await expect(text).toContainText("─ 16:25 ─");
   // Zeit über dem Titel, der Titel umgebrochen.
   await expect(text).toContainText("08:00–09:30");
-  await expect(text).toContainText("▶ Bohemian Rhapsody – Queen");
+  // Unten das Wetter, nicht die Musik des Pi: in beiden Wohnungen dieselbe Art Zeile.
+  await expect(text).toContainText("Sonneberg 4°, bedeckt · Warnung: Glätte · heute 2 bis 6°, Regen ab 16 Uhr · morgen −1 bis 3°, Schnee");
+  await expect(text).not.toContainText("Bohemian");
   await expect(text).toContainText(/Stand \d\d:\d\d/);
   await expect(text).toHaveAttribute("data-ansicht", "woche");
   // 113 Zeichen füllen die Breite; die Zeilen passen in die Höhe.
@@ -121,20 +123,23 @@ test("OK kurz lädt neu, OK lang blendet den Kalender aus der Einstellung aus un
   await expect(text).not.toContainText("□ ohne");
 });
 
-test("fragt Status und Kalender nur im Takt ab und kehrt nach 10 Minuten zu heute zurück", async ({ page }) => {
-  const counts = { status: 0, kalender: 0 };
+test("fragt Fassung, Kalender und Wetter nur im Takt ab und kehrt nach 10 Minuten zu heute zurück", async ({ page }) => {
+  const counts = { gesund: 0, kalender: 0, wetter: 0, status: 0 };
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
-    if (path === "/api/status") counts.status += 1;
+    if (path === "/api/gesund") counts.gesund += 1;
     else if (path === "/api/kalender") counts.kalender += 1;
+    else if (path === "/api/wetter") counts.wetter += 1;
+    else if (path === "/api/status") counts.status += 1;
   });
   await open(page);
   await page.waitForTimeout(1_000);
-  expect(counts).toEqual({ status: 1, kalender: 1 });
-  await page.clock.runFor(15_000);
-  await expect.poll(() => counts.status).toBe(2);
+  // Ohne Musik in der Zeile fragt die Konsole Music Assistant gar nicht.
+  expect(counts).toEqual({ gesund: 1, kalender: 1, wetter: 1, status: 0 });
+  await page.clock.runFor(60_000);
+  await expect.poll(() => counts.gesund).toBe(2);
   await page.waitForTimeout(500);
-  expect(counts).toEqual({ status: 2, kalender: 1 });
+  expect(counts).toEqual({ gesund: 2, kalender: 1, wetter: 1, status: 0 });
 
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
@@ -145,7 +150,25 @@ test("fragt Status und Kalender nur im Takt ab und kehrt nach 10 Minuten zu heut
   await expect.poll(() => counts.kalender).toBe(2);
   await page.clock.runFor(10 * 60_000);
   await expect(text).toContainText("KW 50 · 7.–13. Dezember 2026");
-  expect(counts.status).toBeLessThanOrEqual(2 + 45);
+  expect(counts.gesund).toBeLessThanOrEqual(2 + 11);
+  expect(counts.wetter).toBeLessThanOrEqual(1 + 2);
+  expect(counts.status).toBe(0);
+});
+
+test("zeigt, warum das Wetter fehlt, und fragt dann nach 2 Minuten wieder", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/wetter", (route) => {
+    calls += 1;
+    const reason = "Kein Ort für die Adresse 192.168.178.175 – sudo heypi wetter";
+    return route.fulfill({
+      json: { ort: null, stand: null, jetzt: null, heute: null, morgen: null, warnungen: [], quelle: "Deutscher Wetterdienst (über Bright Sky)", fehler: reason },
+    });
+  });
+  await open(page);
+  await expect(konsole(page)).toContainText("Wetter: Kein Ort für die Adresse 192.168.178.175 – sudo heypi wetter");
+  expect(calls).toBe(1);
+  await page.clock.runFor(2 * 60_000);
+  await expect.poll(() => calls).toBe(2);
 });
 
 test("braucht einen Schlüssel", async ({ page }) => {

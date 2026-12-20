@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { join } from "node:path";
 import fastifyStatic from "@fastify/static";
 import {
@@ -13,6 +13,7 @@ import {
   understand,
   type CalendarResponse,
   type MediaKind,
+  type WeatherResponse,
 } from "@heypi/core";
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { NoCalendar, type CalendarPort } from "./calendar/port";
@@ -20,6 +21,8 @@ import { errorAnswer, executeCommand, type CommandResult } from "./handler";
 import type { MusicPort, PlaybackState, RepeatMode } from "./music/port";
 import type { RebootPort } from "./reboot";
 import type { VolumePort } from "./volume/port";
+import { findPlace, placeFor, type Place } from "./weather/places";
+import { noWeather, type WeatherPort } from "./weather/port";
 
 declare module "fastify" {
   interface FastifyContextConfig {
@@ -43,6 +46,12 @@ export interface AppOptions {
   readonly consoleHide?: readonly string[];
   /** Adresse der Statusseite, deren Zeile die Web-App zeigt (mit Schrägstrich am Ende). */
   readonly statusPage?: string | null;
+  /** Orte für das Wetter in der Konsole; der Server wählt nach der Adresse des Aufrufers. */
+  readonly places?: readonly Place[];
+  /** Woher das Wetter kommt; ohne Angabe gibt es keins. */
+  readonly weather?: WeatherPort;
+  /** Die TV-App (APK) zum Nachinstallieren unter /heypi.apk; ohne Angabe oder ohne Datei gibt es sie dort nicht. */
+  readonly tvApp?: string | null;
   /** Ordner mit der gebauten Web-App; ohne `index.html` darin gibt es nur die Schnittstelle. */
   readonly webDir?: string | null;
   readonly logger?: FastifyServerOptions["logger"];
@@ -90,6 +99,11 @@ interface CommandBody {
   readonly kandidaten?: readonly string[];
 }
 
+interface WeatherQuery {
+  /** Ort nach Namen statt nach der Adresse des Aufrufers (zum Prüfen mit `heypi wetter`). */
+  readonly ort?: string;
+}
+
 interface CalendarQuery {
   readonly von: string;
   readonly bis: string;
@@ -118,6 +132,15 @@ const calendarSchema = {
       von: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
       bis: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
       neu: { type: "string", enum: ["ja"] },
+    },
+  },
+} as const;
+
+const weatherSchema = {
+  querystring: {
+    type: "object",
+    properties: {
+      ort: { type: "string", minLength: 1, maxLength: 40 },
     },
   },
 } as const;
@@ -197,6 +220,19 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.get("/api/statusseite", async (request, reply): Promise<StatusPageInfo | FastifyReply> =>
     request.ip === "127.0.0.1" ? { einblicke: insights } : failure(reply, 404, answers.badRequest, "Nicht gefunden."),
   );
+
+  // Die TV-App zum Nachinstallieren, etwa mit der App „Downloader“ am Fernseher: kurze Adresse, ohne Schlüssel
+  // (die APK steht ohnehin öffentlich auf GitHub). `heypi update` legt sie neben den Server.
+  app.get("/heypi.apk", async (_request, reply) => {
+    const file = options.tvApp ?? null;
+    if (file === null || !existsSync(file)) {
+      return reply.code(404).type("text/plain; charset=utf-8").send("Die TV-App liegt nicht auf dem Pi – sie kommt mit „sudo heypi update“.\n");
+    }
+    reply.header("Content-Type", "application/vnd.android.package-archive");
+    reply.header("Content-Disposition", `attachment; filename="heypi-konsole-${version}.apk"`);
+    reply.header("Cache-Control", "no-cache");
+    return reply.send(createReadStream(file));
+  });
 
   // Alles andere unter /api nur mit Zugangsschlüssel. Der Haken hängt an den Routen dieses Plugins,
   // nicht an der Adresse, damit ihn keine andere Schreibweise der Adresse umgeht.
@@ -303,6 +339,19 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
     // Einstellungen der Konsole am Fernseher (/konsole); der Name des Kalenders steht auf dem Pi, nicht im Code.
     api.get("/api/konsole", { config: { monitor: true } }, async (): Promise<ConsoleSettings> => ({ ausblenden: options.consoleHide ?? [] }));
+
+    // Wetter am Ort für die Zeile unten in der Konsole: der Ort, in dessen Netz der Aufrufer steht (HEYPI_ORTE).
+    api.get<{ Querystring: WeatherQuery }>("/api/wetter", { schema: weatherSchema, config: { monitor: true } }, async (request): Promise<WeatherResponse> => {
+      const places = options.places ?? [];
+      const wanted = request.query.ort;
+      const place = wanted === undefined ? placeFor(places, request.ip) : findPlace(places, wanted);
+      if (place === null) {
+        if (places.length === 0) return noWeather(null, "Kein Ort eingerichtet – auf dem Pi: sudo heypi wetter");
+        return noWeather(null, wanted === undefined ? `Kein Ort für die Adresse ${request.ip} – sudo heypi wetter` : `Den Ort „${wanted}“ gibt es nicht.`);
+      }
+      if (options.weather === undefined) return noWeather(place.name, "Wetter ist nicht eingerichtet.");
+      return options.weather.weather(place);
+    });
 
     // Termine für den Monitor; `bis` ist der letzte Tag (einschließlich).
     api.get<{ Querystring: CalendarQuery }>(

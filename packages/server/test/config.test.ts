@@ -26,7 +26,19 @@ describe("Einstellungen", () => {
       volumeSocket: null,
       rebootFile: null,
       statusPage: null,
+      places: [],
+      fakeWeather: false,
     });
+  });
+
+  it("liest die Orte für das Wetter und nennt Fehler mit HEYPI_ORTE", () => {
+    const config = loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_ORTE: "Sonneberg 192.168.137.0/24 50.35 11.17; Bamberg 192.168.178.0/24 49,89 10,89", HEYPI_FAKE_WETTER: "1" });
+    expect(config.places.map((place) => [place.name, place.lat, place.lon])).toEqual([
+      ["Sonneberg", 50.35, 11.17],
+      ["Bamberg", 49.89, 10.89],
+    ]);
+    expect(config.fakeWeather).toBe(true);
+    expect(() => loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_ORTE: "Bamberg 192.168.178.0/33 49.89 10.89" })).toThrow(/^HEYPI_ORTE: Bamberg: „192.168.178.0\/33“ ist kein Netz/);
   });
 
   it("nimmt als Statusseite nur eine https-Adresse (http nur auf demselben Rechner)", () => {

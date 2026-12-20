@@ -10,6 +10,8 @@ import { FakeMusic } from "../src/music/fake";
 import { MusicUnavailableError } from "../src/music/port";
 import { FileReboot, type RebootPort } from "../src/reboot";
 import { FakeVolume, VolumeUnavailableError } from "../src/volume/port";
+import { FakeWeather } from "../src/weather/fake";
+import { parsePlaces } from "../src/weather/places";
 
 const TOKEN = "test-zugang-0123456789abcdef";
 const auth = { authorization: `Bearer ${TOKEN}` };
@@ -315,6 +317,70 @@ describe("Kalender und Monitor-Schlüssel", () => {
     const server = await calendarApp(false);
     const response = await server.inject({ method: "GET", url: "/api/kalender?von=2026-12-07&bis=2026-12-13", headers: auth });
     expect(response.json()).toEqual({ erreichbar: false, stand: null, zeitzone: "Europe/Berlin", kalender: [], termine: [], fehler: NO_CALENDAR_HINT });
+  });
+});
+
+describe("Wetter am Ort", () => {
+  const MONITOR = "monitor-zugang-0123456789";
+  const places = parsePlaces("Sonneberg 192.168.137.0/24 50.35 11.17; Bamberg 192.168.178.0/24 49.89 10.89");
+
+  async function weatherApp(withPlaces = true) {
+    return buildApp({ token: TOKEN, monitorToken: MONITOR, music: new FakeMusic(), places: withPlaces ? places : [], weather: new FakeWeather("Europe/Berlin"), version: "9.9.9" });
+  }
+
+  it("wählt den Ort am Netz des Fernsehers (über nginx), auch mit dem Monitor-Schlüssel", async () => {
+    const server = await weatherApp();
+    const headers = { authorization: `Bearer ${MONITOR}`, "x-forwarded-for": "192.168.178.175" };
+    const response = await server.inject({ method: "GET", url: "/api/wetter", headers });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ ort: "Bamberg", jetzt: { temperatur: 4.2, wetter: "cloudy" }, warnungen: ["Glätte"] });
+    const sonneberg = await server.inject({ method: "GET", url: "/api/wetter", headers: { ...auth, "x-forwarded-for": "192.168.137.20" } });
+    expect(sonneberg.json()).toMatchObject({ ort: "Sonneberg" });
+    expect((await server.inject({ method: "GET", url: "/api/wetter" })).statusCode).toBe(401);
+  });
+
+  it("nimmt einen Ort auch nach Namen und sagt, wenn keiner passt", async () => {
+    const server = await weatherApp();
+    expect((await server.inject({ method: "GET", url: "/api/wetter?ort=sonneberg", headers: auth })).json()).toMatchObject({ ort: "Sonneberg" });
+    expect((await server.inject({ method: "GET", url: "/api/wetter?ort=Nürnberg", headers: auth })).json()).toMatchObject({
+      ort: null,
+      fehler: "Den Ort „Nürnberg“ gibt es nicht.",
+    });
+    const stranger = await server.inject({ method: "GET", url: "/api/wetter", headers: { ...auth, "x-forwarded-for": "10.6.0.2" } });
+    expect(stranger.json()).toMatchObject({ ort: null, jetzt: null, fehler: "Kein Ort für die Adresse 10.6.0.2 – sudo heypi wetter" });
+    const none = await weatherApp(false);
+    expect((await none.inject({ method: "GET", url: "/api/wetter", headers: auth })).json()).toMatchObject({
+      ort: null,
+      fehler: "Kein Ort eingerichtet – auf dem Pi: sudo heypi wetter",
+      quelle: "Deutscher Wetterdienst (über Bright Sky)",
+    });
+  });
+});
+
+describe("TV-App zum Nachinstallieren", () => {
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "heypi-apk-"));
+    writeFileSync(join(dir, "heypi-konsole.apk"), "PK\u0003\u0004 apk");
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("liefert die APK ohne Schlüssel unter einer kurzen Adresse", async () => {
+    const server = await buildApp({ token: TOKEN, music: new FakeMusic(), tvApp: join(dir, "heypi-konsole.apk"), version: "9.9.9" });
+    const response = await server.inject({ method: "GET", url: "/heypi.apk" });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toBe("application/vnd.android.package-archive");
+    expect(response.headers["content-disposition"]).toBe('attachment; filename="heypi-konsole-9.9.9.apk"');
+    expect(response.body).toBe("PK\u0003\u0004 apk");
+  });
+
+  it("sagt, wenn sie nicht auf dem Pi liegt", async () => {
+    for (const tvApp of [undefined, join(dir, "fehlt.apk")]) {
+      const server = await buildApp({ token: TOKEN, music: new FakeMusic(), tvApp });
+      const response = await server.inject({ method: "GET", url: "/heypi.apk" });
+      expect(response.statusCode).toBe(404);
+      expect(response.body).toContain("sudo heypi update");
+    }
   });
 });
 

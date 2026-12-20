@@ -15,6 +15,9 @@ import type { MusicPort } from "./music/port";
 import { VERSION } from "./version";
 import { RememberedVolume } from "./volume/port";
 import { SystemVolume } from "./volume/system";
+import { BrightSkyWeather } from "./weather/brightsky";
+import { FakeWeather } from "./weather/fake";
+import type { WeatherPort } from "./weather/port";
 
 /** systemd startet bei diesem Code nicht neu (RestartPreventExitStatus=78): Ohne richtige Einstellungen hilft kein Neustart. */
 const EXIT_CONFIG = 78;
@@ -23,6 +26,16 @@ const EXIT_CONFIG = 78;
 function bundledWebDir(): string | null {
   const dir = fileURLToPath(new URL("../web/", import.meta.url));
   return existsSync(`${dir}index.html`) ? dir : null;
+}
+
+/** Die TV-App legt `heypi update` neben den Server: /opt/heypi/releases/<Version>/tv/heypi-konsole.apk. */
+function bundledTvApp(): string {
+  return fileURLToPath(new URL("../tv/heypi-konsole.apk", import.meta.url));
+}
+
+function createWeather(config: Config, log: () => FastifyBaseLogger | null): WeatherPort {
+  if (config.fakeWeather) return new FakeWeather(config.timeZone);
+  return new BrightSkyWeather({ zone: config.timeZone, onError: (place, message) => log()?.warn({ ort: place, fehler: message }, "Wetter nicht abrufbar") });
 }
 
 function createMusic(config: Config): MusicPort {
@@ -69,6 +82,9 @@ async function main(): Promise<void> {
     reboot: config.rebootFile === null ? undefined : new FileReboot(config.rebootFile),
     consoleHide: config.consoleHide,
     statusPage: config.statusPage,
+    places: config.places,
+    weather: createWeather(config, () => logger),
+    tvApp: bundledTvApp(),
     webDir: config.webDir,
     logger: { level: config.logLevel },
     version: VERSION,
@@ -92,6 +108,7 @@ async function main(): Promise<void> {
       monitorSchluessel: config.monitorToken !== null,
       konsoleAusblenden: config.consoleHide.length,
       statusseite: config.statusPage ?? "keine",
+      wetter: config.fakeWeather ? "Attrappe" : config.places.map((place) => place.name).join(", ") || "kein Ort",
       lautstaerke: config.volumeSocket === null ? "Music Assistant" : "Pi (heypi-lautstaerke)",
     },
     "HeyPi läuft",
