@@ -116,17 +116,17 @@ Meist ist keine nötig: Die Seite kommt vom Pi und wird mit jedem HeyPi-Update n
 
 ## Fester Signaturschlüssel
 
-Damit eine neue Fassung über die alte passt, signiert GitHub die App mit einem Schlüssel, der in den Secrets des Repos liegt. Ins Repo gehört er nicht. Einmal auf dem Pi (openssl ist dort schon drauf, Java braucht es nicht):
+Damit eine neue Fassung über die alte passt, signiert GitHub die App mit einem Schlüssel, der in den Secrets des Repos liegt. Ins Repo gehört er nicht. Einmal auf dem Pi im Terminal, ohne sudo (openssl ist dort schon drauf, Java braucht es nicht). Jede Zeile einzeln einfügen – die erste fragt zweimal nach einem Passwort und würde sonst die nächste Zeile als Passwort lesen:
 
 ```sh
-cd ~ && umask 077
-openssl req -x509 -newkey rsa:3072 -keyout heypi-key.pem -out heypi-cert.pem -days 10000 -noenc -subj "/CN=HeyPi-Konsole"
-openssl pkcs12 -export -inkey heypi-key.pem -in heypi-cert.pem -name heypi -out heypi-konsole.p12
-rm heypi-key.pem heypi-cert.pem
-base64 -w0 heypi-konsole.p12; echo
+cd ~ && (umask 077; openssl req -x509 -newkey rsa:3072 -noenc -keyout - -out - -days 10000 -subj "/CN=HeyPi-Konsole" | openssl pkcs12 -export -name heypi -out heypi-konsole.p12)
 ```
 
-Die dritte Zeile fragt zweimal nach einem Passwort. Die letzte gibt eine lange Zeile aus: Die kommt in GitHub, unter Repo → Settings → Secrets and variables → Actions → New repository secret:
+```sh
+base64 -w0 ~/heypi-konsole.p12; echo
+```
+
+Der private Schlüssel landet dabei nur verschlüsselt auf der Karte. Die zweite Zeile gibt eine lange Zeile aus; am bequemsten kopiert man sie am Desktop des Pi oder per SSH vom Laptop. Sie kommt in GitHub unter Repo → Settings → Secrets and variables → Actions → New repository secret (`https://github.com/q0ochen/HeyPi/settings/secrets/actions/new`):
 
 | Secret | Inhalt |
 |---|---|
