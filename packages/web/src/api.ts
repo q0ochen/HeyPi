@@ -86,6 +86,10 @@ export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 const OFFLINE = "HeyPi ist gerade nicht erreichbar. Bist du im Heimnetz oder im VPN?";
 /** Ohne VPN läuft eine Anfrage an den Pi ins Leere, und der Browser wartet sonst bis zu einer Minute, bevor er das sagt. */
 const STATUS_TIMEOUT_MS = 10_000;
+/** So lange hat ein Befehl Zeit, bevor die App nachsieht, ob der Pi überhaupt da ist (danach immer wieder, bis die Antwort kommt). */
+const PATIENCE_MS = 2_000;
+/** So lange darf der Pi für ein Lebenszeichen brauchen; unterwegs ist das VPN manchmal zäh. */
+const SIGN_OF_LIFE_MS = 5_000;
 
 /** Wert des Headers „Authorization“ – so schickt ihn die Web-App, und so gehört er in den Siri-Kurzbefehl. */
 export function authorizationValue(token: string): string {
@@ -112,9 +116,40 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
     return body as T;
   }
 
+  /** Ein Lebenszeichen des Pi. Auch eine Fehlermeldung ist eines (etwa 502 von nginx), Schweigen nicht. */
+  const alive = () =>
+    request<HealthResponse>("/api/gesund", { method: "GET", signal: AbortSignal.timeout(SIGN_OF_LIFE_MS) }).then(
+      () => true,
+      (error: unknown) => !(error instanceof ApiError && error.status === 0),
+    );
+
+  /**
+   * Für alles, was am Pi etwas auslöst: Die Antwort darf dauern (Suche bei Apple Music), aber nur, solange der Pi da ist.
+   * Schweigt er auch auf die Nachfrage, bricht die App ab. Ohne VPN hinge ein Knopf sonst über eine Minute bei „Einen Moment …“.
+   */
+  async function whileAlive<T>(path: string, init: RequestInit): Promise<T> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const check = async () => {
+      if (!(await alive())) controller.abort();
+      else if (!done) watch();
+    };
+    const watch = () => {
+      timer = setTimeout(() => void check(), PATIENCE_MS);
+    };
+    watch();
+    try {
+      return await request<T>(path, { ...init, signal: controller.signal });
+    } finally {
+      done = true;
+      clearTimeout(timer);
+    }
+  }
+
   return {
     command: (candidates) =>
-      request<CommandResponse>("/api/befehl", {
+      whileAlive<CommandResponse>("/api/befehl", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kandidaten: candidates }),
@@ -129,7 +164,7 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
         `/api/kalender?von=${encodeURIComponent(from)}&bis=${encodeURIComponent(to)}${options?.fresh === true ? "&neu=ja" : ""}`,
         { method: "GET" },
       ),
-    reboot: () => request<CommandResponse>("/api/neustart", { method: "POST" }),
+    reboot: () => whileAlive<CommandResponse>("/api/neustart", { method: "POST" }),
     consoleSettings: () => request<ConsoleSettings>("/api/konsole", { method: "GET" }),
     weather: () => request<WeatherResponse>("/api/wetter", { method: "GET", signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) }),
     health: () => request<HealthResponse>("/api/gesund", { method: "GET", signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) }),

@@ -71,6 +71,24 @@ test("nimmt getippte Befehle und Schnellwahl an", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("lässt einem langsamen Befehl Zeit, solange der Pi da ist", async ({ page }) => {
+  let probes = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/gesund")) probes += 1;
+  });
+  // Länger, als die App bei einem stummen Pi warten würde (2 s und 5 s für die Nachfrage).
+  await page.route("**/api/befehl", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 9_000));
+    await route.continue();
+  });
+  await page.goto(`/#token=${E2E_TOKEN}`);
+  await page.getByRole("textbox", { name: "Befehl" }).fill("spiel Hallelujah von Leonard Cohen");
+  await page.getByRole("button", { name: "Senden" }).click();
+  await expect(page.locator(".answer.latest .reply")).toHaveText("Ich spiele Hallelujah von Leonard Cohen.", { timeout: 12_000 });
+  // Alle 2 s einmal nachgesehen und trotzdem weiter gewartet.
+  expect(probes).toBeGreaterThanOrEqual(3);
+});
+
 test("schaltet mit den Symbolknöpfen Pause, Wiederholen, endlos und Zufall", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto(`/#token=${E2E_TOKEN}`);

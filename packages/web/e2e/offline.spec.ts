@@ -98,6 +98,25 @@ test("wartet nicht auf einen Pi, der nie antwortet (unterwegs ohne VPN)", async 
   }
 });
 
+test("sagt nach ein paar Sekunden Bescheid, wenn ein Knopf ins Leere geht (unterwegs ohne VPN)", async ({ page }) => {
+  await openOnce(page);
+  await stopHeyPi();
+  const silent: Server = createServer(() => undefined);
+  await new Promise<void>((resolve) => silent.listen(PORT, "127.0.0.1", resolve));
+  try {
+    await page.goto(HOME);
+    const button = page.getByRole("button", { name: "Lauter" });
+    await button.click();
+    await expect(page.locator(".hint")).toHaveText("Einen Moment …");
+    await expect(button).toBeDisabled();
+    await expect(page.locator(".answer.latest .reply")).toHaveText("HeyPi ist gerade nicht erreichbar. Bist du im Heimnetz oder im VPN?", { timeout: 10_000 });
+    await expect(button).toBeEnabled();
+  } finally {
+    silent.close();
+    await page.goto("about:blank");
+  }
+});
+
 test("nimmt nach einem Update sofort die neue Fassung und räumt die alte weg", async ({ page }) => {
   await openOnce(page);
   const before = await remembered(page);
