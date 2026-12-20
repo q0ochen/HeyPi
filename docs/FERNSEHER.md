@@ -23,7 +23,7 @@ Alles geht im Terminal am Pi (direkt oder per SSH) und mit der Fernbedienung. Ei
 
 ### 1. Auf dem Pi
 
-HeyPi muss mindestens Fassung 0.2.10 haben (`sudo heypi update`). Dann:
+HeyPi muss mindestens Fassung 0.2.14 haben (`sudo heypi update`). Dann:
 
 ```sh
 sudo heypi konsole ausblenden 'Work & Family'
@@ -32,17 +32,13 @@ sudo heypi konsole
 
 Für das Wetter unten einmal `sudo heypi wetter '…'` mit den Orten und Netzen der Wohnungen (ab 0.2.14, siehe [EINRICHTUNG.md](EINRICHTUNG.md)). Die erste Zeile oben legt fest, welchen Kalender langes OK schaltet. Mehrere Kalender trennt ein Semikolon. Die Namen schreibst du wie in Google Kalender. Der Befehl zeigt danach, welcher Name zu welchem Kalender passt. Die zweite Zeile zeigt den Link mit dem Monitor-Schlüssel und den fertigen `adb`-Befehl für Schritt 5. Den Schlüssel nicht weitergeben, auch nicht in einen Chat. Ist das passiert: `sudo heypi neuer-schluessel monitor`, das zeigt dieselben Zeilen mit dem neuen Schlüssel.
 
-Dazu einmal adb (aus Debian, kann das Koppeln ab Android 11) und die App:
+Dazu einmal adb (aus Debian, kann das Koppeln ab Android 11):
 
 ```sh
 sudo apt update && sudo apt install adb
-cd /tmp
-curl -fLO https://github.com/q0ochen/HeyPi/releases/download/v0.2.10/heypi-konsole-0.2.10.apk
-curl -fLO https://github.com/q0ochen/HeyPi/releases/download/v0.2.10/heypi-konsole-0.2.10.apk.sha256
-sha256sum -c heypi-konsole-0.2.10.apk.sha256
 ```
 
-Am Ende muss „OK“ stehen. Für eine neuere Fassung die Versionsnummer in beiden Adressen ändern.
+Die App selbst legt `sudo heypi update` auf den Pi, mit geprüfter Prüfsumme: `/opt/heypi/current/tv/heypi-konsole.apk`.
 
 ### 2. Am Chromecast: Entwickleroptionen freischalten
 
@@ -71,7 +67,7 @@ adb connect 192.168.137.57:41567   # Verbinden-Adresse
 ### 5. Installieren und starten
 
 ```sh
-adb install /tmp/heypi-konsole-0.2.10.apk
+adb install /opt/heypi/current/tv/heypi-konsole.apk
 adb shell am start -n eu.e_ip.heypi/.KonsoleActivity -d 'https://hey.pi.e-ip.eu/konsole#token=…'
 ```
 
@@ -92,7 +88,7 @@ Ab Fassung 0.2.12 steht die App auch auf einem Fire TV Stick mit Fire OS in der 
 Steht der Stick im anderen Heimnetz (Bamberg), kommt die Konsole über die Kopplung der beiden Fritzboxen. Ist die Kopplung weg, meldet die App „HeyPi ist nicht erreichbar“ und versucht es alle 30 Sekunden neu. Unten steht das Wetter des Orts, zu dessen Netz der Stick gehört.
 
 1. Am Stick: Einstellungen → Mein Fire TV → Info → siebenmal OK auf den Gerätenamen (etwa „Fire TV Stick 4K Max“), bis die Entwickleroptionen frei sind. Dann Mein Fire TV → Entwickleroptionen → „ADB-Debugging“ einschalten. Die IP-Adresse steht unter Mein Fire TV → Info → Netzwerk (am LAN-Adapter eine andere als im WLAN).
-2. Auf dem Pi (aus dem anderen Heimnetz per `ssh q0ochen@192.168.137.42`): die APK holen wie in Schritt 1, dann
+2. Auf dem Pi (aus dem anderen Heimnetz per `ssh q0ochen@192.168.137.42`):
 
    ```sh
    adb connect 192.168.178.XX:5555
@@ -112,7 +108,7 @@ Meist ist keine nötig: Die Seite kommt vom Pi und wird mit jedem HeyPi-Update n
 1. Downloader installieren und einmal erlauben, Apps zu installieren: am Fire TV unter Mein Fire TV → Entwickleroptionen → Apps unbekannter Herkunft, am Chromecast unter Einstellungen → Apps → Sicherheit und Einschränkungen → Unbekannte Quellen. Die Namen können je nach Fassung abweichen.
 2. In Downloader `https://hey.pi.e-ip.eu/heypi.apk` eingeben, laden lassen, „Installieren“. Schlüssel und ausgeblendeter Kalender bleiben.
 
-**Ohne festen Signaturschlüssel** (so baut GitHub die App, solange keiner hinterlegt ist) passt eine neue Fassung nicht über die alte; Downloader meldet dann „App nicht installiert“. Dann per adb: die APK wie in Schritt 1 holen, am Chromecast Kabelloses Debugging einschalten und `adb connect` mit der neuen Verbinden-Adresse (koppeln nicht noch einmal), am Fire TV „ADB-Debugging“ einschalten und `adb connect IP:5555`. Dann `adb uninstall eu.e_ip.heypi` und Schritt 5 ganz. Der Fernseher vergisst dabei den Schlüssel und den ausgeblendeten Kalender. Mit festem Schlüssel genügt per adb `adb install -r /tmp/heypi-konsole-<Version>.apk` – alles bleibt.
+**Ohne festen Signaturschlüssel** (so baut GitHub die App, solange keiner hinterlegt ist) passt eine neue Fassung nicht über die alte; Downloader meldet dann „App nicht installiert“. Dann per adb: am Chromecast Kabelloses Debugging einschalten und `adb connect` mit der neuen Verbinden-Adresse (koppeln nicht noch einmal), am Fire TV „ADB-Debugging“ einschalten und `adb connect IP:5555`. Dann `adb uninstall eu.e_ip.heypi` und Schritt 5 ganz. Der Fernseher vergisst dabei den Schlüssel und den ausgeblendeten Kalender. Mit festem Schlüssel genügt per adb `adb install -r /opt/heypi/current/tv/heypi-konsole.apk` – alles bleibt.
 
 ## Fester Signaturschlüssel
 
@@ -134,7 +130,7 @@ Der private Schlüssel landet dabei nur verschlüsselt auf der Karte. Die zweite
 | `KONSOLE_KEYSTORE_PASSWORT` | das Passwort von eben |
 | `KONSOLE_KEY_ALIAS` | `heypi` |
 
-Die Datei `heypi-konsole.p12` und das Passwort gut aufheben (etwa im Passwortmanager), nicht in einen Chat. Ohne sie passt eine spätere Fassung wieder nur nach Deinstallieren. Die App, die schon auf dem Fernseher liegt, hat noch einen Wegwerf-Schlüssel: einmal `adb uninstall eu.e_ip.heypi` und die neue Fassung installieren (Schritt 5), danach passt jede weitere – auch über Downloader.
+Die Datei `heypi-konsole.p12` und das Passwort gut aufheben (etwa im Passwortmanager), nicht in einen Chat. Ohne sie passt eine spätere Fassung wieder nur nach Deinstallieren. Mit dem festen Schlüssel signiert ist die App ab 0.2.14 (Zertifikat `CN=HeyPi-Konsole`). Eine ältere Fassung auf dem Fernseher hat noch einen Wegwerf-Schlüssel: einmal `adb uninstall eu.e_ip.heypi` und die neue Fassung installieren (Schritt 5), danach passt jede weitere – auch über Downloader.
 
 ## Wenn etwas nicht geht
 
