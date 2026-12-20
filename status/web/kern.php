@@ -18,11 +18,16 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && realpath((string) $_SERVER['SCRIPT_FIL
     exit;
 }
 
-const FASSUNG = '1.1';
+const FASSUNG = '1.2';
 const PI_NAME = '1337-Pi';
 /** So alt darf die letzte Meldung sein (Sekunden). Der Pi meldet sich alle 120 s; ein Neustart oder der Wechsel ins WLAN passt hinein. */
 const GRENZE = 360;
 const VERLAUF_LAENGE = 40;
+/** Der Tagesverlauf reicht 24 Stunden zurück, in Fächern zu 10 Minuten. */
+const TAG = 86400;
+const FACH = 600;
+/** Der Melder fasst Störungen zusammen, die näher als 300 s beieinander liegen. Hier etwas weniger, die Zeiten schwanken um Sekunden. */
+const STOERUNG_ABSTAND = 240;
 
 // Ab hier wird es orange
 const HEISS = 80.0;              // °C, drei Meldungen hintereinander; dort nimmt der Pi den Takt zurück
@@ -115,6 +120,11 @@ function werte_saeubern(array $roh): array
     }
     if (isset($roh['netz']) && in_array($roh['netz'], ['kabel', 'heim', 'notweg', 'ausweich', 'fehlt'], true)) {
         $werte['netz'] = $roh['netz'];
+    }
+    if (isset($roh['stoerungen_tag']) && is_array($roh['stoerungen_tag'])) {
+        $werte['stoerungen_tag'] = array_slice(array_values(array_filter($roh['stoerungen_tag'], function ($s): bool {
+            return is_array($s) && array_keys($s) === [0, 1] && is_int($s[0]) && is_int($s[1]) && $s[0] >= $s[1] && $s[1] >= 0 && $s[0] <= 2 * TAG;
+        })), -100);
     }
     $werte['dienste'] = [];
     foreach (DIENSTE as $dienst => $_) {
@@ -258,6 +268,7 @@ function aufnehmen(?array $alt, array $werte, int $jetzt, ?string $einblicke = n
         'alle' => array_column($hinweise, 'text'),
         'seit' => $wechsel ? $jetzt : (int) $alt['seit'],
         'verlauf' => array_slice($verlauf, -VERLAUF_LAENGE),
+        'tag' => tag_fortschreiben($alt, $werte, $jetzt),
         'werte' => $werte,
         'einblicke' => $einblicke ?? $alt['einblicke'] ?? null,
     ];
@@ -268,6 +279,101 @@ function ausfall_eintrag(int $zuletzt): array
 {
     // `ab`: Der Ausfall begann nach der letzten Meldung, rot wurde es erst GRENZE später.
     return ['zeit' => $zuletzt + GRENZE, 'ab' => $zuletzt, 'stufe' => 'rot', 'text' => 'Nicht erreichbar seit ' . zeitpunkt($zuletzt), 'alle' => []];
+}
+
+/** Wo der Tagesverlauf links anfängt: 144 Fächer, das letzte läuft gerade. */
+function tag_beginn(int $jetzt): int
+{
+    return (intdiv($jetzt, FACH) + 1) * FACH - TAG;
+}
+
+/**
+ * Der Weg ins Internet, wie ihn der Wächter sieht: „kabel“, „heim“ (WLAN, so gewollt), „notweg“ (WLAN statt Kabel), „ausweich“ (Vodafone)
+ * oder „unbekannt“.
+ *
+ * @param array<string, mixed> $w
+ */
+function weg(array $w): string
+{
+    $netz = $w['netz'] ?? 'fehlt';
+    return $netz === 'fehlt' || ($w['netz_alter'] ?? 0) > 300 ? 'unbekannt' : $netz;
+}
+
+/**
+ * Schreibt den Tagesverlauf für die Einblicke fort: je Fach die höchste Temperatur, der Weg ins Internet mit jedem Wechsel (er gilt
+ * bis zum nächsten; „still“ heißt: keine Meldung) und Beginn und Ende jeder Störung.
+ *
+ * @param array<string, mixed>|null $alt
+ * @param array<string, mixed> $werte
+ * @return array{seit: int, temperatur: array<int, int|float>, wege: list<array{0: int, 1: string}>, stoerungen: list<array{0: int, 1: int}>}
+ */
+function tag_fortschreiben(?array $alt, array $werte, int $jetzt): array
+{
+    $weg = weg($werte);
+    $tag = $alt['tag'] ?? ['seit' => $jetzt, 'temperatur' => [], 'wege' => wege_aus_verlauf($alt['verlauf'] ?? [], $weg), 'stoerungen' => []];
+    $ab = tag_beginn($jetzt);
+
+    if (isset($werte['temperatur'])) {
+        $fach = intdiv($jetzt, FACH);
+        $tag['temperatur'][$fach] = max($werte['temperatur'], $tag['temperatur'][$fach] ?? $werte['temperatur']);
+    }
+    $tag['temperatur'] = array_filter($tag['temperatur'], function (int $fach) use ($ab): bool {
+        return $fach * FACH >= $ab;
+    }, ARRAY_FILTER_USE_KEY);
+
+    $zuletzt = $alt === null ? $jetzt : (int) $alt['empfangen'];
+    $still = $jetzt - $zuletzt > GRENZE;
+    if ($still) {
+        $tag['wege'][] = [$zuletzt, 'still'];
+    }
+    if ($tag['wege'] === [] || end($tag['wege'])[1] !== $weg) {
+        // Die Meldungen kommen alle 2 Minuten, der Wächter weiß es genauer: seit wann der neue Weg läuft.
+        $beginn = $jetzt - (int) ($werte['netz_dauer'] ?? 0);
+        $tag['wege'][] = [!$still && $beginn > $zuletzt ? $beginn : $jetzt, $weg];
+    }
+    while (count($tag['wege']) > 1 && $tag['wege'][1][0] <= $ab) {
+        array_shift($tag['wege']);
+    }
+
+    foreach ($werte['stoerungen_tag'] ?? [] as [$vor, $bis]) {
+        $neu = [$jetzt - $vor, $jetzt - $bis];
+        foreach ($tag['stoerungen'] as $i => $alt) {
+            // Jede Störung kommt einen Tag lang mit jeder Meldung wieder. Dauert sie an, wächst sie; in der kurzen Liste des
+            // Wächters kann ihr Anfang schon fehlen.
+            if ($neu[0] < $alt[1] + STOERUNG_ABSTAND && $neu[1] > $alt[0] - STOERUNG_ABSTAND) {
+                $tag['stoerungen'][$i] = [min($alt[0], $neu[0]), max($alt[1], $neu[1])];
+                continue 2;
+            }
+        }
+        $tag['stoerungen'][] = $neu;
+    }
+    $tag['stoerungen'] = array_values(array_filter($tag['stoerungen'], function (array $s) use ($ab): bool {
+        return $s[1] >= $ab;
+    }));
+    return $tag;
+}
+
+/**
+ * Bis Fassung 1.1 gab es keinen Tagesverlauf. Den Weg ins Internet kennt aber auch der Verlauf der Zeile: Damit ist er gleich da.
+ *
+ * @param list<array<string, mixed>> $verlauf
+ * @return list<array{0: int, 1: string}>
+ */
+function wege_aus_verlauf(array $verlauf, string $jetziger): array
+{
+    $anders = ['Kabel gestört, läuft über WLAN' => 'notweg', 'Internet gestört, läuft über Vodafone' => 'ausweich', 'Internet-Wächter läuft nicht' => 'unbekannt'];
+    $wege = [];
+    foreach ($verlauf as $e) {
+        $weg = $jetziger === 'heim' ? 'heim' : 'kabel';
+        foreach (array_intersect_key($anders, array_flip($e['alle'])) as $gemeldet) {
+            $weg = $gemeldet;
+        }
+        $weg = $e['stufe'] === 'rot' ? 'still' : $weg;
+        if ($wege === [] || end($wege)[1] !== $weg) {
+            $wege[] = [(int) ($e['ab'] ?? $e['zeit']), $weg];
+        }
+    }
+    return $wege;
 }
 
 /**

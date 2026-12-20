@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""statusmelder 1.1 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
+"""statusmelder 1.2 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
 
 Läuft als Benutzerdienst, ohne sudo. Liest nur: Auslastung, Temperatur, Speicher, Dienste, Kernelmeldungen und den
 Zustand des Wächters „internetstabilitaet“. Gedeutet wird auf der Statusseite (status/web/kern.php), der Pi schickt nur Werte:
@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-FASSUNG = "1.1"
+FASSUNG = "1.2"
 TAKT = 120              # Sekunden zwischen zwei Meldungen
 NOCHMAL = 20            # nach einer gescheiterten Meldung; nach drei Minuten ohne Erfolg im Minutentakt
 KERNEL_TAKT = 600       # so oft die Kernelmeldungen durchsehen (das Journal zu lesen kostet am meisten)
@@ -56,6 +56,7 @@ WEG_SEIT = {"kabel": "kabel_gut_seit", "heim": None, "notweg": "notweg_seit", "a
 STOERUNG = re.compile(r"^(Kabel gestoert:|Kein Internet )")
 WAECHTER_START = "Funk an (nach dem Start"
 STOERUNGEN_FENSTER = 6 * 3600
+TAG = 24 * 3600          # so weit zurück reicht der Verlauf auf der Statusseite
 EINE_STOERUNG = 300      # was so dicht aufeinander folgt, zählt als eine Störung
 NACH_DEM_START = 180     # beim Hochfahren hat das Kabel kurz keine Adresse, das ist keine Störung
 
@@ -180,10 +181,9 @@ def kernel_fehler():
     return {name: sum(1 for z in zeilen if muster.search(z)) for name, muster in KERNEL_FEHLER.items()}
 
 
-def stoerungen(ereignisse, jetzt, start):
-    """Netzstörungen aus den Ereignissen des Wächters: Anzahl in den letzten 6 Stunden (dicht beieinander = eine) und der
-    Zeitpunkt der letzten überhaupt; None, wenn der Wächter keine mehr in seiner Liste hat."""
-    anzahl, zuletzt, letzte, waechter_start = 0, float("-inf"), None, float("-inf")
+def stoerungen(ereignisse, start):
+    """Netzstörungen aus den Ereignissen des Wächters, jede als [Beginn, letztes Ereignis]; dicht beieinander = eine."""
+    liste, waechter_start = [], float("-inf")
     for e in ereignisse if isinstance(ereignisse, list) else []:
         zeit, text = (e.get("zeit"), e.get("text")) if isinstance(e, dict) else (None, None)
         if not isinstance(zeit, (int, float)) or not isinstance(text, str):
@@ -192,13 +192,11 @@ def stoerungen(ereignisse, jetzt, start):
             waechter_start = zeit
         if not STOERUNG.match(text) or 0 <= zeit - waechter_start < NACH_DEM_START or 0 <= zeit - start < NACH_DEM_START:
             continue
-        letzte = zeit
-        if zeit < jetzt - STOERUNGEN_FENSTER:
-            continue
-        if zeit - zuletzt >= EINE_STOERUNG:
-            anzahl += 1
-        zuletzt = zeit
-    return anzahl, letzte
+        if liste and zeit - liste[-1][1] < EINE_STOERUNG:
+            liste[-1][1] = zeit
+        else:
+            liste.append([zeit, zeit])
+    return liste
 
 
 def netz(jetzt, laeuft):
@@ -214,8 +212,10 @@ def netz(jetzt, laeuft):
 
     werte["netz_alter"] = alter(st.get("stand"))
     werte["netz_dauer"] = alter(st.get(WEG_SEIT.get(modus)))
-    werte["stoerungen"], letzte = stoerungen(json_lesen(WAECHTER_EREIGNISSE).get("ereignisse"), jetzt, jetzt - (laeuft or 0))
-    werte["stoerung_alter"] = alter(letzte)
+    liste = stoerungen(json_lesen(WAECHTER_EREIGNISSE).get("ereignisse"), jetzt - (laeuft or 0))
+    werte["stoerungen"] = sum(1 for _, ende in liste if ende >= jetzt - STOERUNGEN_FENSTER)
+    werte["stoerung_alter"] = alter(liste[-1][1]) if liste else None
+    werte["stoerungen_tag"] = [[alter(beginn), alter(ende)] for beginn, ende in liste if ende >= jetzt - TAG]
     return werte
 
 

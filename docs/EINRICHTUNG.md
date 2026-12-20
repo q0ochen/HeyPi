@@ -148,7 +148,7 @@ Der Befehl prüft die Schreibweise, startet HeyPi neu und zeigt das Wetter je Or
 
 ## 10. Statuszeile (ab 0.2.11)
 
-Unter der Lautstärke steht in der Web-App, wie es dem Pi geht: „Pi: Alles in Ordnung“ in Grün, sonst in Orange mit dem Grund oder in Rot, wenn er sich nicht mehr meldet. Antippen öffnet die Statusseite. Ab 0.2.13 zeigt sie dann auch die Werte dahinter: Auslastung, Internet, Dienste, Stabilität und frühere Auffälligkeiten. Wer nur die Adresse kennt, sieht weiter nur die Zeile. Einrichtung und Grenzwerte: [status/README.md](../status/README.md).
+Unter der Lautstärke steht in der Web-App, wie es dem Pi geht: „Pi: Alles in Ordnung“ in Grün, sonst in Orange mit dem Grund oder in Rot, wenn er sich nicht mehr meldet. Antippen öffnet die Statusseite. Ab 0.2.13 zeigt sie dann auch die Werte dahinter: die letzten 24 Stunden, Auslastung, Internet, Dienste, Stabilität und frühere Auffälligkeiten. Wer nur die Adresse kennt, sieht weiter nur die Zeile. Einrichtung und Grenzwerte: [status/README.md](../status/README.md).
 
 - `sudo heypi update` trägt `https://status.pi.e-ip.eu` von selbst ein, sobald es die Seite gibt. `sudo heypi statusseite` zeigt, was eingetragen ist und was die Seite gerade sagt, `sudo heypi statusseite aus` schaltet die Zeile ab.
 - Damit auch Rot zu sehen ist, merkt sich das Gerät die Oberfläche von HeyPi beim ersten Öffnen. Danach geht die Web-App auch auf, wenn der Pi aus ist oder das VPN fehlt. Solange der Pi antwortet, gilt immer seine Fassung.

@@ -183,12 +183,15 @@ X''')
 
 
 class Stoerungen(Grundlage):
-    def zaehle(self, *ereignisse, start=0):
-        """Anzahl der Störungen; vor wie vielen Minuten die letzte war, steht danach in self.letzte."""
+    def zaehle(self, *ereignisse, start=900_000):
+        """Anzahl der Störungen in 6 Stunden. Vor wie vielen Minuten die letzte war, steht danach in self.letzte; die der letzten
+        24 Stunden mit Beginn und Ende in self.tag."""
         jetzt = 1_000_000
-        anzahl, letzte = self.m.stoerungen([{"zeit": jetzt - minuten * 60, "text": t} for minuten, t in ereignisse], jetzt, jetzt - start if start else 0)
-        self.letzte = None if letzte is None else round((jetzt - letzte) / 60)
-        return anzahl
+        datei(self.m.WAECHTER_EREIGNISSE, json.dumps({"ereignisse": [{"zeit": jetzt - minuten * 60, "text": t} for minuten, t in ereignisse]}))
+        w = self.m.netz(jetzt, start)
+        self.letzte = None if w["stoerung_alter"] is None else round(w["stoerung_alter"] / 60)
+        self.tag = [(round(beginn / 60), round(ende / 60)) for beginn, ende in w["stoerungen_tag"]]
+        return w["stoerungen"]
 
     def test_der_19_dezember(self):
         # Nach dem Messprotokoll: 13:26, 13:43, 13:58 mit langem Ausfall ab 14:01, 14:25 dreimal, 15:07, 15:35 (gesehen um 17:25)
@@ -198,11 +201,15 @@ class Stoerungen(Grundlage):
                                      (202, "Notweg ueber das Heim-WLAN (Kabel seit 45 s gestoert)."), (186, "Zurueck am Kabel (…)."),
                                      (180, k), (179.6, k), (178, k), (138, k), (110, k)), 6)
         self.assertEqual(self.letzte, 110)
+        # Der Tagesverlauf reicht weiter zurück.
+        self.assertEqual(self.tag, [(510, 510), (380, 380), (239, 239), (222, 222), (207, 204), (180, 178), (138, 138), (110, 110)])
 
     def test_die_letzte_darf_laenger_her_sein(self):
         k = "Kabel gestoert: Fritzbox (192.168.137.1) ueber das Kabel nicht erreichbar."
-        self.assertEqual((self.zaehle((900, k), (700, k)), self.letzte), (0, 700))
-        self.assertEqual((self.zaehle((900, "Kabel wieder in Ordnung (war 15 s gestoert).")), self.letzte), (0, None))
+        self.assertEqual((self.zaehle((900, k), (700, k)), self.letzte, self.tag), (0, 700, [(900, 900), (700, 700)]))
+        self.assertEqual((self.zaehle((1500, k), (1441, k), (1439, k)), self.letzte, self.tag), (0, 1439, [(1441, 1439)]))
+        self.assertEqual((self.zaehle((364, k), (361, k), (358, k)), self.tag), (1, [(364, 358)]))      # sie dauerte bis in die 6 Stunden hinein
+        self.assertEqual((self.zaehle((900, "Kabel wieder in Ordnung (war 15 s gestoert).")), self.letzte, self.tag), (0, None, []))
 
     def test_hochfahren_ist_keine_stoerung(self):
         k = "Kabel gestoert: keine Adresse am Kabel."
@@ -218,7 +225,7 @@ class Stoerungen(Grundlage):
 
     def test_unsinn(self):
         for x in (None, {}, [None, 3, {"zeit": "x", "text": "Kabel gestoert: x"}, {"zeit": 1}]):
-            self.assertEqual(self.m.stoerungen(x, 1e6, 0), (0, None))
+            self.assertEqual(self.m.stoerungen(x, 0), [])
 
 
 class Neustart(Grundlage):
@@ -326,7 +333,7 @@ m.dienst()
         self.assertEqual(p.returncode, 0, aus)
         self.assertIs(self.m.json_lesen(os.path.join(self.m.GEDAECHTNIS, "start.json"))["ende"], True)
         zeilen = aus.splitlines()
-        self.assertEqual(zeilen[0], f"statusmelder 1.1 läuft, Statusseite {self.ziel}")
+        self.assertEqual(zeilen[0], f"statusmelder {self.m.FASSUNG} läuft, Statusseite {self.ziel}")
         self.assertEqual(zeilen[1], "Meldung nicht angekommen: Statusseite antwortet mit 500")
         self.assertEqual(zeilen[2:], ["Meldung klappt wieder nach 1 Min.", "gruen: Alles in Ordnung", "orange: A · B", "beendet"])   # nur Änderungen
 

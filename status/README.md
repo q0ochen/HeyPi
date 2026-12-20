@@ -31,15 +31,18 @@ Fehlt ein einzelner Wert, ist das kein Alarm. In den ersten 10 Minuten nach dem 
 
 ## Einblicke
 
-Wer aus HeyPi kommt, sieht unter der Zeile auch die Werte der letzten Meldung:
+Wer aus HeyPi kommt, sieht unter der Zeile auch die Werte dahinter:
 
+- **Letzte 24 Stunden:** die Temperatur als Kurve (alle 10 Minuten der höchste Wert), darunter der Weg ins Internet. Kabel ist eine Linie, WLAN und Vodafone stehen als Block heraus, „keine Meldung“ ist ein leerer Kasten, eine kurze Störung ein Punkt. Finger, Maus oder Pfeiltasten zeigen die Werte zu einer Zeit.
 - **Auslastung:** Temperatur, Prozessor, Arbeitsspeicher und SD-Karte, je mit einem Balken bis zur Grenze
 - **Internet:** Kabel, WLAN oder Vodafone und seit wann, dazu Störungen in 6 Stunden und wann die letzte war
 - **Dienste:** welche der sieben laufen
 - **Stabilität:** Laufzeit, Strom, Fehler an SD-Karte und USB-Platte
 - **Frühere Auffälligkeiten:** die letzten sechs mit Beginn und Dauer
 
-Markiert ist, was über seiner Grenze liegt; bei grüner Zeile ist nichts markiert. Ist der Pi weg, stehen dort blass die letzten Werte vor dem Ausfall. Die Seite holt sich jede Minute die neue Fassung, solange sie zu sehen ist.
+Außer dem Verlauf ist das die letzte Meldung. Markiert ist, was über seiner Grenze liegt; bei grüner Zeile ist nichts markiert. Ist der Pi weg, stehen dort blass die letzten Werte vor dem Ausfall. Die Seite holt sich jede Minute die neue Fassung, solange sie zu sehen ist.
+
+Den Verlauf führt die Statusseite selbst (`tag` in `daten/stand.json`, ein paar Kilobyte). Wann der Weg gewechselt hat und wann eine Störung begann, weiß der Wächter auf die Sekunde genau, der Pi schickt es mit. Beim ersten Mal kommt der Weg der letzten Stunden aus dem Verlauf der Zeile; die Temperaturkurve braucht einen Tag, bis sie voll ist.
 
 Aufbereitet und gezeichnet wird in `web/einblicke.php`. Steuern lässt sich von hier nichts: Der Webspace kommt nicht ins Heimnetz.
 
@@ -68,7 +71,7 @@ Melden kann nur, wer den Meldeschlüssel hat: Er liegt auf dem Pi in `~/.config/
    ```
 
    Es lädt die Seite über den SSH-Zugang aus `~/.config/lima-upload` hoch, richtet den Melder als Benutzerdienst ein und prüft alles. Ein zweiter Lauf erneuert beides.
-3. HeyPi ab 0.2.11 trägt die Statusseite beim nächsten `sudo heypi update` selbst ein. Von Hand: `sudo heypi statusseite https://status.pi.e-ip.eu`, abschalten mit `aus`. Die Einblicke brauchen HeyPi ab 0.2.13 und das Skript ab Fassung 1.2; die Reihenfolge ist egal.
+3. HeyPi ab 0.2.11 trägt die Statusseite beim nächsten `sudo heypi update` selbst ein. Von Hand: `sudo heypi statusseite https://status.pi.e-ip.eu`, abschalten mit `aus`. Die Einblicke brauchen HeyPi ab 0.2.13 und das Skript ab Fassung 1.2 (die letzten 24 Stunden ab 1.3); die Reihenfolge ist egal.
 
 Nachsehen: `bash ~/Claude/statusmonitor-einrichten.sh stand`. Zurück: dasselbe mit `zurueck`.
 

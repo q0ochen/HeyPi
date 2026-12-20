@@ -17,6 +17,11 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && realpath((string) $_SERVER['SCRIPT_FIL
 
 /** So viele frühere Auffälligkeiten zeigt die Seite; der Feed hat mehr. */
 const FRUEHER_ZEIGEN = 6;
+/** Wie die Wege ins Internet im Tagesverlauf heißen: allein und im Satz. */
+const WEGE = ['kabel' => 'Kabel', 'heim' => 'WLAN', 'notweg' => 'WLAN', 'ausweich' => 'Vodafone', 'still' => 'keine Meldung', 'unbekannt' => 'unbekannt'];
+const WEGE_IM_SATZ = ['kabel' => 'über Kabel', 'heim' => 'über WLAN', 'notweg' => 'über WLAN', 'ausweich' => 'über Vodafone', 'still' => 'ohne Meldung', 'unbekannt' => 'unbekannt'];
+/** Der Normalfall; alles andere sticht heraus. */
+const WEGE_NORMAL = ['kabel' => true, 'heim' => true];
 
 /**
  * Darf diese Anfrage die Werte sehen? „ohne“: kein Schlüssel dabei; „offen“: der Pi hat noch keinen Fingerabdruck geschickt;
@@ -171,6 +176,133 @@ function frueher(array $stand, int $jetzt): array
     return $liste;
 }
 
+/**
+ * Die letzten 24 Stunden, fertig zum Zeichnen. Stellen sind Anteile der Breite oder Höhe (0 bis 1), von links und von oben.
+ * `faecher`: 144 Fächer zu 10 Minuten, je Fach die Angaben beim Ablesen (Wert und was blass dahinter steht). `null`: noch nichts da.
+ *
+ * @param array<string, mixed> $stand
+ * @return ?array<string, mixed>
+ */
+function tagesverlauf(array $stand, int $jetzt): ?array
+{
+    if (!isset($stand['tag'])) {
+        return null;
+    }
+    $ab = tag_beginn($jetzt);
+    $stelle = function (int $zeit) use ($ab): float {
+        return max(0, $zeit - $ab) / TAG;
+    };
+
+    // Der Weg ins Internet: zusammenhängende Abschnitte, der letzte läuft noch.
+    $wege = $stand['tag']['wege'];
+    if ($jetzt - (int) $stand['empfangen'] > GRENZE) {
+        $wege[] = [(int) $stand['empfangen'], 'still'];
+    }
+    $abschnitte = [];
+    foreach ($wege as $i => [$beginn, $weg]) {
+        $ende = $wege[$i + 1][0] ?? $jetzt;
+        if ($ende > $ab && $ende > $beginn) {
+            $abschnitte[] = ['weg' => $weg, 'beginn' => $beginn, 'ende' => $ende, 'laeuft' => !isset($wege[$i + 1]), 'sticht' => !isset(WEGE_NORMAL[$weg])];
+        }
+    }
+    // Eine Störung, nach der es über WLAN oder Vodafone weiterging, ist dort schon zu sehen; Punkte bekommen nur die anderen.
+    $stoerungen = array_column(array_filter($stand['tag']['stoerungen'], function (array $s) use ($ab): bool {
+        return $s[1] >= $ab;
+    }), 0);
+    $punkte = array_values(array_filter($stoerungen, function (int $zeit) use ($abschnitte): bool {
+        foreach ($abschnitte as $a) {
+            if ($a['sticht'] && $zeit > $a['beginn'] - FACH && $zeit < $a['ende']) {
+                return false;
+            }
+        }
+        return true;
+    }));
+
+    $temperatur = $stand['tag']['temperatur'];
+    $faecher = [];
+    for ($i = 0; $i < TAG / FACH; $i++) {
+        $beginn = $ab + $i * FACH;
+        $uhr = date('H:i', $beginn) . ' Uhr';
+        $grad = $temperatur[intdiv($beginn, FACH)] ?? null;
+        $netz = ['kein Wert', $uhr];
+        foreach ($abschnitte as $a) {
+            if ($a['ende'] > $beginn && $a['beginn'] < $beginn + FACH) {
+                $netz[0] = WEGE[$a['weg']];
+                if ($a['sticht']) {
+                    $netz[1] = zeitraum($a['beginn'], $a['laeuft'] ? null : $a['ende']);
+                    break;
+                }
+            }
+        }
+        foreach ($punkte as $zeit) {
+            if ($netz[1] === $uhr && $zeit >= $beginn && $zeit < $beginn + FACH) {
+                $netz[1] = 'Störung ' . date('H:i', $zeit) . ' Uhr';
+            }
+        }
+        $faecher[] = ['grad' => $grad, 'temperatur' => [$grad === null ? 'kein Wert' : komma((float) $grad, 1) . ' °C', $uhr], 'netz' => $netz];
+    }
+    $grade = array_filter(array_column($faecher, 'grad'), 'is_numeric');
+    return [
+        'ab' => $ab,
+        'faecher' => $faecher,
+        'grade' => array_values($grade),
+        'stoerungen' => count($stoerungen),
+        'abschnitte' => array_map(function (array $a) use ($stelle): array {
+            return $a + ['links' => $stelle($a['beginn']), 'breite' => $stelle($a['ende']) - $stelle($a['beginn'])];
+        }, $abschnitte),
+        'punkte' => array_map($stelle, $punkte),
+        'stunden' => tag_stunden($ab),
+        'skala' => $grade === [] ? null : skala((float) min($grade), (float) max($grade)),
+    ];
+}
+
+/** „14:37–15:02 Uhr“ oder „seit 14:37 Uhr“. */
+function zeitraum(int $beginn, ?int $ende): string
+{
+    return $ende === null ? 'seit ' . date('H:i', $beginn) . ' Uhr' : date('H:i', $beginn) . '–' . date('H:i', $ende) . ' Uhr';
+}
+
+/**
+ * Wo im Tagesverlauf 0, 6, 12 und 18 Uhr liegen. Gesucht wird von Stunde zu Stunde: So stimmt es auch, wenn die Uhr umgestellt wird.
+ *
+ * @return list<array{uhr: string, links: float}>
+ */
+function tag_stunden(int $ab): array
+{
+    $stunden = [];
+    for ($zeit = (int) ceil($ab / 3600) * 3600; $zeit < $ab + TAG; $zeit += 3600) {
+        if ((int) date('G', $zeit) % 6 === 0) {
+            $stunden[] = ['uhr' => date('G', $zeit) . ' Uhr', 'links' => ($zeit - $ab) / TAG];
+        }
+    }
+    return $stunden;
+}
+
+/**
+ * Runde Grenzen für die Temperatur, mindestens 10 Grad auseinander: Ein ruhiger Tag soll auch ruhig aussehen.
+ *
+ * @return array{unten: int, oben: int, linien: list<int>}
+ */
+function skala(float $min, float $max): array
+{
+    $unten = (int) floor(($min - 1) / 5) * 5;
+    $oben = (int) ceil(($max + 1) / 5) * 5;
+    if ($oben - $unten < 10) {
+        // Dorthin erweitern, wo die Kurve näher am Rand ist.
+        if ($min - $unten < $oben - $max) {
+            $unten -= 5;
+        } else {
+            $oben += 5;
+        }
+    }
+    if ($oben >= HEISS) {
+        // Über der Grenze muss noch Platz für ihren Namen sein.
+        $oben = max($oben, (int) HEISS + 10);
+    }
+    $schritt = $oben - $unten > 40 ? 20 : ($oben - $unten > 15 ? 10 : 5);
+    return ['unten' => $unten, 'oben' => $oben, 'linien' => range((int) ceil($unten / $schritt) * $schritt, $oben, $schritt)];
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Ausgabe
 
@@ -201,13 +333,131 @@ function angaben_html(string $titel, array $angaben): string
     return $html . "</ul></section>\n";
 }
 
+function prozent(float $anteil): string
+{
+    return number_format($anteil * 100, 2, '.', '') . '%';
+}
+
+/** @param array<string, mixed> $t aus tagesverlauf() */
+function kurve_html(array $t): string
+{
+    ['unten' => $unten, 'oben' => $oben, 'linien' => $linien] = $t['skala'];
+    $hoehe = function (float $grad) use ($unten, $oben): float {
+        return ($oben - $grad) / ($oben - $unten);
+    };
+    $html = '<div class="bild kurve" aria-hidden="true">';
+    foreach ($linien as $grad) {
+        $html .= $grad == HEISS
+            ? '<span class="grenze" style="top:' . prozent($hoehe($grad)) . '"><small>Grenze ' . $grad . ' °C</small></span>'
+            : '<span class="linie" style="top:' . prozent($hoehe($grad)) . '"><small>' . $grad . ' °C</small></span>';
+    }
+    foreach ($t['stunden'] as $s) {
+        $html .= '<span class="stunde" style="left:' . prozent($s['links']) . '"></span>';
+    }
+    $pfad = '';
+    $vorher = null;
+    $punkt = [0.0, 0.0];
+    foreach ($t['faecher'] as $i => $f) {
+        if ($f['grad'] !== null) {
+            $punkt = [($i + 0.5) / count($t['faecher']), $hoehe((float) $f['grad'])];
+            $stelle = round($punkt[0] * 1440, 1) . ' ' . round($punkt[1] * 100, 1);
+            // Nach einer Lücke setzt die Kurve neu an; der winzige Strich macht auch einen einzelnen Wert sichtbar.
+            $pfad .= $vorher === null ? 'M' . $stelle . 'h.1' : 'L' . $stelle;
+        }
+        $vorher = $f['grad'];
+    }
+    return $html . '<svg viewBox="0 0 1440 100" preserveAspectRatio="none"><path d="' . $pfad . '"/></svg>'
+        . '<span class="punkt" style="left:' . prozent($punkt[0]) . ';top:' . prozent($punkt[1]) . '"></span><span class="zeiger"></span></div>';
+}
+
+/** @param array<string, mixed> $t aus tagesverlauf() */
+function band_html(array $t): string
+{
+    $html = '<div class="bild band" aria-hidden="true">';
+    foreach ($t['abschnitte'] as $a) {
+        $html .= '<span class="' . $a['weg'] . '" style="left:' . prozent($a['links']) . ';width:' . prozent($a['breite']) . '"></span>';
+    }
+    foreach ($t['punkte'] as $links) {
+        $html .= '<span class="stoerung" style="left:' . prozent($links) . '"></span>';
+    }
+    return $html . '<span class="zeiger"></span></div>';
+}
+
+/**
+ * Der Tagesverlauf: Temperatur als Kurve, darunter der Weg ins Internet als Band, beide auf derselben Zeitachse.
+ * Ablesen (Finger, Maus, Pfeiltasten) macht einblicke.js mit den Angaben je Fach.
+ *
+ * @param array<string, mixed> $stand
+ */
+function tag_html(array $stand, int $jetzt): string
+{
+    $t = tagesverlauf($stand, $jetzt);
+    if ($t === null) {
+        return '';
+    }
+    // Am ersten Tag reicht die Aufzeichnung noch nicht so weit zurück.
+    $seit = function (int $beginn) use ($t, $jetzt): array {
+        return $beginn > $t['ab'] ? ['seit ' . zeitpunkt($beginn, $jetzt)] : [];
+    };
+    $zeile = function (string $name, array $werte, array $dazu, string $bild): string {
+        // Wird es lang, bricht die Zeile zwischen den Angaben um und nicht mittendrin.
+        $text = '<span>' . implode(',</span> <span>', array_map('x', $werte)) . '</span>'
+            . ($dazu === [] ? '' : ' <small>' . implode(' ·</small> <small>', array_map('x', $dazu)) . '</small>');
+        return '<li><span class="name">' . x($name) . '</span> <span class="wert">' . $text . '</span><span class="wert dann"></span>' . "\n" . $bild . "</li>\n";
+    };
+    $html = "<section class=\"karte tag\"><h2>Letzte 24 Stunden</h2>\n<ul class=\"angaben\" tabindex=\"0\" aria-label=\"Verlauf, mit den Pfeiltasten abzulesen\">\n";
+    if ($t['skala'] !== null) {
+        $von = komma((float) min($t['grade']));
+        $bis = komma((float) max($t['grade']));
+        $html .= $zeile('Temperatur', [($von === $bis ? '' : $von . ' bis ') . $bis . ' °C'], $seit((int) $stand['tag']['seit']), kurve_html($t));
+    }
+
+    $dauern = [];
+    foreach ($t['abschnitte'] as $a) {
+        $dauern[$a['weg']] = ($dauern[$a['weg']] ?? 0) + $a['ende'] - max($a['beginn'], $t['ab']);
+    }
+    // Gleich nach dem Hochfahren weiß der Wächter noch nichts, das braucht niemand zu lesen.
+    $wege = array_filter($dauern, function (int $dauer, string $weg) use ($dauern): bool {
+        return $weg !== 'unbekannt' || $dauer >= ANLAUF || count($dauern) === 1;
+    }, ARRAY_FILTER_USE_BOTH);
+    $wert = [];
+    foreach (array_intersect_key(WEGE_IM_SATZ, array_diff_key($wege, WEGE_NORMAL)) as $weg => $wie) {
+        $wert[] = dauer($wege[$weg]) . ' ' . $wie;
+    }
+    if (count($wege) === 1 || $wert === []) {
+        $wert = [isset($wege['unbekannt']) ? 'unbekannt' : 'immer ' . implode(' oder ', array_intersect_key(WEGE_IM_SATZ, $wege))];
+    }
+    $dazu = $seit((int) $stand['tag']['wege'][0][0]);
+    if (isset($stand['werte']['stoerungen_tag'])) {
+        $dazu[] = $t['stoerungen'] === 0 ? 'keine Störung' : ($t['stoerungen'] === 1 ? '1 Störung' : $t['stoerungen'] . ' Störungen');
+    }
+    $html .= $zeile('Internet', $wert, $dazu, band_html($t)) . "</ul>\n<p class=\"uhrzeiten\" aria-hidden=\"true\">";
+    foreach ($t['stunden'] as $s) {
+        $html .= '<span style="left:' . prozent($s['links']) . '">' . $s['uhr'] . '</span>';
+    }
+    $html .= "</p>\n";
+
+    // Was heraussticht, braucht einen Namen; ein ruhiger Tag nicht.
+    if (array_diff_key($dauern, WEGE_NORMAL) !== [] || $t['punkte'] !== []) {
+        $html .= '<p class="legende" aria-hidden="true">';
+        foreach (array_intersect_key(WEGE, $dauern) as $weg => $name) {
+            $html .= '<span><i class="' . $weg . '"></i>' . x($name) . '</span>';
+        }
+        $html .= ($t['punkte'] === [] ? '' : '<span><i class="stoerung"></i>Störung</span>') . "</p>\n";
+    }
+    $ablesen = array_map(function (array $f): array {
+        return [$f['temperatur'], $f['netz']];
+    }, $t['faecher']);
+    return $html . '<script type="application/json">' . json_encode($ablesen, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) . "</script>\n</section>\n";
+}
+
 /** @param array<string, mixed> $stand */
 function einblicke_html(array $stand, int $jetzt): string
 {
     $e = einblicke($stand, $jetzt);
-    $html = $jetzt - (int) $stand['empfangen'] > GRENZE
+    $html = tag_html($stand, $jetzt) . ($jetzt - (int) $stand['empfangen'] > GRENZE
         ? "<p>Die letzten Werte vor dem Ausfall:</p>\n<div class=\"einblicke von-vorhin\">\n"
-        : "<div class=\"einblicke\">\n";
+        : "<div class=\"einblicke\">\n");
     $html .= "<div class=\"spalte\">\n" . angaben_html('Auslastung', $e['auslastung']) . angaben_html('Internet', $e['internet']);
 
     $dienste = dienste_liste($stand);

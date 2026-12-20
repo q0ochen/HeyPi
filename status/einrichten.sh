@@ -1,5 +1,5 @@
 #!/bin/bash
-# statusmonitor-einrichten.sh, Fassung 1.2 (20.12.2026): der Statusmonitor für den 1337-Pi
+# statusmonitor-einrichten.sh, Fassung 1.3 (20.12.2026): der Statusmonitor für den 1337-Pi
 #   Statusseite bei lima-city (Ordner /status): eine Zeile in Grün, Orange oder Rot, dazu RSS; über HeyPi auch die Werte dahinter
 #   Melder am Pi (Benutzerdienst statusmelder): schickt ihr alle 2 Minuten Auslastung, Internet und Stabilität
 # Aufruf ohne sudo:
@@ -53,7 +53,7 @@ auspacken() {
   cp -r "$hier/web" "$hier/pi" "$T/"
 }
 
-sag "== Statusmonitor einrichten (Skript 1.2), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
+sag "== Statusmonitor einrichten (Skript 1.3), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
 for p in python3 rsync ssh ssh-keygen curl systemctl journalctl; do command -v $p >/dev/null || aus "$p fehlt"; done
 auspacken && [ -f "$T/web/kern.php" ] && [ -f "$T/web/einblicke.js" ] && [ -f "$T/web/daten/.htaccess" ] && python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$T/pi/statusmelder" || aus "Das Skript ist beschädigt"
 FASSUNG="$(sed -n "s/^const FASSUNG = '\(.*\)';/\1/p" "$T/web/kern.php")"

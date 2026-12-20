@@ -21,7 +21,7 @@ const services = ["heypi", "music-assistant", "heypi-squeezelite", "cups", "ngin
 const GOOD = {
   format: 1, laeuft: 66_000, sauber: true, last: 0.31, kerne: 4, temperatur: 51.6, temperatur_dauer: 51.1, drossel: 0,
   ram_gesamt: 7818, ram_frei: 6409, sd_gesamt: 29_000, sd_frei: 12_200, sd_schreibbar: true, fehler_sd: 0, fehler_platte: 0, fehler_speicher: 0,
-  netz: "kabel", netz_alter: 8, netz_dauer: 30_000, stoerungen: 0, stoerung_alter: 31_000,
+  netz: "kabel", netz_alter: 8, netz_dauer: 30_000, stoerungen: 0, stoerung_alter: 31_000, stoerungen_tag: [[31_000, 31_000]],
   dienste: Object.fromEntries(services.map((name) => [name, "active"])), ausgefallen: 0,
 };
 /** Alles auf einmal kaputt: die längsten Texte auf der Seite. */
@@ -71,6 +71,28 @@ function age(seconds: number): void {
 }
 
 const insights = (page: Page) => page.locator(".einblicke");
+const day = (page: Page) => page.locator(".tag");
+/** Was im Tagesverlauf hinter „Temperatur“ und „Internet“ steht; beim Ablesen etwas anderes als sonst. */
+const dayValues = (page: Page) =>
+  page.evaluate(() => Array.from(document.querySelectorAll(".tag .wert")).filter((value) => getComputedStyle(value).visibility === "visible").map((value) => value.textContent));
+
+/** Schreibt der Statusseite einen ganzen Tag ins Gedächtnis: `ways` sind die Wege ins Internet, jeweils ab so vielen Minuten vor jetzt. */
+async function remember(ways: [minutesAgo: number, way: string][], degrees: (hoursAgo: number) => number): Promise<number> {
+  // Alle 10 Minuten rückt der Verlauf ein Fach weiter; mitten im Test soll das nicht sein.
+  const left = 600_000 - (Date.now() % 600_000);
+  if (left < 8000) await new Promise((resolve) => setTimeout(resolve, left + 100));
+  const file = join(dir, "daten", "stand.json");
+  const state = JSON.parse(readFileSync(file, "utf8")) as { empfangen: number; tag: object };
+  const now = state.empfangen;
+  const slot = Math.floor(now / 600);
+  const temperatur = Object.fromEntries(Array.from({ length: 144 }, (_, ago) => [slot - ago, degrees(ago / 6)]));
+  const wege = ways.map(([minutesAgo, way]) => [now - minutesAgo * 60, way]);
+  writeFileSync(file, JSON.stringify({ ...state, tag: { seit: now - 200_000, temperatur, wege, stoerungen: [[now - 31_000, now - 31_000]] } }));
+  return now;
+}
+/** Uhrzeit wie auf der Statusseite, `minutesAgo` vor `now`. */
+const clockTime = (now: number, minutesAgo: number) =>
+  new Date((now - minutesAgo * 60) * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
 
 /** Der abgeleitete Schlüssel, wie ihn der Link in HeyPi mitbringt. */
 async function linkFromHeyPi(page: Page): Promise<string> {
@@ -103,7 +125,7 @@ test("zeigt die Werte, wenn man aus HeyPi kommt, sonst nur die Zeile", async ({ 
   const response = await outside.goto(STATUS_PAGE);
   await expect(outside.locator("h1")).toHaveText("Alles in Ordnung");
   await expect(insights(outside)).toHaveCount(0);
-  expect(await response!.text()).not.toMatch(/Temperatur|52 °C|Music Assistant/);
+  expect(await response!.text()).not.toMatch(/Temperatur|52 °C|Music Assistant|Letzte 24 Stunden/);
 
   await page.goto(`${HEYPI}#token=${E2E_TOKEN}`);
   await expect(page.locator(".pi a")).toHaveText("Pi: Alles in Ordnung");
@@ -191,6 +213,87 @@ test("wartet, bis der Pi den Fingerabdruck gemeldet hat, und hält sich dann von
   expect(requests).toBe(5);
 });
 
+test("zeigt die letzten 24 Stunden, abzulesen mit Maus und Pfeiltasten", async ({ page, context }) => {
+  const link = await linkFromHeyPi(page);
+  await report(GOOD);
+  const now = await remember([[3000, "kabel"], [300, "notweg"], [270, "kabel"]], (hoursAgo) => (hoursAgo > 10 ? 60.4 : 50.2));
+  await context.clock.install();
+  await page.goto(link);
+  await expect(day(page)).toBeVisible();
+  expect(await dayValues(page)).toEqual(["50 bis 60 °C", "30 Min. über WLAN 1 Störung"]);
+  await expect(day(page).locator(".legende")).toHaveText("KabelWLANStörung");
+  // Die Kurve läuft von links nach rechts durch, die Temperaturen der Skala passen dazu.
+  await expect(day(page).locator(".kurve path")).toHaveAttribute("d", /^M5 [\d.]+h\.1(L[\d.]+ [\d.]+){143}$/);
+  await expect(day(page).locator(".linie")).toHaveText(["50 °C", "60 °C"]);
+
+  const fallback = (await day(page).locator(".band .notweg").boundingBox())!;
+  await page.mouse.move(fallback.x + fallback.width / 2, fallback.y + fallback.height / 2);
+  const reading = await dayValues(page);
+  expect(reading).toEqual([expect.stringMatching(/^50,2 °C \d\d:\d0 Uhr$/), `WLAN ${clockTime(now, 300)}–${clockTime(now, 270)} Uhr`]);
+  await expect(day(page).locator(".band .zeiger")).toBeVisible();
+  const slot = Number(await day(page).locator(".angaben").getAttribute("data-fach"));
+  // Das Auffrischen nimmt einem die Stelle nicht weg, auch nicht mit der Tastatur.
+  const refresh = async () => {
+    await page.evaluate(() => (document.querySelector("main")!.id = "vorher"));
+    await context.clock.runFor(60_000);
+    await expect(page.locator("main#vorher")).toHaveCount(0);
+  };
+  await refresh();
+  expect(await dayValues(page)).toEqual(reading);
+  await page.mouse.move(5, 5);
+  expect(await dayValues(page)).toEqual(["50 bis 60 °C", "30 Min. über WLAN 1 Störung"]);
+
+  // Mit der Tastatur geht es an derselben Stelle weiter, in Schritten zu 10 Minuten.
+  while ((await page.evaluate(() => document.activeElement?.className)) !== "angaben") await page.keyboard.press("Tab");
+  await page.keyboard.press("ArrowRight");
+  expect(await dayValues(page)).toEqual([expect.stringMatching(/^50,2 °C /), expect.stringMatching(/^WLAN |^Kabel /)]);
+  await expect(day(page).locator(".angaben")).toHaveAttribute("data-fach", String(slot + 1));
+  await refresh();
+  for (let step = 0; step < 200; step++) await page.keyboard.press("ArrowLeft");
+  expect(await dayValues(page)).toEqual([expect.stringMatching(/^60,4 °C /), expect.stringMatching(/^Kabel /)]);
+  await expect(day(page).locator(".angaben")).toHaveAttribute("data-fach", "0");
+});
+
+test.describe("am Handy", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 664 } });
+
+  test("liest der Finger im Verlauf ab, und hochschieben geht trotzdem", async ({ page, context }) => {
+    const link = await linkFromHeyPi(page);
+    await report(GOOD);
+    await remember([[3000, "kabel"], [700, "notweg"], [670, "kabel"], [400, "still"], [340, "kabel"]], (hoursAgo) => (hoursAgo > 12 ? 60.4 : 50.2));
+    await context.clock.install();
+    let requests = 0;
+    page.on("request", (request) => void (request.url() === STATUS_PAGE && requests++));
+    await page.goto(link);
+    await expect(day(page)).toBeVisible();
+    const summary = ["50 bis 60 °C", "30 Min. über WLAN, 60 Min. ohne Meldung 1 Störung"];
+    expect(await dayValues(page)).toEqual(summary);
+    const curve = (await day(page).locator(".kurve").boundingBox())!;
+    const touch = await context.newCDPSession(page);
+    const finger = async (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) => {
+      await touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: curve.x + x, y: curve.y + y }] });
+    };
+    // Quer über die Kurve: Die Karte bleibt stehen, die Werte wandern mit und bleiben nach dem Loslassen da.
+    const height = (await day(page).boundingBox())!.height;
+    await finger("touchStart", 20, 40);
+    await expect.poll(async () => (await dayValues(page))[0]).toMatch(/^60,4 °C /);
+    // Solange der Finger drauf ist, wartet das Auffrischen.
+    await context.clock.runFor(60_000);
+    expect(requests).toBe(2);
+    for (let x = 30; x <= curve.width - 20; x += 10) await finger("touchMove", x, 42);
+    await finger("touchEnd");
+    await expect.poll(async () => (await dayValues(page))[0]).toMatch(/^50,2 °C /);
+    expect((await day(page).boundingBox())!.height).toBe(height);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+    // Nach oben: Die Seite schiebt sich, abgelesen wird nichts mehr.
+    await finger("touchStart", 100, 60);
+    for (let y = 50; y >= -100; y -= 10) await finger("touchMove", 100, y);
+    await finger("touchEnd");
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(50);
+    expect(await dayValues(page)).toEqual(summary);
+  });
+});
+
 test("sagt es, wenn die Anzeige nicht mehr aktuell ist", async ({ page, context }) => {
   const link = await linkFromHeyPi(page);
   await report(GOOD);
@@ -213,6 +316,7 @@ for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     for (const values of [GOOD, BAD]) {
       await report(values);
+      if (values === BAD) await remember([[3000, "notweg"], [900, "ausweich"], [600, "still"], [500, "unbekannt"], [400, "kabel"]], (hoursAgo) => 45 + 2 * hoursAgo);
       await page.goto("about:blank");
       await page.goto(link);
       await expect(insights(page)).toBeVisible();

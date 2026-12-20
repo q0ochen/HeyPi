@@ -183,6 +183,117 @@ $v = null;
 for ($i = 0; $i < 60; $i++) $v = aufnehmen($v, $mit(['netz' => $i % 2 ? 'notweg' : 'kabel']), $jetzt + $i * 120);
 gleich(count(frueher($v, $jetzt + 60 * 120)), FRUEHER_ZEIGEN, 'höchstens so viele');
 
+// --- Tagesverlauf ------------------------------------------------------------------------------------------------
+// Meldungen von $ab bis $bis (Minuten nach $jetzt), alle 2 Minuten.
+$laufen = function (?array $s, int $ab, int $bis, array $anders = []) use ($mit, $jetzt): array {
+    for ($m = $ab; $m < $bis; $m += 2) {
+        $s = aufnehmen($s, $mit(is_callable($anders['je'] ?? null) ? $anders['je']($m) : $anders), $jetzt + $m * 60);
+    }
+    return $s;
+};
+$uhren = function (array $wege): array { return array_map(function ($w) { return date('H:i:s', $w[0]) . ' ' . $w[1]; }, $wege); };
+
+$s = $laufen(null, 0, 2);
+gleich($s['tag'], ['seit' => $jetzt, 'temperatur' => [intdiv($jetzt, 600) => 52.1], 'wege' => [[$jetzt, 'kabel']], 'stoerungen' => []], 'die erste Meldung');
+$s = $laufen($s, 2, 10, ['temperatur' => 55.4]);
+$s = $laufen($s, 10, 12, ['temperatur' => 50]);
+gleich($s['tag']['temperatur'], [intdiv($jetzt, 600) => 55.4, intdiv($jetzt, 600) + 1 => 55.4], 'je 10 Minuten zählt die höchste Temperatur');
+$s = $laufen(null, 0, 26 * 60);
+gleich([count($s['tag']['temperatur']), array_key_first($s['tag']['temperatur']) * 600, $s['tag']['wege']], [144, tag_beginn((int) $s['empfangen']), [[$jetzt, 'kabel']]], 'nach einem Tag fällt das Älteste weg');
+gleich(json_decode(json_encode($s), true)['tag'], $s['tag'], 'übersteht das Speichern');
+
+// 17:25 Kabel, ab 17:35:45 Notweg (der Wächter weiß es auf die Sekunde), ab 17:57 wieder am Kabel, das schon seit 17:50 gut ist.
+$s = $laufen(null, 0, 12);
+$s = $laufen($s, 12, 32, ['je' => function (int $m): array { return ['netz' => 'notweg', 'netz_dauer' => $m * 60 - 645]; }]);
+$s = $laufen($s, 32, 40, ['je' => function (int $m): array { return ['netz_dauer' => ($m - 25) * 60]; }]);
+gleich($uhren($s['tag']['wege']), ['17:25:00 kabel', '17:35:45 notweg', '17:57:00 kabel'], 'wann der Weg gewechselt hat');
+$s = $laufen($s, 100, 110, ['je' => function (int $m): array { return ['netz' => 'ausweich', 'netz_dauer' => ($m - 70) * 60]; }]);
+gleich(array_slice($uhren($s['tag']['wege']), 2), ['17:57:00 kabel', '18:03:00 still', '19:05:00 ausweich'], 'ein Ausfall dauert bis zur ersten Meldung danach');
+$s = $laufen($s, 110, 112, ['netz' => 'fehlt']);
+gleich(end($s['tag']['wege'])[1], 'unbekannt', 'ohne Wächter ist der Weg unbekannt');
+gleich(preg_replace('/[\d. ]+/', '', explode('"', explode('<path d="', tag_html($s, (int) $s['empfangen']))[1])[0]), 'MhLLLLMhL', 'wo Werte fehlen, reißt die Kurve ab');
+$s = $laufen($s, 112, 27 * 60);
+gleich($uhren($s['tag']['wege']), ['19:17:00 kabel'], 'was länger als einen Tag vorbei ist, fällt weg');
+
+// Störungen kommen einen Tag lang mit jeder Meldung wieder: Sekunden Unterschied, wachsend, später ohne ihren Anfang.
+$s = $laufen(null, 0, 4, ['stoerungen_tag' => [[3000, 3000]]]);
+$s = $laufen($s, 4, 6, ['stoerungen_tag' => [[3243, 3236], [100, 100]]]);
+gleich($s['tag']['stoerungen'], [[$jetzt - 3003, $jetzt - 2880], [$jetzt + 140, $jetzt + 140]], 'zwei Störungen, die erste einmal gezählt');
+$s = $laufen($s, 10, 12, ['stoerungen_tag' => [[290, 20]]]);
+gleich(end($s['tag']['stoerungen']), [$jetzt + 140, $jetzt + 580], 'sie dauert an, ihr Anfang fehlt in der Liste schon');
+$s = $laufen($s, 23 * 60 + 20, 23 * 60 + 22);
+gleich(count($s['tag']['stoerungen']), 1, 'nach einem Tag vergessen');
+gleich($mit(['stoerungen_tag' => [[5, 3], [3, 5], 7, 'x', [1], [-1, -2], [1.5, 1], [99999999, 1], [5, 3, 1], ['a' => 1]]])['stoerungen_tag'], [[5, 3]], 'Unsinn fällt weg');
+
+// Bis Fassung 1.1 gab es keinen Tagesverlauf: Der Weg kommt beim ersten Mal aus dem Verlauf der Zeile.
+$s = $laufen(null, 0, 10, ['stoerungen' => 3]);
+$s = $laufen($s, 10, 30, ['netz' => 'notweg', 'ausgefallen' => 1]);
+$s = $laufen($s, 30, 40, ['netz' => 'notweg']);
+$s = $laufen($s, 40, 50);
+$s = $laufen($s, 90, 100, ['netz' => 'ausweich']);
+unset($s['tag']);
+$s = $laufen($s, 100, 102);
+gleich($uhren($s['tag']['wege']), ['17:25:00 kabel', '17:35:00 notweg', '18:05:00 kabel', '18:13:00 still', '18:55:00 ausweich', '19:05:00 kabel'], 'Übergang von Fassung 1.1');
+gleich($s['tag']['seit'], $jetzt + 6000, 'Temperaturen gibt es erst ab jetzt');
+
+// Aufbereitet: 144 Fächer, das letzte läuft gerade (19:00 bis 19:10 Uhr).
+$nun = (int) $s['empfangen'] + 60;
+$t = tagesverlauf($s, $nun);
+$ablesen = function (array $t, string $uhr): string {
+    foreach ($t['faecher'] as $f) if ($f['temperatur'][1] === $uhr . ' Uhr') return implode(', ', $f['temperatur']) . '; ' . implode(', ', $f['netz']);
+    return '';
+};
+gleich([count($t['faecher']), $t['faecher'][0]['temperatur'][1], $t['faecher'][143]['temperatur'][1]], [144, '19:10 Uhr', '19:00 Uhr'], '24 Stunden in Fächern');
+gleich(array_map(function ($u) use ($t, $ablesen) { return $ablesen($t, $u); }, ['17:10', '17:20', '17:30', '18:00', '18:50', '19:00']),
+    ['kein Wert, 17:10 Uhr; kein Wert, 17:10 Uhr', 'kein Wert, 17:20 Uhr; Kabel, 17:20 Uhr', 'kein Wert, 17:30 Uhr; WLAN, 17:35–18:05 Uhr', 'kein Wert, 18:00 Uhr; WLAN, 17:35–18:05 Uhr',
+        'kein Wert, 18:50 Uhr; keine Meldung, 18:13–18:55 Uhr', '52,1 °C, 19:00 Uhr; Vodafone, 18:55–19:05 Uhr'], 'Ablesen: Was heraussticht, geht vor');
+gleich(array_map(function ($a) { return [$a['weg'], round($a['links'] * 1440, 1), round($a['breite'] * 1440, 1)]; }, array_slice($t['abschnitte'], 0, 3)),
+    [['kabel', 1335.0, 10.0], ['notweg', 1345.0, 30.0], ['kabel', 1375.0, 8.0]], 'Stellen im Band, in Minuten');
+$u = $laufen(null, 0, 10, ['netz' => 'notweg']);
+gleich($ablesen(tagesverlauf($u, $jetzt + 600), '17:30'), '52,1 °C, 17:30 Uhr; WLAN, seit 17:25 Uhr', 'was noch läuft, hat kein Ende');
+gleich($ablesen(tagesverlauf($u, $jetzt + 3600), '18:10'), 'kein Wert, 18:10 Uhr; keine Meldung, seit 17:33 Uhr', 'der Pi ist weg');
+$u = $laufen(null, 0, 120, ['je' => function (int $m): array { return ['netz' => $m >= 60 && $m < 80 ? 'notweg' : 'kabel', 'netz_dauer' => $m >= 60 && $m < 80 ? ($m - 60) * 60 : 0,
+    'stoerungen_tag' => array_merge($m >= 20 ? [[($m - 20) * 60, ($m - 20) * 60]] : [], $m >= 60 ? [[($m - 59) * 60, ($m - 59) * 60]] : [])]; }]);
+$t = tagesverlauf($u, $jetzt + 119 * 60);
+gleich([$t['stoerungen'], count($t['punkte']), $ablesen($t, '17:40')], [2, 1, '52,1 °C, 17:40 Uhr; Kabel, Störung 17:45 Uhr'], 'eine Störung mit Notweg danach braucht keinen Punkt');
+gleich(tagesverlauf(array_diff_key($u, ['tag' => 1]), $jetzt), null, 'vor der ersten Meldung der neuen Fassung');
+
+// Die Uhrzeiten unter dem Verlauf, auch wenn die Uhr umgestellt wird.
+$achse = function (string $zeit): array { return array_map(function ($s) { return $s['uhr'] . ' ' . round($s['links'] * 24, 2); }, tag_stunden(tag_beginn((int) strtotime($zeit)))); };
+gleich($achse('2026-12-20 15:05:00'), ['18 Uhr 2.83', '0 Uhr 8.83', '6 Uhr 14.83', '12 Uhr 20.83'], 'Winter');
+gleich($achse('2027-03-28 15:00:00'), ['18 Uhr 3.83', '0 Uhr 9.83', '6 Uhr 14.83', '12 Uhr 20.83'], 'Beginn der Sommerzeit: nachts fehlt eine Stunde');
+gleich($achse('2026-10-25 15:00:00'), ['18 Uhr 1.83', '0 Uhr 7.83', '6 Uhr 14.83', '12 Uhr 20.83'], 'Ende der Sommerzeit: nachts eine mehr');
+
+gleich([skala(51.6, 51.6), skala(54, 54.2), skala(48.4, 62.9), skala(50.9, 58), skala(45, 84)],
+    [['unten' => 45, 'oben' => 55, 'linien' => [45, 50, 55]], ['unten' => 50, 'oben' => 60, 'linien' => [50, 55, 60]], ['unten' => 45, 'oben' => 65, 'linien' => [50, 60]],
+        ['unten' => 45, 'oben' => 60, 'linien' => [45, 50, 55, 60]], ['unten' => 40, 'oben' => 90, 'linien' => [40, 60, 80]]], 'runde Skala');
+
+/** Was in den beiden Zeilen steht und ob es eine Legende gibt; geprüft wird auch, dass das HTML sauber ist. */
+$karte = function (array $stand, int $zeit): array {
+    $x = simplexml_load_string(tag_html($stand, $zeit));
+    if ($x === false) return ['kaputtes HTML'];
+    $zeilen = [];
+    foreach ($x->ul->li as $li) $zeilen[] = trim(preg_replace('/\s+/', ' ', strip_tags($li->span[1]->asXML())));
+    $zeilen[] = implode(' ', array_map(function ($s) { return strip_tags($s->asXML()); }, $x->xpath('p[@class="legende"]/span') ?: []));
+    gleich(count(json_decode((string) $x->script, true)), 144, 'Angaben zum Ablesen');
+    return $zeilen;
+};
+$tagelang = ['stoerungen_tag' => []];
+$u = $laufen(null, 0, 25 * 60, $tagelang);
+gleich($karte($u, (int) $u['empfangen']), ['52 °C', 'immer über Kabel keine Störung', ''], 'ein ruhiger Tag braucht keine Legende');
+$u = $laufen($u, 25 * 60, 25 * 60 + 22, ['netz' => 'notweg', 'temperatur' => 61.7, 'stoerungen_tag' => [[30, 30]]]);
+$u = $laufen($u, 25 * 60 + 22, 25 * 60 + 60, $tagelang);
+gleich($karte($u, (int) $u['empfangen']), ['52 bis 62 °C', '22 Min. über WLAN 1 Störung', 'Kabel WLAN'], 'ein Notweg');
+gleich($karte($u, (int) $u['empfangen'] + 3600), ['52 bis 62 °C', '22 Min. über WLAN, 60 Min. ohne Meldung 1 Störung', 'Kabel WLAN keine Meldung'], 'und ein Ausfall');
+gleich($karte($laufen(null, 0, 60), $jetzt + 3500), ['52 °C seit 17:25 Uhr', 'immer über Kabel seit 17:25 Uhr', ''], 'am ersten Tag steht dabei, seit wann; ein alter Melder zählt keine Störungen');
+gleich($karte($laufen(null, 0, 60, ['netz' => 'heim']), $jetzt + 3500)[1], 'immer über WLAN seit 17:25 Uhr', 'WLAN ohne Kabel ist der Normalfall');
+gleich($karte($laufen(null, 0, 4, ['netz' => 'fehlt']), $jetzt + 130)[1], 'unbekannt seit 17:25 Uhr', 'der Wächter läuft noch nicht');
+gleich($karte($laufen(null, 0, 60, ['temperatur' => 'x']), $jetzt + 3500), ['immer über Kabel seit 17:25 Uhr', ''], 'ohne Temperatur fehlt nur die Kurve');
+gleich($karte($laufen($laufen(null, 0, 60), 60, 64, ['netz' => 'fehlt', 'laeuft' => 30]), $jetzt + 3800)[1], 'immer über Kabel seit 17:25 Uhr', 'ein paar Minuten nach dem Hochfahren zählen nicht');
+gleich($karte($laufen($laufen(null, 0, 60), 60, 120, ['netz' => 'heim']), $jetzt + 7200)[1], 'immer über Kabel oder über WLAN seit 17:25 Uhr', 'beide Normalfälle');
+gleich([substr_count(tag_html($u, (int) $u['empfangen']), 'Grenze'), substr_count(tag_html($laufen(null, 0, 60, ['temperatur' => 79.5]), $jetzt + 3500), 'Grenze 80 °C')], [0, 1], 'die Grenze steht nur da, wenn sie nahe ist');
+gleich($karte($u, (int) $u['empfangen'] + 30 * 3600), ['immer ohne Meldung keine Störung', 'keine Meldung'], 'länger als einen Tag weg: keine Kurve mehr');
+
 // --- Speichern ---------------------------------------------------------------------------------------------------
 gleich(stand_lesen(), null, 'noch nichts gespeichert');
 meldung_speichern($mit([]), $jetzt);

@@ -91,7 +91,7 @@ a { color: inherit; }
 small { color: var(--blass); font-size: .85rem; font-weight: 400; }
 .angaben li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .1rem .75rem; padding: .3rem 0; }
 .wert { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.wert small { display: inline-block; }
+.wert small, .wert span { display: inline-block; }
 .balken { grid-column: 1 / -1; height: 6px; margin: .15rem 0 .2rem; border-radius: 3px; background: var(--spur); overflow: hidden; }
 .balken span { display: block; height: 100%; border-radius: 3px; background: var(--balken); }
 .auffaellig .balken { background: var(--warnspur); } .auffaellig .balken span { background: var(--orange); }
@@ -103,6 +103,44 @@ small { color: var(--blass); font-size: .85rem; font-weight: 400; }
   stroke-linecap: round; stroke-linejoin: round; }
 .dienste .zeichen, .frueher .zeichen { margin-top: .2em; }
 .zeichen.gut { color: var(--gruen); } .zeichen.fehlt { color: var(--orange); } .zeichen.rot { color: var(--rot); } .zeichen.startet { color: var(--blass); }
+/* Tagesverlauf: Kurve und Band teilen sich die Zeitachse darunter; rechts ist Platz für die Skala. */
+.tag { width: 100%; max-width: 46rem; margin-top: .75rem; text-align: left; color: var(--schrift); }
+.tag + .einblicke { margin-top: 0; }
+.tag .angaben { touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.bild { grid-column: 1 / -1; position: relative; margin-right: 2.6rem; }
+.bild > span { position: absolute; }
+.bild small { position: absolute; font-size: .75rem; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kurve { height: 6rem; margin-top: .6rem; margin-bottom: .5rem; }
+.kurve svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke: var(--balken); stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.kurve path { vector-effect: non-scaling-stroke; }
+.linie { left: 0; right: 0; border-top: 1px solid var(--rand); }
+.linie small { left: 100%; top: -.4rem; padding-left: .4rem; }
+.stunde { top: 0; bottom: 0; border-left: 1px solid var(--rand); }
+.grenze { left: 0; right: 0; border-top: 1.5px dashed var(--blass); }
+.grenze small { left: 0; bottom: .25rem; padding-right: .3rem; background: var(--flaeche); }
+.punkt, .stoerung { width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: var(--balken); box-shadow: 0 0 0 2px var(--flaeche); }
+.zeiger { display: none; top: 0; bottom: 0; border-left: 1px solid var(--schrift); }
+.band { height: 14px; margin-top: .35rem; }
+.band::before { content: ""; position: absolute; inset: 5px 0; border-radius: 2px; background: var(--spur); }
+.notweg, .ausweich, .still, .unbekannt { top: 0; bottom: 0; min-width: 3px; border-radius: 2px; box-shadow: 0 0 0 1px var(--flaeche); }
+.kabel, .heim { top: 5px; bottom: 5px; border-radius: 2px; background: var(--gruen); }
+/* Orange und Rot liegen nah beieinander, darum ist „keine Meldung“ ein leerer Kasten. */
+.notweg { background: var(--orange); } .still { min-width: 5px; border: 2px solid var(--rot); background: var(--flaeche); } .unbekannt { background: var(--blass); }
+.ausweich { background: repeating-linear-gradient(135deg, var(--orange) 0 2px, var(--warnspur) 2px 4px); }
+.stoerung { top: 50%; background: var(--orange); }
+.uhrzeiten { position: relative; height: 1.1rem; margin-right: 2.6rem; color: var(--blass); font-size: .75rem; }
+.uhrzeiten span { position: absolute; transform: translateX(-50%); }
+.legende { display: flex; flex-wrap: wrap; gap: .1rem .9rem; margin-top: .4rem; color: var(--blass); font-size: .85rem; }
+.legende span { display: flex; align-items: center; gap: .4rem; }
+.legende i { width: 12px; height: 12px; margin: 0; }
+.legende .kabel, .legende .heim { height: 4px; }
+.legende .stoerung { width: 8px; height: 8px; }
+/* Beim Ablesen bleibt der Platz der Zusammenfassung stehen, sonst rutscht die Kurve unter dem Finger weg. */
+.tag .wert { grid-area: 1 / 2; }
+.dann, .liest .wert { visibility: hidden; }
+.liest .dann { visibility: visible; }
+.liest .zeiger { display: block; }
 /* Der Pi ist weg: alte Werte ohne Grün und ohne Farbe im Balken. */
 .von-vorhin .zeichen.gut { color: var(--blass); } .von-vorhin .balken span { background: var(--blass); }
 .nurvorlesen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
