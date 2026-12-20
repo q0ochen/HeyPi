@@ -238,6 +238,7 @@ $naechste = function (array $anders) use ($sg, $jetzt): string { return naechste
 gleich([$naechste([]), $naechste(['gut_alter' => 7 * 86400 - 1, 'uhr_in' => 3600]), $naechste(['gut_alter' => 7 * 86400 - 1, 'uhr_in' => 20 * 3600]),
     $naechste(['gut_alter' => 6 * 86400, 'uhr_in' => 20 * 3600]), $naechste(['uhr_in' => null, 'gut_alter' => 20 * 86400]), $naechste(['uhr' => 'aus'])],
     ['nächste am 25.12.', 'nächste heute, 18:25 Uhr', 'nächste morgen, 13:25 Uhr', 'nächste morgen, 13:25 Uhr', '', 'Zeitschaltung ist aus'], 'nächste Sicherung');
+gleich([$naechste(['abstand' => 3]), $naechste(['abstand' => 3, 'gut_alter' => 2 * 86400])], ['nächste am 21.12.', 'nächste morgen, 12:40 Uhr'], 'mit anderem Abstand');
 gleich([demnaechst($jetzt + 60, $jetzt), demnaechst($jetzt + 86400, $jetzt), demnaechst($jetzt + 2 * 86400, $jetzt)], ['heute, 17:26 Uhr', 'morgen, 17:25 Uhr', '21.12., 17:25 Uhr'], 'Zeiten, die kommen');
 
 // Zeile und Einblicke widersprechen sich nie: Ist die Zeile orange, ist unten etwas markiert, sonst nichts.
@@ -410,6 +411,7 @@ $ablesen_s = function (string $uhr) use ($x): string {
 gleich([$ablesen_s('17:20'), $ablesen_s('17:30'), $ablesen_s('18:00'), $ablesen_s('18:10')], ['keine 17:20 Uhr', 'Pi-Abbild 17:31–18:02 Uhr', 'Pi-Abbild 17:31–18:02 Uhr', 'keine 18:10 Uhr'], 'Ablesen der Spur');
 gleich([count($x->xpath('//span[@class="lauf ok"]')), count($x->xpath('//div[@class="bild spur"]/span[@class="zeiger"]'))], [1, 1], 'ein Lauf, ein Zeiger');
 gleich(strpos(tag_html($s, $nun + 25 * 3600), 'Sicherung'), false, 'nach einem Tag keine Spur mehr');
+gleich(aufnehmen($s, $mit([]), $nun + 25 * 3600)['tag']['sicherungen'], [], 'und auch nicht mehr im Gedächtnis der Seite');
 // Strom weg mitten im Lauf: Die Statusseite hört nichts mehr; danach steht im Zustand weiter „laeuft“, aber nichts läuft.
 $s = $laufen(null, 0, 10, ['je' => $je]);
 $s = $laufen($s, 30, 34, ['sicherungen' => ['abbild' => ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'laeuft', 'abbilder' => 0, 'lauf_alter' => 30 * 60 - 370]], 'laeuft' => 60]);

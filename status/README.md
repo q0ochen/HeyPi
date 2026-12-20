@@ -24,8 +24,9 @@ Gedeutet wird auf der Statusseite (`web/kern.php`, Grenzen ganz oben), der Pi sc
 | Bereich | Orange, wenn … |
 |---|---|
 | Internet | der Wächter `internetstabilitaet` im Notweg (WLAN) oder bei Vodafone ist, nicht läuft, oder in den letzten 6 Stunden 3 oder mehr Störungen gesehen hat (was binnen 5 Minuten aufeinander folgt, zählt als eine; Hochfahren zählt nicht) |
-| Stabilität | ein Dienst fehlt (HeyPi, Music Assistant, Lautsprecher, Drucker, Webserver, Kontakte, Mail-Abgleich) oder ein anderer ausgefallen ist; der Pi ohne sauberes Herunterfahren neu gestartet hat (12 Stunden lang); SD-Karte oder USB-Platte in den letzten 24 Stunden Fehler gemeldet haben; Unterspannung aufgetreten ist |
+| Stabilität | ein Dienst fehlt (HeyPi, Music Assistant, Lautsprecher, Drucker, Webserver, Kontakte, Mail-Abgleich) oder ein anderer ausgefallen ist; der Pi ohne sauberes Herunterfahren neu gestartet hat (12 Stunden lang); SD-Karte oder USB-Platte in den letzten 24 Stunden Fehler gemeldet haben (Aussetzer der Platte während einer Sicherung zählen nicht, siehe unten); Unterspannung aufgetreten ist |
 | Auslastung | die Last über 15 Minuten alle Kerne füllt, der Pi drei Meldungen lang 80 °C oder mehr hat, weniger als 8 % Arbeitsspeicher oder 1,5 GB auf der SD-Karte frei sind |
+| Sicherungen | das Pi-Abbild gescheitert oder abgebrochen ist, es noch keins gibt oder das neueste gute älter ist als sein Abstand plus 2 Tage (bei 7 Tagen also 9); die Kontakte-Sicherung gescheitert ist, ihre Kopie auf die Platte gescheitert ist oder sie seit 49 Stunden nicht lief; eine der beiden Zeitschaltungen aus ist; die USB-Platte nicht angeschlossen oder nicht eingehängt ist. Eine laufende Sicherung ist kein Alarm |
 
 Fehlt ein einzelner Wert, ist das kein Alarm. In den ersten 10 Minuten nach dem Start dürfen Dienste noch fehlen.
 
@@ -38,6 +39,7 @@ Wer aus HeyPi kommt, sieht unter der Zeile auch die Werte dahinter:
 - **Internet:** Kabel, WLAN oder Vodafone und seit wann, dazu Störungen in 6 Stunden und wann die letzte war
 - **Dienste:** welche der sieben laufen
 - **Stabilität:** Laufzeit, Strom, Fehler an SD-Karte und USB-Platte
+- **Sicherungen:** Pi-Abbild (wann zuletzt, wie lange, wann das nächste; während eines Laufs der Schritt mit Fortschrittsbalken), Kontakte (wann, wie viele Karten, ob auch auf der Platte) und ob die USB-Platte da ist. Im Tagesverlauf steht eine schmale Spur dazu, sobald in den 24 Stunden ein Pi-Abbild lief
 - **Frühere Auffälligkeiten:** die letzten sechs mit Beginn und Dauer
 
 Außer dem Verlauf ist das die letzte Meldung. Markiert ist, was über seiner Grenze liegt; bei grüner Zeile ist nichts markiert. Ist der Pi weg, stehen dort blass die letzten Werte vor dem Ausfall. Die Seite holt sich jede Minute die neue Fassung, solange sie zu sehen ist.
@@ -45,6 +47,18 @@ Außer dem Verlauf ist das die letzte Meldung. Markiert ist, was über seiner Gr
 Den Verlauf führt die Statusseite selbst (`tag` in `daten/stand.json`, ein paar Kilobyte). Wann der Weg gewechselt hat und wann eine Störung begann, weiß der Wächter auf die Sekunde genau, der Pi schickt es mit. Beim ersten Mal kommt der Weg der letzten Stunden aus dem Verlauf der Zeile; die Temperaturkurve braucht einen Tag, bis sie voll ist.
 
 Aufbereitet und gezeichnet wird in `web/einblicke.php`. Steuern lässt sich von hier nichts: Der Webspace kommt nicht ins Heimnetz.
+
+## Sicherungen
+
+Die Sicherungen gehören zu anderen Programmen (`pi-abbild`, `kontakte-sicherung`); der Melder liest nur, was sie für andere Programme hinterlegen, und braucht dafür kein sudo:
+
+- Pi-Abbild: `/var/lib/pi-abbild/zustand` (`GUT_1`/`GUT_2`, `ERGEBNIS`, `ZEIT`, `DAUER`, `MELDUNG`), `/etc/pi-abbild.conf` (`ABSTAND_TAGE`, `PLATTE`, `PLATTE_UUID`), der Fortschritt aus `/run/pi-abbild/schritt`, dazu `pi-abbild.timer` und die Dienste `pi-abbild@jetzt` und `pi-abbild@faellig` in systemd. Als laufend zählt eine Sicherung nur, wenn `laeuft` im Zustand steht und einer der Dienste aktiv ist: Die tägliche Kontrolle um 12:40 Uhr startet denselben Dienst und hört meist gleich wieder auf.
+- Kontakte: `/var/log/kontakte-sicherung.status`, `kontakte-sicherung.timer` und `.service`.
+- Platte: ob unter `PLATTE` etwas eingehängt ist (`/proc/self/mountinfo`) und ob die Platte mit dieser Kennung steckt (`/dev/disk/by-uuid`). Die Platte selbst fasst der Melder nicht an, sie soll schlafen.
+
+Zur Statusseite gehen nur Zahlen und Stichworte: warum ein Lauf gescheitert ist, als Stichwort (`platte`, `karte`, `kopieren` …), nie die Meldung selbst, weil darin Pfade stehen können; der Schritt nur in genau der Form, die `pi-abbild` schreibt.
+
+Die USB-Platte schläft 10 Minuten nach dem Anlaufen ein, auch mitten in einer Sicherung; der Kernel setzt sie dann zurück und meldet manchmal einen Lesefehler. Was in einer Sicherung (bis 5 Minuten danach) so ankommt, zählt als Aussetzer und steht unter Stabilität, die Zeile bleibt grün. Fehler außerhalb davon und während eines abgebrochenen Laufs bleiben Fehler.
 
 ## Öffentlich ist nur die Zeile
 
@@ -71,7 +85,7 @@ Melden kann nur, wer den Meldeschlüssel hat: Er liegt auf dem Pi in `~/.config/
    ```
 
    Es lädt die Seite über den SSH-Zugang aus `~/.config/lima-upload` hoch, richtet den Melder als Benutzerdienst ein und prüft alles. Ein zweiter Lauf erneuert beides.
-3. HeyPi ab 0.2.11 trägt die Statusseite beim nächsten `sudo heypi update` selbst ein. Von Hand: `sudo heypi statusseite https://status.pi.e-ip.eu`, abschalten mit `aus`. Die Einblicke brauchen HeyPi ab 0.2.13 und das Skript ab Fassung 1.2 (die letzten 24 Stunden ab 1.3); die Reihenfolge ist egal.
+3. HeyPi ab 0.2.11 trägt die Statusseite beim nächsten `sudo heypi update` selbst ein. Von Hand: `sudo heypi statusseite https://status.pi.e-ip.eu`, abschalten mit `aus`. Die Einblicke brauchen HeyPi ab 0.2.13 und das Skript ab Fassung 1.2 (die letzten 24 Stunden ab 1.3, die Sicherungen ab 1.4); die Reihenfolge ist egal.
 
 Nachsehen: `bash ~/Claude/statusmonitor-einrichten.sh stand`. Zurück: dasselbe mit `zurueck`.
 
