@@ -42,14 +42,14 @@ Die App selbst legt `sudo heypi update` auf den Pi, mit geprüfter Prüfsumme: `
 
 ### 2. Am Chromecast: Entwickleroptionen freischalten
 
-Einstellungen → System → Info → siebenmal auf „Android TV OS-Build“ drücken, bis „Du bist jetzt Entwickler“ erscheint. Auf derselben Seite stehen Modell und Android-Version.
+Einstellungen → System → Info → siebenmal auf „Android TV OS-Build“ drücken (die Zeile mit der langen Nummer aus Buchstaben, Ziffern und Punkten), bis „Du bist jetzt Entwickler“ erscheint. Auf derselben Seite stehen Modell und Android-Version. Nicht auf die Version drücken: Dort startet nur das Osterei von Android, bei Android 14 eine Raumsonde zwischen Sternen – mit Zurück wieder weg.
 
 ### 3. Am Chromecast: Kabelloses Debugging
 
 Seit Android 14 (auf dem Chromecast mit Google TV seit 2025) öffnet „USB-Debugging“ keinen Zugang übers Netz mehr. Stattdessen:
 
-1. Einstellungen → System → Entwickleroptionen → „Kabelloses Debugging“ einschalten und für dieses WLAN zulassen. Angezeigt wird eine Adresse mit Port, etwa `192.168.137.57:41567`: die *Verbinden-Adresse*.
-2. „Gerät mit Kopplungscode koppeln“ wählen. Es erscheinen ein sechsstelliger Code und die *Koppel-Adresse* mit einem anderen Port. Den Bildschirm offen lassen.
+1. Einstellungen → System → Entwickleroptionen → „Kabelloses Debugging“ („Wireless debugging“) einschalten und für dieses WLAN zulassen („Allow wireless debugging on this network?“ → „Allow“). Unter „IP-Adresse und Port“ („IP address and port“) steht eine Adresse mit Port, etwa `192.168.137.24:40463`: die *Verbinden-Adresse*.
+2. „Gerät mit Kopplungscode koppeln“ („Pair device with pairing code“) wählen. Es erscheinen ein sechsstelliger Code und die *Koppel-Adresse* mit einem anderen Port. Den Bildschirm offen lassen.
 
 Die Menünamen können je nach Fassung leicht abweichen. Kabelloses Debugging geht nur im WLAN, nicht an einem LAN-Adapter.
 
