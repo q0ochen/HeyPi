@@ -77,7 +77,7 @@ Content-Type: application/json
 
 Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrscheinlichste zuerst). `GET /api/status` meldet Musik, Lautstärke, Wiederholen, Zufall, endlos, ob das laufende Lied ein Favorit ist (`favorit`), ob Music Assistant erreichbar ist und welche Statusseite eingetragen ist (`statusseite`). `GET /api/statusseite` antwortet nur Programmen auf dem Pi selbst: Der Melder holt dort den Fingerabdruck des Schlüssels, mit dem der Link aus HeyPi die Einblicke der Statusseite öffnet.
 
-`GET /api/kalender?von=2026-12-07&bis=2026-12-13` liefert die Termine der Tage (höchstens sechs Wochen, `bis` einschließlich): Wiederholungen aufgeklappt, abgesagte Termine weggelassen, eigene Absagen als `"abgesagt": true`, doppelte Termine aus mehreren Kalendern nur einmal.
+`GET /api/kalender?von=2026-12-07&bis=2026-12-13` liefert die Termine der Tage (höchstens sechs Wochen, `bis` einschließlich): Wiederholungen aufgeklappt, abgesagte Termine weggelassen, eigene Absagen als `"abgesagt": true` (wie in Google Kalender: Abgelehnt hat die Adresse des Kalenders selbst, bei weiteren Kalendern also `…@group.calendar.google.com`), doppelte Termine aus mehreren Kalendern nur einmal.
 
 ```json
 { "erreichbar": true, "stand": "2026-12-08T15:20:00.000Z", "zeitzone": "Europe/Berlin",
@@ -116,7 +116,7 @@ Der Server liest seine Einstellungen aus der Umgebung (auf dem Pi aus `/etc/heyp
 | `HEYPI_LAUTSTAERKE_SOCKET` | – | Steckdose des Helfers `heypi-lautstaerke`: Lautstärke des ganzen Pi statt des Lautsprechers in Music Assistant (auf dem Pi `/run/heypi-lautstaerke/socket`) |
 | `HEYPI_KALENDER_ICS` | – | Kalender: Googles „Privatadresse im iCal-Format“ oder absolute Dateipfade, mehrere durch Leerzeichen getrennt; die Reihenfolge bestimmt den Vorrang und, ohne eigene Farben, die Farbe. **Geheim** – erscheint in keinem Protokoll |
 | `HEYPI_KALENDER_FARBEN` | – | eigene Farben je Kalendername wie in Google Kalender: `Termine=#9FC6E7; Familie=#B3DC6C` (setzt `sudo heypi kalender farben`); die iCal-Adresse nennt keine Farbe |
-| `HEYPI_KALENDER_ICH` | aus der Kalender-Adresse | eigene E-Mail-Adressen, um eigene Absagen zu erkennen |
+| `HEYPI_KALENDER_ICH` | aus der Kalender-Adresse | weitere eigene E-Mail-Adressen, deren Absage in allen Kalendern zählt; bei Google-Kalendern nicht nötig (dort zählt die Adresse des Kalenders, auch bei weiteren Kalendern) |
 | `HEYPI_KALENDER_MINUTEN` | `10` | so lange gilt ein Abruf der Kalender |
 | `HEYPI_ZEITZONE` | `Europe/Berlin` | Tagesgrenzen und Zeiten ohne Zone |
 | `HEYPI_STATUSSEITE` | – | Adresse der Statusseite (https), deren Zeile die Web-App zeigt (setzt `sudo heypi statusseite`); leer: keine Statuszeile |

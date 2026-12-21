@@ -6,13 +6,17 @@ import type { CalendarResponse } from "@heypi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyCalendarColors, parseCalendarColors, withCalendarColors } from "../src/calendar/colors";
 import { FakeCalendar } from "../src/calendar/fake";
-import { expand, IcalCalendar, parseCalendar, selfFromLocation } from "../src/calendar/ical";
+import { addressKey, calendarAddress, expand, IcalCalendar, parseCalendar, personalAddress, selfPerCalendar } from "../src/calendar/ical";
 import { CalendarLoadError, createLoader, isValidLocation } from "../src/calendar/load";
 import { CALENDAR_COLORS } from "../src/calendar/port";
 
 const ZONE = "Europe/Berlin";
 const ME = "florian@example.org";
 const GOOGLE = "https://calendar.google.com/calendar/ical/florian%40example.org/private-0123456789abcdef/basic.ics";
+/** Weiterer Kalender desselben Kontos: Google nennt ihn …@group.calendar.google.com. */
+const WORK = "https://calendar.google.com/calendar/ical/abc123%40group.calendar.google.com/private-0123456789abcdef/basic.ics";
+/** Hauptkalender eines Zweitkontos mit alter Adresse; eingeladen wird es als …@gmail.com. */
+const HELPER = "https://calendar.google.com/calendar/ical/helfer%40googlemail.com/private-fedcba9876543210/basic.ics";
 
 const BERLIN_VTIMEZONE = `BEGIN:VTIMEZONE
 TZID:Europe/Berlin
@@ -220,10 +224,158 @@ describe("iCal: abgesagt und abgelehnt", () => {
     expect(occurrences(text, "2026-12-07", "2026-12-14", []).find((o) => o.title === "Elternabend")?.declined).toBe(false);
   });
 
-  it("leitet die eigene Adresse aus Googles Kalender-Adresse ab", () => {
-    expect(selfFromLocation(GOOGLE)).toBe(ME);
-    expect(selfFromLocation("https://calendar.google.com/calendar/ical/abc123%40group.calendar.google.com/private-x/basic.ics")).toBeNull();
-    expect(selfFromLocation("/var/lib/heypi/ferien.ics")).toBeNull();
+  it("liest die Adresse des Kalenders aus Googles Privatadresse, auch bei weiteren Kalendern", () => {
+    expect(calendarAddress(GOOGLE)).toBe(ME);
+    expect(calendarAddress(WORK)).toBe("abc123@group.calendar.google.com");
+    expect(calendarAddress(HELPER)).toBe("helfer@gmail.com");
+    expect(calendarAddress("/var/lib/heypi/ferien.ics")).toBeNull();
+    expect(calendarAddress("https://calendar.google.com/calendar/ical/%E0%A4%A/private-x/basic.ics")).toBeNull();
+    expect(personalAddress(GOOGLE)).toBe(ME);
+    expect(personalAddress(HELPER)).toBe("helfer@gmail.com");
+    expect(personalAddress(WORK)).toBeNull();
+  });
+
+  it("vergleicht Adressen ohne Rücksicht auf Schreibweise, googlemail.com wie gmail.com", () => {
+    expect(addressKey(" MAILTO:Florian@GoogleMail.com")).toBe("florian@gmail.com");
+    expect(addressKey("Florian@Example.org")).toBe("florian@example.org");
+    expect(addressKey("x@googlemail.com.example.org")).toBe("x@googlemail.com.example.org");
+  });
+
+  it("zählt je Kalender dessen eigene Absage, Dateien nehmen die Hauptadressen", () => {
+    const sets = selfPerCalendar([GOOGLE, WORK, HELPER, "/kalender/ferien.ics"], ["Zweite@Example.org"]);
+    expect(sets.map((set) => [...set].sort())).toEqual([
+      ["florian@example.org", "zweite@example.org"],
+      ["abc123@group.calendar.google.com", "zweite@example.org"],
+      ["helfer@gmail.com", "zweite@example.org"],
+      ["florian@example.org", "helfer@gmail.com", "zweite@example.org"],
+    ]);
+  });
+});
+
+describe("Absagen wie in Google Kalender", () => {
+  const WORK_SELF = "ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=%s;CN=Work (fix);X-NUM-GUESTS=0:mailto:abc123@group.calendar.google.com";
+  const HELPER_GUEST = "ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=%s;CN=helfer@gmail.com;X-NUM-GUESTS=0:mailto:helfer@gmail.com";
+  const answer = (line: string, partstat: string) => line.replace("%s", partstat);
+  // So exportiert Google eine Stunde im weiteren Kalender „Work (fix)“, die an einem Tag abgelehnt ist.
+  const work = ics(
+    "Work (fix)",
+    vevent(
+      "UID:stunde@google.com",
+      "SUMMARY:Ph 8.1",
+      "DTSTART;TZID=Europe/Berlin:20261215T114500",
+      "DTEND;TZID=Europe/Berlin:20261215T123000",
+      "RRULE:FREQ=WEEKLY;BYDAY=TU",
+      "ORGANIZER;CN=Work (fix):mailto:abc123@group.calendar.google.com",
+      answer(HELPER_GUEST, "NEEDS-ACTION"),
+      answer(WORK_SELF, "ACCEPTED"),
+    ),
+    vevent(
+      "UID:stunde@google.com",
+      "RECURRENCE-ID;TZID=Europe/Berlin:20261222T114500",
+      "SUMMARY:Ph 8.1",
+      "DTSTART;TZID=Europe/Berlin:20261222T114500",
+      "DTEND;TZID=Europe/Berlin:20261222T123000",
+      "ORGANIZER;CN=Work (fix):mailto:abc123@group.calendar.google.com",
+      answer(HELPER_GUEST, "DECLINED"),
+      answer(WORK_SELF, "DECLINED"),
+    ),
+    vevent(
+      "UID:zweite-adresse@google.com",
+      "SUMMARY:Konferenz",
+      "DTSTART;TZID=Europe/Berlin:20261216T140000",
+      "DTEND;TZID=Europe/Berlin:20261216T150000",
+      answer(WORK_SELF, "ACCEPTED"),
+      "ATTENDEE;PARTSTAT=DECLINED:mailto:zweite@example.org",
+    ),
+  );
+  const main = ics(
+    "Termine",
+    vevent(
+      "UID:schafkopf@google.com",
+      "SUMMARY:Schafkopfabend",
+      "DTSTART;TZID=Europe/Berlin:20261223T170000",
+      "DTEND;TZID=Europe/Berlin:20261223T200000",
+      "ATTENDEE;PARTSTAT=ACCEPTED:mailto:florian@example.org",
+      answer(HELPER_GUEST, "DECLINED"),
+    ),
+    vevent(
+      "UID:training@google.com",
+      "SUMMARY:Training",
+      "DTSTART;TZID=Europe/Berlin:20261223T190000",
+      "DTEND;TZID=Europe/Berlin:20261223T203000",
+      "ATTENDEE;PARTSTAT=DECLINED:mailto:florian@example.org",
+      answer(HELPER_GUEST, "DECLINED"),
+    ),
+    vevent(
+      "UID:eingeladen@google.com",
+      "SUMMARY:Elternabend",
+      "DTSTART;TZID=Europe/Berlin:20261217T180000",
+      "DTEND;TZID=Europe/Berlin:20261217T193000",
+      "ATTENDEE;PARTSTAT=ACCEPTED:mailto:florian@example.org",
+      answer(WORK_SELF, "DECLINED"),
+    ),
+  );
+  const helper = ics(
+    "Work (flex)",
+    vevent(
+      "UID:verkauf@google.com",
+      "SUMMARY:Verkauf",
+      "DTSTART;TZID=Europe/Berlin:20261218T100000",
+      "DTEND;TZID=Europe/Berlin:20261218T110000",
+      answer(HELPER_GUEST, "DECLINED"),
+    ),
+    vevent(
+      "UID:fremd@google.com",
+      "SUMMARY:Aufsicht",
+      "DTSTART;TZID=Europe/Berlin:20261218T120000",
+      "DTEND;TZID=Europe/Berlin:20261218T130000",
+      "ATTENDEE;PARTSTAT=ACCEPTED:mailto:helfer@googlemail.com",
+      "ATTENDEE;PARTSTAT=DECLINED:mailto:florian@example.org",
+    ),
+  );
+  const file = ics(
+    "Ferien",
+    vevent(
+      "UID:datei@example.org",
+      "SUMMARY:Ausflug",
+      "DTSTART;TZID=Europe/Berlin:20261219T100000",
+      "DTEND;TZID=Europe/Berlin:20261219T120000",
+      "ATTENDEE;PARTSTAT=DECLINED:mailto:florian@example.org",
+    ),
+  );
+  const sources: Record<string, string> = { [GOOGLE]: main, [WORK]: work, [HELPER]: helper, "/kalender/ferien.ics": file };
+
+  async function declined(self?: string[]): Promise<Record<string, boolean>> {
+    const subject = new IcalCalendar({
+      locations: Object.keys(sources),
+      self,
+      zone: ZONE,
+      refreshMinutes: 10,
+      load: async (location) => sources[location],
+      now: () => 0,
+    });
+    const response = await subject.events("2026-12-14", "2026-12-28");
+    return Object.fromEntries(response.termine.map((entry) => [`${entry.titel} ${entry.beginn.slice(5, 10)}`, entry.abgesagt]));
+  }
+
+  it("streicht, was der Kalender selbst abgelehnt hat – im weiteren Kalender auch das einzelne Vorkommen", async () => {
+    expect(await declined()).toEqual({
+      "Ph 8.1 12-15": false,
+      "Ph 8.1 12-22": true,
+      "Konferenz 12-16": false,
+      "Elternabend 12-17": false,
+      "Verkauf 12-18": true,
+      "Aufsicht 12-18": false,
+      "Ausflug 12-19": true,
+      "Schafkopfabend 12-23": false,
+      "Training 12-23": true,
+    });
+  });
+
+  it("nimmt HEYPI_KALENDER_ICH in allen Kalendern dazu", async () => {
+    const found = await declined(["Zweite@Example.org"]);
+    expect(found["Konferenz 12-16"]).toBe(true);
+    expect(found["Schafkopfabend 12-23"]).toBe(false);
   });
 });
 

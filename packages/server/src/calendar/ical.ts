@@ -70,7 +70,7 @@ export interface Occurrence {
 export interface ExpandOptions {
   /** Zeitzone für Tagesgrenzen und Zeiten ohne Zone. */
   readonly zone: string;
-  /** Eigene Adressen (klein, ohne „mailto:“) für „abgelehnt“. */
+  /** Eigene Adressen für „abgelehnt“, geschrieben wie `addressKey`. */
   readonly self: ReadonlySet<string>;
 }
 
@@ -163,15 +163,21 @@ function linkOf(event: IcalEvent): string | null {
   return null;
 }
 
+const GOOGLEMAIL = "@googlemail.com";
+
+/** Adresse zum Vergleichen: klein, ohne „mailto:“; …@googlemail.com ist bei Google dasselbe Konto wie …@gmail.com. */
+export function addressKey(address: string): string {
+  const key = address.trim().toLowerCase().replace(/^mailto:/, "");
+  return key.endsWith(GOOGLEMAIL) ? `${key.slice(0, -GOOGLEMAIL.length)}@gmail.com` : key;
+}
+
 function isDeclined(event: IcalEvent, self: ReadonlySet<string>): boolean {
   if (self.size === 0) return false;
-  return event.attendees.some((attendee) => {
-    const address = String(attendee.getFirstValue() ?? "")
-      .trim()
-      .toLowerCase()
-      .replace(/^mailto:/, "");
-    return String(attendee.getParameter("partstat") ?? "").toUpperCase() === "DECLINED" && self.has(address);
-  });
+  return event.attendees.some(
+    (attendee) =>
+      String(attendee.getParameter("partstat") ?? "").toUpperCase() === "DECLINED" &&
+      self.has(addressKey(String(attendee.getFirstValue() ?? ""))),
+  );
 }
 
 function describe(
@@ -406,24 +412,48 @@ export function toEntries(perCalendar: readonly (readonly Occurrence[])[]): Cale
   );
 }
 
-/** Eigene Adresse aus Googles Kalender-Adresse: …/calendar/ical/<id>/private-…; beim Hauptkalender die Gmail-Adresse. */
-export function selfFromLocation(location: string): string | null {
+/**
+ * Adresse des Kalenders aus Googles Privatadresse …/calendar/ical/<id>/private-…: beim Hauptkalender die
+ * Gmail-Adresse, bei weiteren Kalendern …@group.calendar.google.com. Google zeigt einen Termin durchgestrichen,
+ * wenn diese Adresse abgelehnt hat – bei weiteren Kalendern sagt also der Kalender selbst ab, nicht das Konto.
+ */
+export function calendarAddress(location: string): string | null {
   const match = /\/calendar\/ical\/([^/]+)\//i.exec(location);
   if (match === null) return null;
   let id: string;
   try {
-    id = decodeURIComponent(match[1]).toLowerCase();
+    id = decodeURIComponent(match[1]);
   } catch {
     return null;
   }
-  // Zweitkalender heißen …@group.calendar.google.com; das ist niemandes Adresse.
-  return id.includes("@") && !id.endsWith(".calendar.google.com") ? id : null;
+  return id.includes("@") ? addressKey(id) : null;
+}
+
+/** Adresse eines Kontos (Hauptkalender), nicht die eines weiteren Kalenders. */
+export function personalAddress(location: string): string | null {
+  const address = calendarAddress(location);
+  return address !== null && !address.endsWith(".calendar.google.com") ? address : null;
+}
+
+/**
+ * Wessen Absage einen Termin dieses Kalenders streicht: die Adresse des Kalenders (wie bei Google) und
+ * `HEYPI_KALENDER_ICH`. Kalender ohne Google-Adresse (Dateien, andere Anbieter) nehmen dazu die Hauptadressen
+ * der Google-Kalender. Fremde Absagen zählen nicht – auch nicht die eines eingeladenen Zweitkontos: Es lehnt ab,
+ * sobald seine Kopie gelöscht wird, auch bei Terminen, die stattfinden.
+ */
+export function selfPerCalendar(locations: readonly string[], configured: readonly string[] = []): ReadonlySet<string>[] {
+  const own = configured.map(addressKey);
+  const personal = locations.map(personalAddress).filter((address): address is string => address !== null);
+  return locations.map((location) => {
+    const address = calendarAddress(location);
+    return new Set([...own, ...(address === null ? personal : [address])]);
+  });
 }
 
 export interface IcalCalendarOptions {
   /** Adressen oder Dateien; die Reihenfolge bestimmt Farbe und Vorrang. */
   readonly locations: readonly string[];
-  /** Zusätzliche eigene Adressen für „abgelehnt“. */
+  /** Zusätzliche eigene Adressen für „abgelehnt“ (gelten für alle Kalender). */
   readonly self?: readonly string[];
   readonly zone: string;
   /** So lange gilt ein Abruf. */
@@ -436,6 +466,8 @@ export interface IcalCalendarOptions {
 
 interface Feed {
   readonly location: string;
+  /** Wessen Absage hier zählt (`selfPerCalendar`). */
+  readonly self: ReadonlySet<string>;
   name: string;
   data: ParsedCalendar | null;
   fetchedAt: number | null;
@@ -453,7 +485,6 @@ const CACHE_SIZE = 12;
 /** Kalender aus iCal-Dateien: holt nur bei Bedarf, nie zwei Abrufe gleichzeitig, bei Fehlern gilt der letzte Stand. */
 export class IcalCalendar implements CalendarPort {
   private readonly feeds: Feed[];
-  private readonly self: ReadonlySet<string>;
   private readonly now: () => number;
   private refreshing: Promise<void> | null = null;
   private nextRefresh = 0;
@@ -462,15 +493,15 @@ export class IcalCalendar implements CalendarPort {
   private readonly cache = new Map<string, CalendarResponse>();
 
   constructor(private readonly options: IcalCalendarOptions) {
+    const self = selfPerCalendar(options.locations, options.self);
     this.feeds = options.locations.map((location, index) => ({
       location,
+      self: self[index],
       name: `Kalender ${index + 1}`,
       data: null,
       fetchedAt: null,
       error: null,
     }));
-    const derived = options.locations.map(selfFromLocation).filter((address): address is string => address !== null);
-    this.self = new Set([...(options.self ?? []), ...derived].map((address) => address.trim().toLowerCase().replace(/^mailto:/, "")));
     this.now = options.now ?? Date.now;
   }
 
@@ -548,7 +579,7 @@ export class IcalCalendar implements CalendarPort {
     const zone = this.options.zone;
     const range = { start: startOfDay(from, zone), end: startOfDay(until, zone) };
     const loaded = this.feeds.filter((feed) => feed.data !== null);
-    const perCalendar = this.feeds.map((feed) => (feed.data === null ? [] : expand(feed.data, range, { zone, self: this.self })));
+    const perCalendar = this.feeds.map((feed) => (feed.data === null ? [] : expand(feed.data, range, { zone, self: feed.self })));
     const errors = this.feeds.flatMap((feed) => (feed.error === null ? [] : [`${feed.name}: ${feed.error}`]));
     const oldest = Math.min(...loaded.map((feed) => feed.fetchedAt ?? Infinity));
     return {

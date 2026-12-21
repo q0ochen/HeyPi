@@ -219,7 +219,7 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | Monitor: „Kein Kalender eingetragen“ | `sudo heypi kalender` |
 | Monitor: „Kalender-Adresse gilt nicht mehr (HTTP 404)“ | Die Privatadresse wurde bei Google zurückgesetzt: neue kopieren, `sudo heypi kalender` |
 | Monitor: „Diesem Bildschirm fehlt der Schlüssel“ | `sudo heypi monitor an`, dann `heypi-monitor zu` und `heypi-monitor`, oder den Monitor-Link aus `sudo heypi schluessel` öffnen |
-| Abgelehnte Termine erscheinen nicht durchgestrichen | eigene Adresse in `/etc/heypi/heypi.env` als `HEYPI_KALENDER_ICH=…` eintragen, `sudo systemctl restart heypi` |
+| Abgelehnte Termine erscheinen nicht durchgestrichen | Bei Google-Kalendern erkennt HeyPi die Absage von selbst, auch in weiteren Kalendern (seit 0.2.18; vorher nur im Hauptkalender): `sudo heypi update`. Bei anderen Kalendern die eigene Adresse in `/etc/heypi/heypi.env` als `HEYPI_KALENDER_ICH=…` eintragen, `sudo systemctl restart heypi` |
 | „Die Lautstärke des Pi kann ich gerade nicht ändern“ | `sudo heypi lautstaerke 30` zeigt Fehler und Dauer; Helfer neu starten: `sudo systemctl restart heypi-lautstaerke`; Protokoll: `journalctl -u heypi-lautstaerke` |
 | Pi wirkt träge, Ton setzt aus | `heypi auslastung 10` während es passiert: Wer rechnet? Wird es zu heiß (ab 80 °C bremst der Pi)? Meldet „Drosselung“ Unterspannung, ist das Netzteil zu schwach |
 | Musik zu leise, obwohl der Pi laut steht | in Music Assistant den Lautsprecher „1337-Pi“ auf 100 % (HeyPi macht das beim nächsten „spiel …“ oder „weiter“ selbst) |
