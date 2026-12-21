@@ -340,6 +340,8 @@ for (const width of [320, 360, 390, 1000]) {
     );
     await page.goto(`/#token=${E2E_TOKEN}`);
     await expect(page.locator(".version")).toHaveText("Version 0.10.12");
+    // Breite Schrift wie auf den GitHub-Rechnern (DejaVu Sans), damit auch hier auffällt, was dort umbricht.
+    await page.evaluate(() => document.documentElement.style.setProperty("font-family", '"DejaVu Sans", sans-serif'));
     // Je eine Zeile: Titel (gekürzt), Lautstärke und die beiden Zeilen der Fußzeile. Unter 360 px (älteres iPhone SE)
     // darf die Fußzeile umbrechen: Mit breiter Schrift wie auf den GitHub-Rechnern passt „Antworten vorlesen · Version …“ nicht.
     const footer = width >= 360 ? await page.locator(".bottom-row").all() : [];

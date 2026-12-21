@@ -458,12 +458,13 @@ input:focus-visible {
   padding-top: 1rem;
 }
 
+/* Die Punkte etwas enger: So passt „Befehle · Timer · Schlüssel · Pi neu starten“ ab 360 px auch mit breiter Schrift in eine Zeile. */
 .bottom-row {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 0.25rem 0.5rem;
+  gap: 0.25rem 0.4rem;
 }
 
 .toggle {

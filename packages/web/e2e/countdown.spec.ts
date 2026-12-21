@@ -131,6 +131,8 @@ for (const width of [320, 360]) {
     await page.clock.install({ time: shown - 10_000 });
     await page.goto(`/#token=${E2E_TOKEN}`);
     await page.clock.pauseAt(shown);
+    // Breite Schrift wie auf den GitHub-Rechnern (DejaVu Sans), damit auch hier auffällt, was dort umbricht.
+    await page.evaluate(() => document.documentElement.style.setProperty("font-family", '"DejaVu Sans", sans-serif'));
     // Die längste Zeile: alle Zahlen zweistellig.
     await expect(page.locator(".countdown-line")).toHaveText("13 Tage · 23 Std · 59 Min · 59 Sek");
     const { height, lineHeight } = await page.locator(".countdown-line").evaluate((element) => ({
