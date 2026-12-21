@@ -22,7 +22,7 @@ const GOOD = {
   format: 1, laeuft: 66_000, sauber: true, last: 0.31, kerne: 4, temperatur: 51.6, temperatur_dauer: 51.1, drossel: 0,
   ram_gesamt: 7818, ram_frei: 6409, sd_gesamt: 29_000, sd_frei: 12_200, sd_schreibbar: true, fehler_sd: 0, fehler_platte: 0, fehler_speicher: 0,
   netz: "kabel", netz_alter: 8, netz_dauer: 30_000, stoerungen: 0, stoerung_alter: 31_000, stoerungen_tag: [[31_000, 31_000]],
-  dienste: Object.fromEntries(services.map((name) => [name, "active"])), ausgefallen: 0,
+  dienste: Object.fromEntries(services.map((name) => [name, "active"])), ausgefallen: 0, start: "6f1c2e0a", platte_gesamt: 500_107, platte_frei: 266_776,
   // Pi-Abbild vor drei Tagen, Kontakte heute früh
   sicherungen: {
     abbild: { uhr: "an", aktiv: false, ergebnis: "ok", abbilder: 2, gut_alter: 3 * 86_400, lauf_alter: 3 * 86_400 - 1500, dauer: 1500, abstand: 7, uhr_in: 50_000 },
@@ -32,7 +32,7 @@ const GOOD = {
 };
 /** Alles auf einmal kaputt: die längsten Texte auf der Seite. */
 const BAD = {
-  ...GOOD, sauber: false, laeuft: 4000, last: 5.2, temperatur: 84.2, temperatur_dauer: 82, drossel: 0x50005, ram_frei: 300, sd_frei: 900, fehler_sd: 3, fehler_platte: 2,
+  ...GOOD, sauber: false, laeuft: 4000, last: 5.2, temperatur: 84.2, temperatur_dauer: 82, drossel: 0x50005, ram_frei: 300, sd_frei: 900, platte_frei: 24_999, fehler_sd: 3, fehler_platte: 2,
   netz: "ausweich", stoerungen: 12, stoerung_alter: 100_000, ausgefallen: 3, dienste: { ...GOOD.dienste, "music-assistant": "failed", radicale: "failed" },
   sicherungen: {
     abbild: { uhr: "aus", aktiv: false, ergebnis: "fehler", grund: "abbild", abbilder: 1, gut_alter: 12 * 86_400, lauf_alter: 4000, dauer: 30, abstand: 7 },
@@ -89,12 +89,14 @@ const dayValues = (page: Page) =>
 
 /**
  * Schreibt der Statusseite einen ganzen Tag ins Gedächtnis: `ways` sind die Wege ins Internet, jeweils ab so vielen Minuten vor jetzt,
- * `runs` die Läufe des Pi-Abbilds (Beginn und Ende in Minuten vor jetzt, Ende `null`: läuft noch).
+ * `runs` die Läufe des Pi-Abbilds (Beginn und Ende in Minuten vor jetzt, Ende `null`: läuft noch), `restarts` die Neustarts (Start und
+ * letzte Meldung davor in Minuten vor jetzt, Sekunden aus oder `null`, sauber heruntergefahren).
  */
 async function remember(
   ways: [minutesAgo: number, way: string][],
   degrees: (hoursAgo: number) => number,
   runs: [beginMinutesAgo: number, endMinutesAgo: number | null, result: string][] = [],
+  restarts: [startMinutesAgo: number, offSeconds: number | null, clean: boolean | null, lastReportMinutesAgo: number][] = [],
 ): Promise<number> {
   // Alle 10 Minuten rückt der Verlauf ein Fach weiter; mitten im Test soll das nicht sein.
   const left = 600_000 - (Date.now() % 600_000);
@@ -106,7 +108,8 @@ async function remember(
   const temperatur = Object.fromEntries(Array.from({ length: 144 }, (_, ago) => [slot - ago, degrees(ago / 6)]));
   const wege = ways.map(([minutesAgo, way]) => [now - minutesAgo * 60, way]);
   const sicherungen = runs.map(([begin, end, result]) => [now - begin * 60, end === null ? null : now - end * 60, result]);
-  writeFileSync(file, JSON.stringify({ ...state, tag: { seit: now - 200_000, temperatur, wege, stoerungen: [[now - 31_000, now - 31_000]], sicherungen } }));
+  const neustarts = restarts.map(([start, off, clean, last], i) => [now - start * 60, off, clean, now - last * 60, `bbbb000${i}`]);
+  writeFileSync(file, JSON.stringify({ ...state, tag: { seit: now - 200_000, temperatur, wege, stoerungen: [[now - 31_000, now - 31_000]], sicherungen, neustarts } }));
   return now;
 }
 /** Uhrzeit wie auf der Statusseite, `minutesAgo` vor `now`. */
@@ -249,7 +252,10 @@ test("zeigt die letzten 24 Stunden, abzulesen mit Maus und Pfeiltasten", async (
   const fallback = (await day(page).locator(".band .notweg").boundingBox())!;
   await page.mouse.move(fallback.x + fallback.width / 2, fallback.y + fallback.height / 2);
   const reading = await dayValues(page);
-  expect(reading).toEqual([expect.stringMatching(/^50,2 °C \d\d:\d0 Uhr$/), `WLAN ${clockTime(now, 300)}–${clockTime(now, 270)} Uhr`]);
+  // Die Zeit, auf die man zeigt, steht einmal oben; in den Zeilen nur die Werte und die Zeit von dem, was geschah.
+  expect(reading).toEqual(["höchstens 50,2 °C", `WLAN ${clockTime(now, 300)}–${clockTime(now, 270)} Uhr`]);
+  // innerText: Die Überschrift, die gerade nicht gilt, ist ausgeblendet (hidden), steht aber im Text.
+  await expect(day(page).locator("h2")).toHaveText(/^(Heute|Gestern), \d\d:\d0–\d\d:\d0 Uhr$/, { useInnerText: true });
   await expect(day(page).locator(".band .zeiger")).toBeVisible();
   const slot = Number(await day(page).locator(".angaben").getAttribute("data-fach"));
   // Das Auffrischen nimmt einem die Stelle nicht weg, auch nicht mit der Tastatur.
@@ -262,15 +268,17 @@ test("zeigt die letzten 24 Stunden, abzulesen mit Maus und Pfeiltasten", async (
   expect(await dayValues(page)).toEqual(reading);
   await page.mouse.move(5, 5);
   expect(await dayValues(page)).toEqual(["50 bis 60 °C", "30 Min. über WLAN 1 Störung"]);
+  await expect(day(page).locator("h2")).toHaveText("Letzte 24 Stunden", { useInnerText: true });
 
   // Mit der Tastatur geht es an derselben Stelle weiter, in Schritten zu 10 Minuten.
   while ((await page.evaluate(() => document.activeElement?.className)) !== "angaben") await page.keyboard.press("Tab");
   await page.keyboard.press("ArrowRight");
-  expect(await dayValues(page)).toEqual([expect.stringMatching(/^50,2 °C /), expect.stringMatching(/^WLAN |^Kabel /)]);
+  expect(await dayValues(page)).toEqual(["höchstens 50,2 °C", expect.stringMatching(/^WLAN |^Kabel$/)]);
   await expect(day(page).locator(".angaben")).toHaveAttribute("data-fach", String(slot + 1));
   await refresh();
   for (let step = 0; step < 200; step++) await page.keyboard.press("ArrowLeft");
-  expect(await dayValues(page)).toEqual([expect.stringMatching(/^60,4 °C /), expect.stringMatching(/^Kabel /)]);
+  expect(await dayValues(page)).toEqual(["höchstens 60,4 °C", "Kabel"]);
+  await expect(day(page).locator("h2")).toHaveText(/^Gestern, \d\d:\d0–\d\d:\d0 Uhr$/, { useInnerText: true });
   await expect(day(page).locator(".angaben")).toHaveAttribute("data-fach", "0");
 });
 
@@ -295,6 +303,30 @@ test("zeigt eine laufende Sicherung, auch im Verlauf", async ({ page, context })
   await page.mouse.move(run.x + run.width / 2, run.y + run.height / 2);
   expect((await dayValues(page))[2]).toMatch(/^läuft seit \d\d:\d\d Uhr$/);
   await expect(day(page).locator(".spur .zeiger")).toBeVisible();
+  // Die Legende nennt alles, was zu sehen ist, auch die Spur.
+  await expect(day(page).locator(".legende")).toHaveText(/^(Kabel)?StörungPi-Abbild$/);
+});
+
+test("zeigt einen Neustart als Neustart, nicht als unbekannt", async ({ page, context }) => {
+  const link = await linkFromHeyPi(page);
+  await report(GOOD);
+  // Sauber heruntergefahren 181 Minuten vor jetzt, 40 Sekunden aus, 70 Sekunden später kannte der Wächter den Weg wieder.
+  const now = await remember([[3000, "kabel"], [179, "unbekannt"], [178, "kabel"]], () => 50.2, [], [[180, 40, true, 182]]);
+  await context.clock.install();
+  await page.goto(link);
+  expect(await dayValues(page)).toEqual(["50 °C", "immer über Kabel 1 Neustart · 1 Störung"]);
+  await expect(day(page).locator(".legende")).toHaveText("KabelNeustartStörung");
+  const mark = (await day(page).locator(".band .neustart").boundingBox())!;
+  const band = (await day(page).locator(".band").boundingBox())!;
+  // Zwei Minuten von 24 Stunden wären unsichtbar schmal; die Marke ragt über das Band hinaus.
+  expect(mark.width).toBeGreaterThanOrEqual(3);
+  expect(mark.height).toBeGreaterThan(band.height);
+  // Die Marke ist breiter als die zwei Minuten; abgelesen wird, wo sie anfängt.
+  await page.mouse.move(mark.x + 0.5, mark.y + mark.height / 2);
+  const off = clockTime(now - 40, 180);
+  expect((await dayValues(page))[1]).toBe(`Neustart ${off}–${clockTime(now, 178)} Uhr`);
+  // Im Abschnitt Auslastung der fünfte Balken: die USB-Platte.
+  await expect(insights(page).locator(".karte", { hasText: "Auslastung" }).locator("li").nth(4)).toHaveText("USB-Platte 233 von 500 GB 266 GB frei");
 });
 
 test.describe("am Handy", () => {
@@ -319,13 +351,13 @@ test.describe("am Handy", () => {
     // Quer über die Kurve: Die Karte bleibt stehen, die Werte wandern mit und bleiben nach dem Loslassen da.
     const height = (await day(page).boundingBox())!.height;
     await finger("touchStart", 20, 40);
-    await expect.poll(async () => (await dayValues(page))[0]).toMatch(/^60,4 °C /);
+    await expect.poll(async () => (await dayValues(page))[0]).toBe("höchstens 60,4 °C");
     // Solange der Finger drauf ist, wartet das Auffrischen.
     await context.clock.runFor(60_000);
     expect(requests).toBe(2);
     for (let x = 30; x <= curve.width - 20; x += 10) await finger("touchMove", x, 42);
     await finger("touchEnd");
-    await expect.poll(async () => (await dayValues(page))[0]).toMatch(/^50,2 °C /);
+    await expect.poll(async () => (await dayValues(page))[0]).toBe("höchstens 50,2 °C");
     expect((await day(page).boundingBox())!.height).toBe(height);
     expect(await page.evaluate(() => scrollY)).toBe(0);
     // Nach oben: Die Seite schiebt sich, abgelesen wird nichts mehr.
@@ -360,7 +392,8 @@ for (const width of [320, 390, 1280]) {
     for (const values of [GOOD, BAD]) {
       await report(values);
       if (values === BAD) {
-        await remember([[3000, "notweg"], [900, "ausweich"], [600, "still"], [500, "unbekannt"], [400, "kabel"]], (hoursAgo) => 45 + 2 * hoursAgo, [[200, 160, "fehler"], [90, 88, "abgebrochen"]]);
+        await remember([[3000, "notweg"], [900, "ausweich"], [600, "still"], [500, "unbekannt"], [400, "kabel"], [119, "kabel"], [49, "kabel"]], (hoursAgo) => 45 + 2 * hoursAgo,
+          [[200, 160, "fehler"], [90, 88, "abgebrochen"]], [[120, 50, true, 121], [50, null, false, 52]]);
       }
       await page.goto("about:blank");
       await page.goto(link);

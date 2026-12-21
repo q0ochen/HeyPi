@@ -152,7 +152,7 @@ Unter der Lautstärke steht in der Web-App, wie es dem Pi geht: „Pi: Alles in 
 
 - `sudo heypi update` trägt `https://status.pi.e-ip.eu` von selbst ein, sobald es die Seite gibt. `sudo heypi statusseite` zeigt, was eingetragen ist und was die Seite gerade sagt, `sudo heypi statusseite aus` schaltet die Zeile ab.
 - Damit auch Rot zu sehen ist, merkt sich das Gerät die Oberfläche von HeyPi beim ersten Öffnen. Danach geht die Web-App auch auf, wenn der Pi aus ist oder das VPN fehlt. Solange der Pi antwortet, gilt immer seine Fassung.
-- Für die Werte muss auch die Statusseite neu sein: einmal `bash ~/Claude/statusmonitor-einrichten.sh` (ohne sudo, Fassung 1.2; die Sicherungen ab 1.4). Nach `sudo heypi neuer-schluessel` gehen sie spätestens nach 2 Minuten wieder auf, ohne weiteren Handgriff.
+- Für die Werte muss auch die Statusseite neu sein: einmal `bash ~/Claude/statusmonitor-einrichten.sh` (ohne sudo, Fassung 1.2; die Sicherungen ab 1.4, Neustarts und der Platz auf der USB-Platte ab 1.5). Nach `sudo heypi neuer-schluessel` gehen sie spätestens nach 2 Minuten wieder auf, ohne weiteren Handgriff.
 - Sicherungen (ab Skript 1.4): Pi-Abbild und Kontakte mit Datum, Dauer und nächstem Termin, die laufende mit Fortschritt. Orange wird die Zeile, wenn eine scheitert, zu alt ist, ihre Zeitschaltung aus ist oder die USB-Platte fehlt. Der Melder liest nur, was die beiden Programme hinterlegen; die Platte weckt er nicht.
 - HeyPi nicht erreichbar, aber die Zeile grün: Dem Pi geht es gut, nur dieses Gerät kommt nicht hin. Dann fehlt das Heimnetz oder das VPN.
 

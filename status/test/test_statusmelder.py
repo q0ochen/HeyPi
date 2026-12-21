@@ -64,6 +64,7 @@ class Grundlage(unittest.TestCase):
         m.BOOT_ID, m.UPTIME, m.SPEICHER, m.THERMOMETER = (os.path.join(self.w, n) for n in ("boot_id", "uptime", "meminfo", "temp"))
         m.WAECHTER_STATUS, m.WAECHTER_EREIGNISSE = os.path.join(self.w, "status.json"), os.path.join(self.w, "ereignisse.json")
         m.HEYPI = "http://127.0.0.1:9/api/statusseite"           # dort antwortet niemand
+        m.UHR_GESTELLT, m.BLOCKGERAETE = os.path.join(self.w, "uhr-gestellt"), os.path.join(self.w, "sys/dev/block")
         # Sicherungen: alles in den Probeordner, auch /proc (für die Suche nach einem Lauf ohne systemd)
         for name, rel in (("ABBILD_KONF", "etc/pi-abbild.conf"), ("ABBILD_ZUSTAND", "var/lib/pi-abbild/zustand"), ("ABBILD_SCHRITT", "run/pi-abbild/schritt"),
                           ("KONTAKTE_KONF", "etc/kontakte-sicherung.conf"), ("KONTAKTE_STATUS", "var/log/kontakte-sicherung.status"),
@@ -71,7 +72,7 @@ class Grundlage(unittest.TestCase):
             setattr(m, name, os.path.join(self.w, rel))
         os.makedirs(m.NACH_KENNUNG)
         datei(m.EINHAENGUNGEN, "29 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw\n")
-        datei(m.BOOT_ID, "boot-1\n")
+        datei(m.BOOT_ID, "6f1c2e0a-93d4-4b55-8c1e-2a7d5e9f0b31\n")
         datei(m.UPTIME, "3700.12 14000.00\n")
         datei(m.SPEICHER, "MemTotal:        8005820 kB\nMemFree:         5000000 kB\nMemAvailable:    6246400 kB\n")
         datei(m.THERMOMETER, "52095\n")
@@ -114,7 +115,9 @@ fi
 class Werte(Grundlage):
     def test_gesunder_pi(self):
         w = self.m.Sammler().werte(True)
-        self.assertEqual((w["format"], w["laeuft"], w["sauber"], w["temperatur"], w["drossel"]), (1, 3700, True, 52.1, 0))
+        self.assertEqual((w["format"], w["start"], w["laeuft"], w["sauber"], w["temperatur"], w["drossel"]), (1, "6f1c2e0a", 3700, True, 52.1, 0))
+        self.assertNotIn("aus_dauer", w)                            # nicht bekannt, wann er heruntergefahren wurde
+        self.assertNotIn("platte_frei", w)                          # keine Sicherung, keine Platte
         self.assertEqual((w["ram_gesamt"], w["ram_frei"]), (7818, 6100))
         self.assertEqual((w["netz"], w["stoerungen"], w["ausgefallen"]), ("kabel", 0, 0))
         self.assertLessEqual(w["netz_alter"], 10)
@@ -373,6 +376,98 @@ class Sicherungen(Grundlage):
         datei(self.m.EINHAENGUNGEN, "")
         self.assertEqual(self.s()["platte"], "fehlt")
 
+    def test_platz_auf_der_platte(self):
+        self.abbild({"GUT_1": self.jetzt - 86400, "ZEIT": self.jetzt - 86000, "DAUER": 400, "ERGEBNIS": "ok"})
+        self.befehl("stat", f'printf "%s\\n" "$@" > {self.w}/stat-aufruf; echo "4096 122096646 65131008"')
+        self.platte()
+        w = self.m.Sammler().werte(True)
+        self.assertEqual((w["platte_gesamt"], w["platte_frei"]), (500107, 266776))
+        # Nur das Dateisystem wird gefragt (statfs), an der Stelle, an der die Platte hängt.
+        self.assertEqual(self.m.lesen(os.path.join(self.w, "stat-aufruf")).splitlines(), ["--file-system", "--format=%S %b %a", "--", "/media/q0ochen/Volume"])
+        # Nur, wenn sie eingehängt ist.
+        for eingehaengt, steckt in ((False, True), (False, False), (True, False)):
+            self.platte(eingehaengt, steckt)
+            self.assertNotIn("platte_frei", self.m.Sammler().werte(True), (eingehaengt, steckt))
+        # Und nicht, wenn das Einrichtungsskript gemerkt hat, dass die Abfrage sie weckt.
+        self.platte()
+        datei(os.path.join(self.m.EINSTELLUNGEN, "ohne-platte"), "")
+        self.assertNotIn("platte_frei", self.m.Sammler().werte(True))
+        os.unlink(os.path.join(self.m.EINSTELLUNGEN, "ohne-platte"))
+        # Unsinn oder kein Platz: kein Wert, kein Absturz.
+        for antwort in ("echo kaputt", "echo '4096 0 0'", "echo '4096 -5 3'", "exit 1"):
+            self.befehl("stat", antwort)
+            self.assertNotIn("platte_frei", self.m.Sammler().werte(True), antwort)
+
+    def test_platz_mit_dem_echten_stat(self):
+        self.abbild({"GUT_1": self.jetzt - 86400, "ZEIT": self.jetzt - 86000, "DAUER": 400, "ERGEBNIS": "ok"})
+        datei(self.m.ABBILD_KONF, f"PLATTE={self.w}\nPLATTE_UUID=C04AA7BD4AA7AF1A\n")
+        datei(self.m.EINHAENGUNGEN, f"85 29 8:1 / {self.w} rw - ntfs3 /dev/sda1 rw\n")
+        os.symlink("../../sda1", os.path.join(self.m.NACH_KENNUNG, "C04AA7BD4AA7AF1A"))
+        s = os.statvfs(self.w)
+        w = self.m.Sammler().werte(True)
+        self.assertEqual(w["platte_gesamt"], s.f_blocks * s.f_frsize // 1_000_000)
+        self.assertAlmostEqual(w["platte_frei"], s.f_bavail * s.f_frsize // 1_000_000, delta=50)
+
+    def test_haengt_das_dateisystem(self):
+        self.befehl("stat", "sleep 10")
+        beginn = time.monotonic()
+        self.assertEqual(self.m.platz_abfragen("/media/q0ochen/Volume", zeitlimit=1), {})
+        self.assertLess(time.monotonic() - beginn, 5)
+
+    def test_platte_pruefen(self):
+        self.abbild({"GUT_1": self.jetzt - 86400, "ZEIT": self.jetzt - 86000, "DAUER": 400, "ERGEBNIS": "ok"})
+        zaehler = os.path.join(self.m.BLOCKGERAETE, "8:1", "stat")
+        datei(zaehler, "    3949     1200   250000     8000       12        3       96      40        0     9000     9000        0        0        0        0       0        0\n")
+        self.befehl("stat", 'echo "4096 122096646 65131008"')
+        aus, echt = [], self.m.time.sleep
+        self.m.print = lambda *a: aus.append(" ".join(map(str, a)))
+        self.m.time.sleep = lambda s: None
+        try:
+            os.remove(self.m.ABBILD_KONF)
+            self.assertEqual(self.m.platte_pruefen(), 3)                      # keine Platte eingerichtet
+            self.assertEqual(aus[-1], "keine Platte eingerichtet, nichts abzufragen")
+            self.abbild()
+            self.assertEqual(self.m.platte_pruefen(), 2)                      # eingerichtet, aber nicht eingehängt
+            self.assertEqual(aus[-1], "keine eingehängte Platte, nichts zu prüfen")
+            self.platte()
+            self.assertEqual(self.m.platte_pruefen(), 0)
+            self.assertEqual(aus[-1], "Platzabfrage lässt die Platte in Ruhe (Zähler des Geräts 8:1 unverändert)")
+            # Liest stat dabei von der Platte, steigt ihr Zähler.
+            self.befehl("stat", f'read a b c d e r < "{zaehler}"; echo "$((a+1)) $b $c $d $e 0 0 0 0 0 0 0 0 0 0 0 0" > "{zaehler}"; echo "4096 122096646 65131008"')
+            self.assertEqual(self.m.platte_pruefen(), 1)
+            self.assertEqual(aus[-1], "Platzabfrage spricht die Platte an (Aufträge gelesen 3949 → 3952, geschrieben 12 → 12)")
+            # Arbeitet gerade etwas anderes auf der Platte, lässt sich nichts sagen.
+            self.befehl("stat", 'echo "4096 122096646 65131008"')
+            gelesen, lesen = [0], self.m.lesen
+            def beschaeftigt(pfad):
+                if pfad != zaehler:
+                    return lesen(pfad)
+                gelesen[0] += 1
+                return f"{gelesen[0]} 0 0 0 5 0 0 0 0 0 0\n"
+            self.m.lesen = beschaeftigt
+            self.assertEqual(self.m.platte_pruefen(), 2)
+            self.assertEqual(aus[-1], "die Platte arbeitet gerade, Prüfung nicht möglich")
+            # Ein Auftrag bleibt hängen: kein Ergebnis.
+            self.m.lesen = lambda pfad: "1 0 0 0 5 0 0 0 1 0 0\n" if pfad == zaehler else lesen(pfad)
+            self.assertEqual(self.m.platte_pruefen(), 2)
+            # Arbeitet sie anfangs noch, wartet die Prüfung, bis sie ruht, und fragt erst dann.
+            def nach_und_nach(ab, bis):
+                gelesen[0] = 0
+                def zaehlen(pfad):
+                    if pfad != zaehler:
+                        return lesen(pfad)
+                    gelesen[0] += 1
+                    return f"{min(max(gelesen[0], ab), bis)} 0 0 0 5 0 0 0 0 0 0\n"
+                return zaehlen
+            self.m.lesen = nach_und_nach(1, 6)
+            self.assertEqual(self.m.platte_pruefen(), 0)
+            # Fängt sie während der Abfrage an zu arbeiten und hört nicht auf, war es nicht die Abfrage.
+            self.m.lesen = nach_und_nach(4, 10 ** 6)
+            self.assertEqual(self.m.platte_pruefen(), 2)
+            self.assertEqual(aus[-1], "die Platte arbeitet gerade, Prüfung nicht möglich")
+        finally:
+            self.m.time.sleep = echt                                         # das Modul time teilen sich alle Tests
+
     def test_aussetzer_beim_sichern_sind_keine_fehler(self):
         beginn, ende = self.jetzt - 7200, self.jetzt - 4000
         self.abbild({"GUT_1": beginn, "ZEIT": ende, "DAUER": ende - beginn, "ERGEBNIS": "ok"})
@@ -409,6 +504,12 @@ class Sicherungen(Grundlage):
         zeile = next(z for z in aus if "Sicherungen" in z)
         lauf = time.strftime("%d.%m. %H:%M", time.localtime(self.jetzt - 3600))
         self.assertTrue(zeile.endswith(f"Pi-Abbild läuft (Schritt 3 von 5: Änderungen seither nachtragen) · Kontakte {lauf} in Ordnung · Platte da"), zeile)
+        self.assertNotIn("USB-Platte", next(z for z in aus if "Auslastung" in z))     # die Platte gibt es hier nicht wirklich
+        self.befehl("stat", 'echo "4096 122096646 65131008"')
+        aus.clear()
+        self.m.einmal()
+        self.m.stand()
+        self.assertTrue(next(z for z in aus if "Auslastung" in z).endswith(", USB-Platte 266,8 GB frei"))
 
 
 class Stoerungen(Grundlage):
@@ -462,23 +563,53 @@ class Neustart(Grundlage):
         datei(self.m.BOOT_ID, boot + "\n")
         return self.m.start_merken()
 
+    def ende(self, zeit):
+        echt = self.m.time.time
+        self.m.time.time = lambda: zeit
+        try:
+            self.m.ende_merken()
+        finally:
+            self.m.time.time = echt
+
     def test_sauber_und_unsauber(self):
-        self.assertIsNone(self.start("a"))          # erster Lauf: unbekannt
-        self.assertIsNone(self.start("a"))          # nur der Dienst neu gestartet
-        self.m.ende_merken()
-        self.assertIs(self.start("b"), True)        # sauber heruntergefahren
-        self.assertIs(self.start("b"), True)
-        self.assertIs(self.start("c"), False)       # ohne Ende-Vermerk: Absturz oder Strom weg
-        self.m.ende_merken()
-        self.assertIs(self.start("c"), False)       # Dienst angehalten und wieder gestartet, gleicher Start des Pi
-        self.assertIs(self.start("d"), False)
-        self.m.ende_merken()
-        self.assertIs(self.start("e"), True)
+        self.assertEqual(self.start("a"), (None, None))         # erster Lauf: unbekannt
+        self.assertEqual(self.start("a"), (None, None))         # nur der Dienst neu gestartet
+        self.ende(1797800000.5)
+        self.assertEqual(self.start("b"), (True, 1797800000.5)) # sauber heruntergefahren, mit Uhrzeit
+        self.assertEqual(self.start("b"), (True, 1797800000.5)) # der Dienst startet neu: Es bleibt dabei
+        self.assertEqual(self.start("c"), (False, None))        # ohne Ende-Vermerk: Absturz oder Strom weg
+        self.ende(1797800300)
+        self.assertEqual(self.start("c"), (False, None))        # Dienst angehalten und wieder gestartet, gleicher Start des Pi
+        self.assertEqual(self.start("d"), (False, None))        # danach lief er wieder: Das Ende von eben gilt nicht mehr
+        self.ende(1797800600)
+        self.assertEqual(self.start("e"), (True, 1797800600))
+
+    def test_alter_vermerk_ohne_uhrzeit(self):
+        datei(os.path.join(self.m.GEDAECHTNIS, "start.json"), json.dumps({"boot": "alt", "sauber": True, "ende": True}))   # von Fassung 1.3
+        self.assertEqual(self.start("neu"), (True, None))
+        # Eine Uhrzeit ohne Ende-Vermerk (von Hand geändert, halb geschrieben) gehört zu keinem sauberen Herunterfahren.
+        datei(os.path.join(self.m.GEDAECHTNIS, "start.json"), json.dumps({"boot": "neu", "ende": False, "aus": 1797800000}))
+        self.assertEqual(self.start("neuer"), (False, None))
 
     def test_gesperrte_sd_karte(self):
         datei(os.path.join(self.w, "merk"), "kein Ordner")      # Schreiben scheitert
-        self.assertIsNone(self.m.start_merken())
+        self.assertEqual(self.m.start_merken(), (None, None))
         self.m.ende_merken()
+
+    def test_wie_lange_aus(self):
+        jetzt = time.time()
+        aus = jetzt - 3700 - 95                                  # 95 Sekunden vor dem Start heruntergefahren
+        self.assertNotIn("aus_dauer", self.m.Sammler().werte(True, aus))     # die Uhr ist noch nicht gestellt
+        datei(self.m.UHR_GESTELLT, "")
+        self.assertAlmostEqual(self.m.Sammler().werte(True, aus)["aus_dauer"], 95, delta=2)
+        self.assertNotIn("aus_dauer", self.m.Sammler().werte(True, None))
+        self.assertNotIn("aus_dauer", self.m.Sammler().werte(True, jetzt))   # nach dem Start heruntergefahren: Uhr falsch, lieber nichts
+        self.assertNotIn("aus_dauer", self.m.Sammler().werte(True, jetzt - 400 * 86400))
+
+    def test_kennung_des_starts(self):
+        for inhalt, soll in (("6F1C2E0A-93D4-4b55\n", "6f1c2e0a"), ("", None), ("--\n", None)):
+            datei(self.m.BOOT_ID, inhalt)
+            self.assertEqual(self.m.start_kennung(), soll, inhalt)
 
 
 class Melden(Grundlage):
@@ -561,11 +692,23 @@ m.dienst()
         p.send_signal(signal.SIGTERM)
         aus = p.communicate(timeout=10)[0]
         self.assertEqual(p.returncode, 0, aus)
-        self.assertIs(self.m.json_lesen(os.path.join(self.m.GEDAECHTNIS, "start.json"))["ende"], True)
+        ende = self.m.json_lesen(os.path.join(self.m.GEDAECHTNIS, "start.json"))
+        self.assertIs(ende["ende"], True)
+        self.assertAlmostEqual(ende["aus"], time.time(), delta=10)
         zeilen = aus.splitlines()
         self.assertEqual(zeilen[0], f"statusmelder {self.m.FASSUNG} läuft, Statusseite {self.ziel}")
         self.assertEqual(zeilen[1], "Meldung nicht angekommen: Statusseite antwortet mit 500")
         self.assertEqual(zeilen[2:], ["Meldung klappt wieder nach 1 Min.", "gruen: Alles in Ordnung", "orange: A · B", "beendet"])   # nur Änderungen
+
+    def test_einmal_kennt_die_auszeit(self):
+        """Gleich nach dem Einrichten schickt „einmal“ dasselbe wie der Dienst: auch, wie lange der Pi vor diesem Start aus war."""
+        datei(self.m.UHR_GESTELLT, "")
+        datei(os.path.join(self.m.GEDAECHTNIS, "start.json"), json.dumps({"boot": self.m.lesen(self.m.BOOT_ID).strip(), "sauber": True,
+                                                                           "vorher_aus": time.time() - 3700 - 95, "ende": False}))
+        self.assertEqual(self.m.einmal(), 0)
+        w = Server.anfragen[-1][3]
+        self.assertEqual(w["sauber"], True)
+        self.assertAlmostEqual(w["aus_dauer"], 95, delta=2)
 
     def test_einmal_und_stand(self):
         aus = []

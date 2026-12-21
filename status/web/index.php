@@ -128,6 +128,9 @@ small { color: var(--blass); font-size: .85rem; font-weight: 400; }
 /* Orange und Rot liegen nah beieinander, darum ist „keine Meldung“ ein leerer Kasten. */
 .notweg { background: var(--orange); } .still { min-width: 5px; border: 2px solid var(--rot); background: var(--flaeche); } .unbekannt { background: var(--blass); }
 .ausweich { background: repeating-linear-gradient(135deg, var(--orange) 0 2px, var(--warnspur) 2px 4px); }
+/* Ein Neustart ragt über das Band hinaus: Der Pi war kurz weg. Nach einem unerwarteten Ende in Orange. */
+.neustart, .unerwartet { top: -3px; bottom: -3px; min-width: 3px; border-radius: 1px; background: var(--schrift); box-shadow: 0 0 0 1px var(--flaeche); }
+.unerwartet { background: var(--orange); }
 .stoerung { top: 50%; background: var(--orange); }
 /* Sicherungen: eine schmale Spur, nur wenn in den 24 Stunden eine lief. */
 .spur { height: 10px; margin-top: .35rem; }
@@ -137,10 +140,11 @@ small { color: var(--blass); font-size: .85rem; font-weight: 400; }
 .uhrzeiten { position: relative; height: 1.1rem; margin-right: 2.6rem; color: var(--blass); font-size: .75rem; }
 .uhrzeiten span { position: absolute; transform: translateX(-50%); }
 .legende { display: flex; flex-wrap: wrap; gap: .1rem .9rem; margin-top: .4rem; color: var(--blass); font-size: .85rem; }
-.legende span { display: flex; align-items: center; gap: .4rem; }
+.legende span { display: flex; align-items: center; gap: .4rem; white-space: normal; }
 .legende i { width: 12px; height: 12px; margin: 0; }
 .legende .kabel, .legende .heim { height: 4px; }
 .legende .stoerung { width: 8px; height: 8px; }
+.legende .neustart, .legende .unerwartet { width: 4px; height: 15px; }
 /* Beim Ablesen bleibt der Platz der Zusammenfassung stehen, sonst rutscht die Kurve unter dem Finger weg. */
 .tag .wert { grid-area: 1 / 2; }
 .dann, .liest .wert { visibility: hidden; }

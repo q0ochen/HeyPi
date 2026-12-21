@@ -25,7 +25,7 @@ Gedeutet wird auf der Statusseite (`web/kern.php`, Grenzen ganz oben), der Pi sc
 |---|---|
 | Internet | der Wächter `internetstabilitaet` im Notweg (WLAN) oder bei Vodafone ist, nicht läuft, oder in den letzten 6 Stunden 3 oder mehr Störungen gesehen hat (was binnen 5 Minuten aufeinander folgt, zählt als eine; Hochfahren zählt nicht) |
 | Stabilität | ein Dienst fehlt (HeyPi, Music Assistant, Lautsprecher, Drucker, Webserver, Kontakte, Mail-Abgleich) oder ein anderer ausgefallen ist; der Pi ohne sauberes Herunterfahren neu gestartet hat (12 Stunden lang); SD-Karte oder USB-Platte in den letzten 24 Stunden Fehler gemeldet haben (Aussetzer der Platte während einer Sicherung zählen nicht, siehe unten); Unterspannung aufgetreten ist |
-| Auslastung | die Last über 15 Minuten alle Kerne füllt, der Pi drei Meldungen lang 80 °C oder mehr hat, weniger als 8 % Arbeitsspeicher oder 1,5 GB auf der SD-Karte frei sind |
+| Auslastung | die Last über 15 Minuten alle Kerne füllt, der Pi drei Meldungen lang 80 °C oder mehr hat, weniger als 8 % Arbeitsspeicher, 1,5 GB auf der SD-Karte oder 25 GB auf der USB-Platte frei sind (ein Pi-Abbild braucht rund 20 GB) |
 | Sicherungen | das Pi-Abbild gescheitert oder abgebrochen ist, es noch keins gibt oder das neueste gute älter ist als sein Abstand plus 2 Tage (bei 7 Tagen also 9); die Kontakte-Sicherung gescheitert ist, ihre Kopie auf die Platte gescheitert ist oder sie seit 49 Stunden nicht lief; eine der beiden Zeitschaltungen aus ist; die USB-Platte nicht angeschlossen oder nicht eingehängt ist. Eine laufende Sicherung ist kein Alarm |
 
 Fehlt ein einzelner Wert, ist das kein Alarm. In den ersten 10 Minuten nach dem Start dürfen Dienste noch fehlen.
@@ -34,8 +34,8 @@ Fehlt ein einzelner Wert, ist das kein Alarm. In den ersten 10 Minuten nach dem 
 
 Wer aus HeyPi kommt, sieht unter der Zeile auch die Werte dahinter:
 
-- **Letzte 24 Stunden:** die Temperatur als Kurve (alle 10 Minuten der höchste Wert), darunter der Weg ins Internet. Kabel ist eine Linie, WLAN und Vodafone stehen als Block heraus, „keine Meldung“ ist ein leerer Kasten, eine kurze Störung ein Punkt. Finger, Maus oder Pfeiltasten zeigen die Werte zu einer Zeit.
-- **Auslastung:** Temperatur, Prozessor, Arbeitsspeicher und SD-Karte, je mit einem Balken bis zur Grenze
+- **Letzte 24 Stunden:** die Temperatur als Kurve (alle 10 Minuten der höchste Wert), darunter der Weg ins Internet. Kabel ist eine Linie, WLAN und Vodafone stehen als Block heraus, „keine Meldung“ ist ein leerer Kasten, eine kurze Störung ein Punkt, ein Neustart ein Strich über das Band (nach einem unerwarteten Ende orange). Die Legende darunter nennt alles, was zu sehen ist. Finger, Maus oder Pfeiltasten zeigen die Werte zu einer Zeit: Die Überschrift wird dann zum Zeitfenster („Heute, 12:00–12:10 Uhr“), in den Zeilen stehen nur die Werte, und was in dem Fenster geschah, mit seiner eigenen Zeit („Neustart 12:03–12:05 Uhr“).
+- **Auslastung:** Temperatur, Prozessor, Arbeitsspeicher, SD-Karte und USB-Platte (solange sie eingehängt ist), je mit einem Balken bis zur Grenze, die Speicher mit „… GB frei“
 - **Internet:** Kabel, WLAN oder Vodafone und seit wann, dazu Störungen in 6 Stunden und wann die letzte war
 - **Dienste:** welche der sieben laufen
 - **Stabilität:** Laufzeit, Strom, Fehler an SD-Karte und USB-Platte
@@ -46,6 +46,8 @@ Außer dem Verlauf ist das die letzte Meldung. Markiert ist, was über seiner Gr
 
 Den Verlauf führt die Statusseite selbst (`tag` in `daten/stand.json`, ein paar Kilobyte). Wann der Weg gewechselt hat und wann eine Störung begann, weiß der Wächter auf die Sekunde genau, der Pi schickt es mit. Beim ersten Mal kommt der Weg der letzten Stunden aus dem Verlauf der Zeile; die Temperaturkurve braucht einen Tag, bis sie voll ist.
 
+Einen Neustart erkennt die Statusseite an der Kennung des Starts (`start`, die ersten 8 Zeichen von `/proc/sys/kernel/random/boot_id`): Ändert sie sich, war dazwischen einer. Wann der Pi startete, sagt seine Laufzeit (die Meldung, die am schnellsten ankam, zählt). Fuhr er sauber herunter, merkt sich der Melder die Uhrzeit dazu und schickt, sobald die Uhr nach dem Start wieder gestellt ist (`/run/systemd/timesync/synchronized`), wie lange er aus war (`aus_dauer`). Im Band steht der Neustart vom Herunterfahren, bis der Wächter den Weg wieder kennt, höchstens bis 10 Minuten nach dem Start; was der Wächter in der Zeit nicht weiß, heißt nicht mehr „unbekannt“. Nach einem Absturz oder Stromausfall beginnt er beim Start, davor war Stille.
+
 Aufbereitet und gezeichnet wird in `web/einblicke.php`. Steuern lässt sich von hier nichts: Der Webspace kommt nicht ins Heimnetz.
 
 ## Sicherungen
@@ -54,7 +56,7 @@ Die Sicherungen gehören zu anderen Programmen (`pi-abbild`, `kontakte-sicherung
 
 - Pi-Abbild: `/var/lib/pi-abbild/zustand` (`GUT_1`/`GUT_2`, `ERGEBNIS`, `ZEIT`, `DAUER`, `MELDUNG`), `/etc/pi-abbild.conf` (`ABSTAND_TAGE`, `PLATTE`, `PLATTE_UUID`), der Fortschritt aus `/run/pi-abbild/schritt`, dazu `pi-abbild.timer` und die Dienste `pi-abbild@jetzt` und `pi-abbild@faellig` in systemd. Als laufend zählt eine Sicherung nur, wenn `laeuft` im Zustand steht und einer der Dienste aktiv ist: Die tägliche Kontrolle um 12:40 Uhr startet denselben Dienst und hört meist gleich wieder auf.
 - Kontakte: `/var/log/kontakte-sicherung.status`, `kontakte-sicherung.timer` und `.service`.
-- Platte: ob unter `PLATTE` etwas eingehängt ist (`/proc/self/mountinfo`) und ob die Platte mit dieser Kennung steckt (`/dev/disk/by-uuid`). Die Platte selbst fasst der Melder nicht an, sie soll schlafen.
+- Platte: ob unter `PLATTE` etwas eingehängt ist (`/proc/self/mountinfo`) und ob die Platte mit dieser Kennung steckt (`/dev/disk/by-uuid`). Die Platte selbst fasst der Melder nicht an, sie soll schlafen. Größe und freien Platz fragt er nur das Dateisystem (`stat --file-system`, statfs, höchstens 5 Sekunden): Das weiß der Kernel, ohne die Platte zu wecken. Ob das stimmt, prüft das Einrichtungsskript mit `statusmelder platte-pruefen` an den Zählern des Geräts (`/sys/dev/block/…/stat`). Weckt die Abfrage die Platte doch, legt das Skript `~/.config/statusmelder/ohne-platte` an, und der Melder lässt den Platz weg. Dasselbe, solange die Prüfung nicht ging (Platte nicht eingehängt oder gerade beschäftigt): Ungeprüft könnte der Melder sie sonst alle 2 Minuten wecken, auch nachts. Ein späterer Lauf des Skripts prüft neu.
 
 Zur Statusseite gehen nur Zahlen und Stichworte: warum ein Lauf gescheitert ist, als Stichwort (`platte`, `karte`, `kopieren` …), nie die Meldung selbst, weil darin Pfade stehen können; der Schritt nur in genau der Form, die `pi-abbild` schreibt.
 
@@ -85,7 +87,7 @@ Melden kann nur, wer den Meldeschlüssel hat: Er liegt auf dem Pi in `~/.config/
    ```
 
    Es lädt die Seite über den SSH-Zugang aus `~/.config/lima-upload` hoch, richtet den Melder als Benutzerdienst ein und prüft alles. Ein zweiter Lauf erneuert beides.
-3. HeyPi ab 0.2.11 trägt die Statusseite beim nächsten `sudo heypi update` selbst ein. Von Hand: `sudo heypi statusseite https://status.pi.e-ip.eu`, abschalten mit `aus`. Die Einblicke brauchen HeyPi ab 0.2.13 und das Skript ab Fassung 1.2 (die letzten 24 Stunden ab 1.3, die Sicherungen ab 1.4); die Reihenfolge ist egal.
+3. HeyPi ab 0.2.11 trägt die Statusseite beim nächsten `sudo heypi update` selbst ein. Von Hand: `sudo heypi statusseite https://status.pi.e-ip.eu`, abschalten mit `aus`. Die Einblicke brauchen HeyPi ab 0.2.13 und das Skript ab Fassung 1.2 (die letzten 24 Stunden ab 1.3, die Sicherungen ab 1.4, Neustarts und der Platz auf der USB-Platte ab 1.5); die Reihenfolge ist egal.
 
 Nachsehen: `bash ~/Claude/statusmonitor-einrichten.sh stand`. Zurück: dasselbe mit `zurueck`.
 

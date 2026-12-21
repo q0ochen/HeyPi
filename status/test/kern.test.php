@@ -96,6 +96,10 @@ $faelle = array_merge($faelle, [
     [$sich(['platte' => 'steckt']), 'Platte für Sicherungen nicht eingehängt'],
     [$sich(['platte' => 'fehlt']) + ['laeuft' => 120], 'Alles in Ordnung'],                         // gleich nach dem Start hängt sie noch nicht
     [['aussetzer_platte' => 3], 'Alles in Ordnung'],                                                  // beim Sichern zu erwarten
+    [$sich([]) + ['platte_gesamt' => 500107, 'platte_frei' => 24999], 'USB-Platte fast voll: 24 GB frei'],
+    [$sich([]) + ['platte_gesamt' => 500107, 'platte_frei' => 25000], 'Alles in Ordnung'],
+    [$sich([]) + ['platte_gesamt' => 64000, 'platte_frei' => 24990], 'USB-Platte fast voll: 24,9 GB frei'],    // eine kleine mit Nachkommastelle
+    [['sd_frei' => 1499], 'SD-Karte fast voll: 1,4 GB frei'],                                       // abgerundet: knapp ist knapp
     [['aussetzer_platte' => 3, 'fehler_platte' => 1], 'USB-Platte meldet Fehler'],
     [$sich(['platte' => 'fehlt', 'abbild' => ['ergebnis' => 'fehler', 'grund' => 'platte', 'lauf_alter' => 300]]), 'Platte für Sicherungen fehlt (+1)'],
 ]);
@@ -107,6 +111,12 @@ gleich(deuten(werte_saeubern(['format' => 1]), $jetzt), [], 'leere Meldung ist k
 gleich(werte_saeubern(['last' => '9', 'kerne' => [], 'sauber' => 'nein', 'netz' => '<b>', 'temperatur' => INF,
     'dienste' => ['heypi' => "<script>", 'fremd' => 'failed', 'cups' => 'active']]), ['dienste' => ['cups' => 'active']], 'Unsinn fällt weg');
 gleich(werte_saeubern(['dienste' => 'x']), ['dienste' => []], 'Dienste in falscher Form');
+gleich(werte_saeubern(['start' => '6f1c2e0a', 'aus_dauer' => 95, 'platte_gesamt' => 500107, 'platte_frei' => 266776]),
+    ['platte_gesamt' => 500107, 'platte_frei' => 266776, 'start' => '6f1c2e0a', 'aus_dauer' => 95, 'dienste' => []], 'Start, Auszeit und Platte kommen durch');
+foreach ([['start' => '6F1C2E0A'], ['start' => '6f1c2e0a1'], ['start' => "6f1c2e0\n"], ['start' => 12345678], ['aus_dauer' => -1], ['aus_dauer' => 9.5],
+    ['aus_dauer' => JAHR + 1], ['aus_dauer' => '95'], ['platte_frei' => 'viel']] as $unsinn) {
+    gleich(werte_saeubern($unsinn), ['dienste' => []], 'Unsinn fällt weg: ' . json_encode($unsinn));
+}
 gleich(werte_saeubern(['sicherungen' => 'x']), ['dienste' => []], 'Sicherungen in falscher Form');
 gleich(werte_saeubern(['sicherungen' => ['platte' => 'da']]), ['dienste' => []], 'eine Platte ohne Sicherung zählt nicht');
 gleich(werte_saeubern(['sicherungen' => ['abbild' => ['uhr' => 'vielleicht', 'aktiv' => 'ja', 'ergebnis' => '<b>', 'grund' => 'Pfad /home/x', 'gut_alter' => -5,
@@ -183,8 +193,13 @@ $lesen = function (array $angaben): array {
 };
 $stand = function (array $anders = []) use ($mit, $jetzt): array { return aufnehmen(null, $mit($anders), $jetzt); };
 $e = einblicke($stand(), $jetzt);
-gleich($lesen($e['auslastung']), ['Temperatur: 52 °C (Grenze 80 °C)', 'Prozessor: 9 % (letzte 15 Minuten)', 'Arbeitsspeicher: 1,7 von 7,6 GB', 'SD-Karte: 14,4 von 29,0 GB'], 'Auslastung');
+gleich($lesen($e['auslastung']), ['Temperatur: 52 °C (Grenze 80 °C)', 'Prozessor: 9 % (letzte 15 Minuten)', 'Arbeitsspeicher: 1,7 von 7,6 GB', 'SD-Karte: 14,4 von 29,0 GB (14,6 GB frei)'], 'Auslastung');
 gleich(array_map(function ($a) { return round($a['anteil'], 2); }, $e['auslastung']), [0.65, 0.09, 0.22, 0.5], 'Balken');
+$e = einblicke($stand($sich([]) + ['platte_gesamt' => 500107, 'platte_frei' => 266776]), $jetzt);
+gleich([$lesen($e['auslastung'])[4], round($e['auslastung'][4]['anteil'], 2)], ['USB-Platte: 233 von 500 GB (266 GB frei)', 0.47], 'der fünfte Balken: die USB-Platte');
+gleich($lesen(einblicke($stand($sich([]) + ['platte_gesamt' => 500107, 'platte_frei' => 24999]), $jetzt)['auslastung'])[4], '!USB-Platte: 475 von 500 GB (24 GB frei)', 'fast voll');
+gleich(count(einblicke($stand($sich(['platte' => 'fehlt'])), $jetzt)['auslastung']), 4, 'ohne eingehängte Platte kein Balken');
+gleich(count(einblicke($stand($sich([]) + ['platte_gesamt' => 0, 'platte_frei' => 0]), $jetzt)['auslastung']), 4, 'eine Platte mit 0 GB auch nicht');
 gleich($lesen($e['internet']), ['Verbindung: Kabel (seit 16:35 Uhr)', 'Störungen: keine in 6 Stunden'], 'Internet');
 gleich($lesen($e['stabilitaet']), ['Läuft seit: 16:23 Uhr (62 Min.)', 'Strom: in Ordnung', 'SD-Karte: keine Fehler (in 24 Stunden)', 'USB-Platte: keine Fehler (in 24 Stunden)'], 'Stabilität');
 gleich(array_unique(array_column(dienste_liste($stand()), 'zustand')), ['gut'], 'alle Dienste laufen');
@@ -282,7 +297,7 @@ $laufen = function (?array $s, int $ab, int $bis, array $anders = []) use ($mit,
 $uhren = function (array $wege): array { return array_map(function ($w) { return date('H:i:s', $w[0]) . ' ' . $w[1]; }, $wege); };
 
 $s = $laufen(null, 0, 2);
-gleich($s['tag'], ['seit' => $jetzt, 'temperatur' => [intdiv($jetzt, 600) => 52.1], 'wege' => [[$jetzt, 'kabel']], 'stoerungen' => [], 'sicherungen' => []], 'die erste Meldung');
+gleich($s['tag'], ['seit' => $jetzt, 'temperatur' => [intdiv($jetzt, 600) => 52.1], 'wege' => [[$jetzt, 'kabel']], 'stoerungen' => [], 'neustarts' => [], 'sicherungen' => []], 'die erste Meldung');
 $s = $laufen($s, 2, 10, ['temperatur' => 55.4]);
 $s = $laufen($s, 10, 12, ['temperatur' => 50]);
 gleich($s['tag']['temperatur'], [intdiv($jetzt, 600) => 55.4, intdiv($jetzt, 600) + 1 => 55.4], 'je 10 Minuten zählt die höchste Temperatur');
@@ -327,23 +342,28 @@ gleich($s['tag']['seit'], $jetzt + 6000, 'Temperaturen gibt es erst ab jetzt');
 // Aufbereitet: 144 Fächer, das letzte läuft gerade (19:00 bis 19:10 Uhr).
 $nun = (int) $s['empfangen'] + 60;
 $t = tagesverlauf($s, $nun);
-$ablesen = function (array $t, string $uhr): string {
-    foreach ($t['faecher'] as $f) if ($f['temperatur'][1] === $uhr . ' Uhr') return implode(', ', $f['temperatur']) . '; ' . implode(', ', $f['netz']);
+/** Was beim Ablesen eines Fachs von heute steht: „Wert (Zusatz)“ je Zeile; Uhrzeiten nur bei dem, was in dem Fenster geschah. */
+$ablesen = function (array $t, string $uhr, array $zeilen = ['temperatur', 'netz']): string {
+    foreach ($t['faecher'] as $f) {
+        if (strpos($f['zeit'], 'Heute, ' . $uhr . '–') === 0) {
+            return implode('; ', array_map(function ($z) use ($f) { return $f[$z][0] . ($f[$z][1] === '' ? '' : ' (' . $f[$z][1] . ')'); }, $zeilen));
+        }
+    }
     return '';
 };
-gleich([count($t['faecher']), $t['faecher'][0]['temperatur'][1], $t['faecher'][143]['temperatur'][1]], [144, '19:10 Uhr', '19:00 Uhr'], '24 Stunden in Fächern');
+gleich([count($t['faecher']), $t['faecher'][0]['zeit'], $t['faecher'][143]['zeit']], [144, 'Gestern, 19:10–19:20 Uhr', 'Heute, 19:00–19:10 Uhr'], '24 Stunden in Fächern, das Fenster je Fach');
 gleich(array_map(function ($u) use ($t, $ablesen) { return $ablesen($t, $u); }, ['17:10', '17:20', '17:30', '18:00', '18:50', '19:00']),
-    ['kein Wert, 17:10 Uhr; kein Wert, 17:10 Uhr', 'kein Wert, 17:20 Uhr; Kabel, 17:20 Uhr', 'kein Wert, 17:30 Uhr; WLAN, 17:35–18:05 Uhr', 'kein Wert, 18:00 Uhr; WLAN, 17:35–18:05 Uhr',
-        'kein Wert, 18:50 Uhr; keine Meldung, 18:13–18:55 Uhr', '52,1 °C, 19:00 Uhr; Vodafone, 18:55–19:05 Uhr'], 'Ablesen: Was heraussticht, geht vor');
+    ['kein Wert; kein Wert', 'kein Wert; Kabel', 'kein Wert; WLAN (17:35–18:05 Uhr)', 'kein Wert; WLAN (17:35–18:05 Uhr)',
+        'kein Wert; keine Meldung (18:13–18:55 Uhr)', 'höchstens 52,1 °C; Vodafone (18:55–19:05 Uhr)'], 'Ablesen: Was heraussticht, geht vor');
 gleich(array_map(function ($a) { return [$a['weg'], round($a['links'] * 1440, 1), round($a['breite'] * 1440, 1)]; }, array_slice($t['abschnitte'], 0, 3)),
     [['kabel', 1335.0, 10.0], ['notweg', 1345.0, 30.0], ['kabel', 1375.0, 8.0]], 'Stellen im Band, in Minuten');
 $u = $laufen(null, 0, 10, ['netz' => 'notweg']);
-gleich($ablesen(tagesverlauf($u, $jetzt + 600), '17:30'), '52,1 °C, 17:30 Uhr; WLAN, seit 17:25 Uhr', 'was noch läuft, hat kein Ende');
-gleich($ablesen(tagesverlauf($u, $jetzt + 3600), '18:10'), 'kein Wert, 18:10 Uhr; keine Meldung, seit 17:33 Uhr', 'der Pi ist weg');
+gleich($ablesen(tagesverlauf($u, $jetzt + 600), '17:30'), 'höchstens 52,1 °C; WLAN (seit 17:25 Uhr)', 'was noch läuft, hat kein Ende');
+gleich($ablesen(tagesverlauf($u, $jetzt + 3600), '18:10'), 'kein Wert; keine Meldung (seit 17:33 Uhr)', 'der Pi ist weg');
 $u = $laufen(null, 0, 120, ['je' => function (int $m): array { return ['netz' => $m >= 60 && $m < 80 ? 'notweg' : 'kabel', 'netz_dauer' => $m >= 60 && $m < 80 ? ($m - 60) * 60 : 0,
     'stoerungen_tag' => array_merge($m >= 20 ? [[($m - 20) * 60, ($m - 20) * 60]] : [], $m >= 60 ? [[($m - 59) * 60, ($m - 59) * 60]] : [])]; }]);
 $t = tagesverlauf($u, $jetzt + 119 * 60);
-gleich([$t['stoerungen'], count($t['punkte']), $ablesen($t, '17:40')], [2, 1, '52,1 °C, 17:40 Uhr; Kabel, Störung 17:45 Uhr'], 'eine Störung mit Notweg danach braucht keinen Punkt');
+gleich([$t['stoerungen'], count($t['punkte']), $ablesen($t, '17:40')], [2, 1, 'höchstens 52,1 °C; Kabel (Störung 17:45 Uhr)'], 'eine Störung mit Notweg danach braucht keinen Punkt');
 gleich(tagesverlauf(array_diff_key($u, ['tag' => 1]), $jetzt), null, 'vor der ersten Meldung der neuen Fassung');
 
 // Die Uhrzeiten unter dem Verlauf, auch wenn die Uhr umgestellt wird.
@@ -398,17 +418,17 @@ $je = function (int $m) use ($jetzt, $beginn, $ende): array {
 };
 $s = $laufen(null, 0, 20, ['je' => $je]);
 gleich($s['tag']['sicherungen'], [[$beginn, null, 'laeuft']], 'eine Sicherung beginnt');
-gleich($karte($s, $jetzt + 19 * 60), ['52 °C seit 17:25 Uhr', 'immer über Kabel seit 17:25 Uhr', 'läuft seit 17:31 Uhr', ''], 'sie läuft');
+gleich($karte($s, $jetzt + 19 * 60), ['52 °C seit 17:25 Uhr', 'immer über Kabel seit 17:25 Uhr', 'läuft seit 17:31 Uhr', 'Kabel Pi-Abbild'], 'sie läuft, und die Legende sagt, was die Spur zeigt');
 $s = $laufen($s, 20, 60, ['je' => $je]);
 gleich($s['tag']['sicherungen'], [[$beginn, $ende, 'ok']], 'und endet, auf die Sekunde');
 $nun = $jetzt + 59 * 60;
-gleich($karte($s, $nun), ['52 °C seit 17:25 Uhr', 'immer über Kabel seit 17:25 Uhr', 'Pi-Abbild 17:31–18:02 Uhr', ''], 'die Spur unter dem Band');
+gleich($karte($s, $nun), ['52 °C seit 17:25 Uhr', 'immer über Kabel seit 17:25 Uhr', 'Pi-Abbild 17:31–18:02 Uhr', 'Kabel Pi-Abbild'], 'die Spur unter dem Band');
 $x = simplexml_load_string(tag_html($s, $nun));
 $ablesen_s = function (string $uhr) use ($x): string {
-    foreach (json_decode((string) $x->script, true) as $f) if ($f[0][1] === $uhr . ' Uhr') return implode(' ', $f[2]);
+    foreach (json_decode((string) $x->script, true) as $f) if (strpos($f['zeit'], 'Heute, ' . $uhr . '–') === 0) return trim(implode(' ', $f['zeilen'][2]));
     return '';
 };
-gleich([$ablesen_s('17:20'), $ablesen_s('17:30'), $ablesen_s('18:00'), $ablesen_s('18:10')], ['keine 17:20 Uhr', 'Pi-Abbild 17:31–18:02 Uhr', 'Pi-Abbild 17:31–18:02 Uhr', 'keine 18:10 Uhr'], 'Ablesen der Spur');
+gleich([$ablesen_s('17:20'), $ablesen_s('17:30'), $ablesen_s('18:00'), $ablesen_s('18:10')], ['keine', 'Pi-Abbild 17:31–18:02 Uhr', 'Pi-Abbild 17:31–18:02 Uhr', 'keine'], 'Ablesen der Spur');
 gleich([count($x->xpath('//span[@class="lauf ok"]')), count($x->xpath('//div[@class="bild spur"]/span[@class="zeiger"]'))], [1, 1], 'ein Lauf, ein Zeiger');
 gleich(strpos(tag_html($s, $nun + 25 * 3600), 'Sicherung'), false, 'nach einem Tag keine Spur mehr');
 gleich(aufnehmen($s, $mit([]), $nun + 25 * 3600)['tag']['sicherungen'], [], 'und auch nicht mehr im Gedächtnis der Seite');
@@ -421,9 +441,120 @@ gleich([$s['text'], $karte($s, $jetzt + 33 * 60)[2]], ['Sicherung des Pi abgebro
 $s = $laufen(null, 0, 4, ['je' => function (int $m): array {
     return ['sicherungen' => ['abbild' => ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'fehler', 'grund' => 'platte', 'abbilder' => 0, 'lauf_alter' => 30 + $m * 60, 'dauer' => 4]]];
 }]);
-gleich([$s['tag']['sicherungen'], substr_count(tag_html($s, $jetzt + 240), 'class="lauf fehler"')], [[[$jetzt - 34, $jetzt - 30, 'fehler']], 1], 'gescheitert');
+gleich([$s['tag']['sicherungen'], substr_count(tag_html($s, $jetzt + 240), '<span class="lauf fehler"')], [[[$jetzt - 34, $jetzt - 30, 'fehler']], 1], 'gescheitert');
+gleich(substr($karte($s, $jetzt + 240)[3], -21), 'Pi-Abbild gescheitert', 'die Legende nennt es');
+$s['tag']['sicherungen'][] = [$jetzt + 60, $jetzt + 100, 'abgebrochen'];
+gleich(substr($karte($s, $jetzt + 240)[3], -22), 'Pi-Abbild nicht fertig', 'beides in einem Eintrag');
+gleich([fach_zeit(strtotime('2026-12-20 23:50'), strtotime('2026-12-21 00:05')), fach_zeit(strtotime('2026-12-21 00:00'), strtotime('2026-12-21 00:05'))],
+    ['Gestern, 23:50–00:00 Uhr', 'Heute, 00:00–00:10 Uhr'], 'Fenster von gestern und heute');
+gleich(strpos(tag_html($s, $jetzt + 240), '<h2><span class="titel">Letzte 24 Stunden</span><span class="fenster" hidden="hidden"></span></h2>') !== false, true, 'Platz für das Fenster beim Ablesen');
 gleich($karte($laufen(null, 0, 4, $sich(['abbild' => ['gut_alter' => 3 * 86400, 'lauf_alter' => 3 * 86400 - 2400]])), $jetzt + 240),
     ['52 °C seit 17:25 Uhr', 'immer über Kabel seit 17:25 Uhr', ''], 'eine Sicherung von vorgestern braucht keine Spur');
+
+// Neustarts: Der Pi meldet, woran man einen Start erkennt, und nach einem sauberen Herunterfahren auch, wie lange er aus war.
+// 17:25 bis 18:23 läuft er (letzte Meldung 18:23:00), fährt um 18:23:40 sauber herunter und startet um 18:24:20 wieder. Die erste
+// Meldung danach (18:24:50) kennt den Weg noch nicht, der Wächter startet erst; die Uhr ist auch noch nicht gestellt.
+$vor = function (?array $s, int $bis, array $anders = []) use ($laufen): array {
+    return $laufen($s, 0, $bis, ['je' => function (int $m) use ($anders): array { return ['start' => 'aaaa1111', 'laeuft' => 3700 + $m * 60] + $anders; }]);
+};
+$t0 = $jetzt + 58 * 60;            // 18:23:00, die letzte Meldung davor
+$an = $t0 + 80;                    // 18:24:20
+$melden = function (array $s, int $zeit, array $anders) use ($mit): array {
+    return aufnehmen($s, $mit(['start' => 'bbbb2222', 'laeuft' => $zeit - 18 * 3600 - 24 * 60 - 20 + 18 * 3600 + 24 * 60 + 20] + $anders), $zeit);
+};
+$nach = function (array $s, int $an, int $ab, int $bis, array $anders, ?callable $je = null) use ($mit): array {
+    for ($zeit = $ab; $zeit < $bis; $zeit += 120) {
+        $s = aufnehmen($s, $mit(['start' => 'bbbb2222', 'laeuft' => $zeit - $an] + ($je === null ? [] : $je($zeit)) + $anders), $zeit);
+    }
+    return $s;
+};
+$uhr = function (int $zeit): string { return date('H:i:s', $zeit); };
+$sauber = ['sauber' => true];
+$s = $vor(null, 60);
+$s = $nach($s, $an, $an + 30, $an + 31, $sauber + ['netz' => 'fehlt']);
+gleich($s['tag']['neustarts'], [[$an, null, true, $t0, 'bbbb2222']], 'die erste Meldung nach dem Start erkennt ihn');
+$s = $nach($s, $an, $an + 150, $an + 151, $sauber + ['aus_dauer' => 40, 'netz_dauer' => 100]);
+gleich([$s['tag']['neustarts'], $uhren($s['tag']['wege'])], [[[$an, 40, true, $t0, 'bbbb2222']], ['17:25:00 kabel', '18:24:50 unbekannt', '18:25:10 kabel']],
+    'die nächste weiß, wie lange er aus war; der Wächter läuft seit 18:25:10');
+$s = $nach($s, $an, $an + 270, $an + 60 * 60, $sauber + ['aus_dauer' => 40]);
+gleich(json_decode(json_encode($s), true)['tag']['neustarts'], $s['tag']['neustarts'], 'übersteht das Speichern');
+$nun = $an + 59 * 60;
+$t = tagesverlauf($s, $nun);
+gleich(array_map(function ($a) use ($uhr) { return $uhr($a['beginn']) . ' ' . $a['weg']; }, $t['abschnitte']), ['17:25:00 kabel', '18:23:40 neustart', '18:25:10 kabel'],
+    'im Band: vom Herunterfahren, bis der Wächter den Weg wieder kennt');
+gleich([$ablesen($t, '18:20'), $ablesen($t, '18:30'), $t['neustarts']], ['höchstens 52,1 °C; Neustart (18:23–18:25 Uhr)', 'höchstens 52,1 °C; Kabel', 1], 'abgelesen');
+gleich($karte($s, $nun), ['52 °C seit 17:25 Uhr', 'immer über Kabel seit 17:25 Uhr · 1 Neustart', 'Kabel Neustart'], 'kein Weg, aber gezählt und in der Legende');
+gleich(substr_count(tag_html($s, $nun), '<span class="neustart" style="left:'), 1, 'eine Marke im Band');
+gleich(deuten($s['werte'], $nun), [], 'ein sauberer Neustart ist kein Alarm');
+// Startet der Wächter schneller, weiß schon die erste Meldung den Weg: Er steht noch einmal da, ab da gilt er.
+$b = $vor(null, 60);
+$b = $nach($b, $an, $an + 30, $an + 270, $sauber + ['aus_dauer' => 40, 'netz_dauer' => 20], function (int $zeit) use ($an): array { return ['netz_dauer' => $zeit - $an - 10]; });
+gleich($uhren($b['tag']['wege']), ['17:25:00 kabel', '18:24:30 kabel'], 'derselbe Weg nach dem Neustart');
+gleich(array_map(function ($a) use ($uhr) { return $uhr($a['beginn']) . ' ' . $a['weg']; }, tagesverlauf($b, $an + 300)['abschnitte']), ['17:25:00 kabel', '18:23:40 neustart', '18:24:30 kabel'], 'dann bis dahin');
+// Ohne sauberes Herunterfahren (Strom weg): ab dem Start, in Orange, und die Zeile sagt es.
+$d = $vor(null, 60);
+$d = $nach($d, $an, $an + 30, $an + 31, ['sauber' => false, 'netz' => 'fehlt']);
+$d = $nach($d, $an, $an + 150, $an + 600, ['sauber' => false, 'aus_dauer' => 40, 'netz_dauer' => 100]);
+gleich($d['tag']['neustarts'], [[$an, null, false, $t0, 'bbbb2222']], 'ohne sauberes Ende zählt keine Auszeit');
+$t = tagesverlauf($d, $an + 600);
+gleich([array_column($t['abschnitte'], 'weg'), $ablesen($t, '18:20')], [['kabel', 'unerwartet', 'kabel'], 'höchstens 52,1 °C; unerwarteter Neustart (18:24–18:25 Uhr)'], 'unerwartet');
+gleich([$karte($d, $an + 600)[2], $d['text']], ['Kabel unerwarteter Neustart', 'Unerwarteter Neustart: 18:24 Uhr'], 'Legende und Zeile');
+gleich(substr_count(tag_html($d, $an + 600), '<span class="unerwartet"'), 1, 'die Marke in Orange');
+// Zwei Stunden aus, sauber: keine Stille, ein langer Neustart.
+$an2 = $t0 + 40 + 7200 + 40;
+$c = $vor(null, 60);
+$c = $nach($c, $an2, $an2 + 30, $an2 + 31, $sauber + ['netz' => 'fehlt']);
+$c = $nach($c, $an2, $an2 + 150, $an2 + 600, $sauber + ['aus_dauer' => 7240, 'netz_dauer' => 100]);
+$t = tagesverlauf($c, $an2 + 600);
+gleich(array_map(function ($a) use ($uhr) { return $uhr($a['beginn']) . ' ' . $a['weg']; }, $t['abschnitte']), ['17:25:00 kabel', '18:23:40 neustart', '20:25:10 kabel'], 'zwei Stunden aus');
+gleich($ablesen($t, '19:00'), 'kein Wert; Neustart (18:23–20:25 Uhr)', 'abgelesen mittendrin');
+// Ohne sauberes Ende und lange weg: Bis zum Start weiß niemand, was war.
+$e2 = $vor(null, 60);
+$e2 = $nach($e2, $an2, $an2 + 30, $an2 + 31, ['sauber' => false, 'netz' => 'fehlt']);
+$e2 = $nach($e2, $an2, $an2 + 150, $an2 + 600, ['sauber' => false, 'netz_dauer' => 100]);
+gleich(array_map(function ($a) use ($uhr) { return $uhr($a['beginn']) . ' ' . $a['weg']; }, tagesverlauf($e2, $an2 + 600)['abschnitte']),
+    ['17:25:00 kabel', '18:23:00 still', '20:24:20 unerwartet', '20:25:10 kabel'], 'Stille bis zum Start, dann der Neustart');
+// Gerade erst gestartet: Der Neustart läuft noch.
+$g = $nach($vor(null, 60), $an, $an + 30, $an + 31, $sauber + ['netz' => 'fehlt']);
+gleich($ablesen(tagesverlauf($g, $an + 60), '18:20'), 'höchstens 52,1 °C; Neustart (seit 18:24 Uhr)', 'der Neustart läuft noch');
+// Kennt der Wächter den Weg 10 Minuten nach dem Start noch immer nicht, ist das kein Neustart mehr.
+$w = $nach($vor(null, 60), $an, $an + 30, $an + 1500, $sauber + ['netz' => 'fehlt']);
+$t = tagesverlauf($w, $an + 1500);
+gleich(array_map(function ($a) use ($uhr) { return $uhr($a['beginn']) . ' ' . $a['weg']; }, $t['abschnitte']), ['17:25:00 kabel', '18:24:20 neustart', '18:34:20 unbekannt'], 'höchstens 10 Minuten');
+gleich([$karte($w, $an + 1500)[1], $w['text']], ['15 Min. unbekannt seit 17:25 Uhr · 1 Neustart', 'Internet-Wächter läuft nicht'], 'und das steht dann auch da');
+// Eine Störung kurz vor dem Neustart (18:21, im Fach vor der Marke) bleibt ein Punkt: Der Neustart erklärt sie nicht.
+$p = $vor(null, 60);
+$p = $nach($p, $an, $an + 30, $an + 270, $sauber + ['aus_dauer' => 40, 'netz_dauer' => 20],
+    function (int $zeit) use ($t0): array { return ['stoerungen_tag' => [[$zeit - $t0 + 120, $zeit - $t0 + 120]]]; });
+gleich([$p['tag']['stoerungen'], count(tagesverlauf($p, $an + 300)['punkte']), $karte($p, $an + 300)[2]], [[[$t0 - 120, $t0 - 120]], 1, 'Kabel Neustart Störung'],
+    'die Störung davor bleibt zu sehen, mit Namen');
+// Kommt die erste Meldung erst mehr als 6 Minuten nach dem Start, war bis dahin Stille: Der Weg gilt erst ab ihr, wie sonst nach Stille.
+$l = $nach($vor(null, 60), $an, $an + 480, $an + 481, $sauber + ['aus_dauer' => 40, 'netz_dauer' => 420]);
+gleich(array_map(function ($a) use ($uhr) { return $uhr($a['beginn']) . ' ' . $a['weg']; }, tagesverlauf($l, $an + 600)['abschnitte']),
+    ['17:25:00 kabel', '18:23:40 neustart', '18:32:20 kabel'], 'erste Meldung spät: Neustart bis zu ihr');
+// Wann er startete, sagt die Meldung, die am schnellsten ankam. Wirkt der Start früher als die letzte Meldung davor (sie war lange
+// unterwegs), gilt die Sekunde nach ihr.
+$v = $nach($vor(null, 60), $an + 10, $an + 30, $an + 31, $sauber + ['netz' => 'fehlt']);
+$v = $nach($v, $an, $an + 150, $an + 151, $sauber + ['netz_dauer' => 100]);
+gleich(array_column($v['tag']['neustarts'], 0), [$an], 'die schnellste Meldung zählt');
+gleich(array_column($nach($v, $t0 - 50, $an + 270, $an + 271, $sauber)['tag']['neustarts'], 0), [$t0 + 1], 'nie vor der letzten Meldung davor');
+gleich(array_column($nach($vor(null, 60), $t0 - 50, $an + 30, $an + 31, $sauber + ['netz' => 'fehlt'])['tag']['neustarts'], 0), [$t0 + 1], 'auch nicht bei der ersten');
+// Länger aus, als seit der letzten Meldung vergangen ist (die Uhren gehen verschieden): ab der letzten Meldung.
+$x = $nach($vor(null, 60), $an, $an + 30, $an + 31, $sauber + ['netz' => 'fehlt']);
+$x = $nach($x, $an, $an + 150, $an + 600, $sauber + ['aus_dauer' => 200, 'netz_dauer' => 100]);
+gleich(array_map(function ($a) use ($uhr) { return $uhr($a['beginn']) . ' ' . $a['weg']; }, tagesverlauf($x, $an + 600)['abschnitte']),
+    ['17:25:00 kabel', '18:23:00 neustart', '18:25:10 kabel'], 'Auszeit nie vor der letzten Meldung');
+// Gleich nach dem Einrichten neu gestartet: Ein Neustart ist kein Weg, „unbekannt“ bleibt das Einzige, was zu sagen ist.
+$k = $laufen(null, 0, 2, ['start' => 'aaaa1111', 'laeuft' => 3700, 'netz' => 'fehlt']);
+$k = $nach($k, $jetzt + 200, $jetzt + 230, $jetzt + 231, $sauber + ['netz' => 'fehlt']);
+gleich($karte($k, $jetzt + 240)[1], 'unbekannt seit ' . date('H:i', $jetzt) . ' Uhr · 1 Neustart', 'nur unbekannt und ein Neustart');
+// Ein Neustart, der vor gut 24 Stunden begann, ragt noch ins Band, zählt aber nicht mehr.
+$t = tagesverlauf($nach($w, $an, $an + 86400 + 300, $an + 86400 + 301, $sauber), $an + 86400 + 300);
+gleich([$t['abschnitte'][0]['weg'], $t['neustarts']], ['neustart', 0], 'ragt hinein, zählt nicht');
+// Nach einem Tag vergessen; ein Melder ohne Kennung (bis Fassung 1.3) und der Wechsel auf 1.4 sind kein Neustart.
+gleich($nach($s, $an, $an + 25 * 3600, $an + 25 * 3600 + 1, $sauber)['tag']['neustarts'], [], 'nach einem Tag vergessen');
+gleich($laufen($laufen(null, 0, 10), 10, 20, ['start' => 'aaaa1111', 'laeuft' => 9000])['tag']['neustarts'], [], 'der neue Melder ist kein Neustart');
+gleich($laufen(null, 0, 10, ['je' => function (int $m): array { return ['laeuft' => 100 + $m]; }])['tag']['neustarts'], [], 'ohne Kennung kein Neustart');
 
 $minute = 1797796080;
 gleich([zeitraum($minute, $minute + 3), zeitraum($minute, $minute + 60), zeitraum($minute, null)],

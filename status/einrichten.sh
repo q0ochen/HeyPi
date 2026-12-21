@@ -1,5 +1,5 @@
 #!/bin/bash
-# statusmonitor-einrichten.sh, Fassung 1.4 (20.12.2026): der Statusmonitor für den 1337-Pi
+# statusmonitor-einrichten.sh, Fassung 1.5 (21.12.2026): der Statusmonitor für den 1337-Pi
 #   Statusseite bei lima-city (Ordner /status): eine Zeile in Grün, Orange oder Rot, dazu RSS; über HeyPi auch die Werte dahinter
 #   Melder am Pi (Benutzerdienst statusmelder): schickt ihr alle 2 Minuten Auslastung, Internet, Stabilität und Sicherungen
 # Aufruf ohne sudo:
@@ -53,7 +53,7 @@ auspacken() {
   cp -r "$hier/web" "$hier/pi" "$T/"
 }
 
-sag "== Statusmonitor einrichten (Skript 1.4), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
+sag "== Statusmonitor einrichten (Skript 1.5), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
 for p in python3 rsync ssh ssh-keygen curl systemctl journalctl; do command -v $p >/dev/null || aus "$p fehlt"; done
 auspacken && [ -f "$T/web/kern.php" ] && [ -f "$T/web/einblicke.js" ] && [ -f "$T/web/daten/.htaccess" ] && python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$T/pi/statusmelder" || aus "Das Skript ist beschädigt"
 FASSUNG="$(sed -n "s/^const FASSUNG = '\(.*\)';/\1/p" "$T/web/kern.php")"
@@ -123,7 +123,20 @@ if [ -x /usr/local/bin/pi-abbild ] || [ -s /var/log/kontakte-sicherung.status ];
   [ -n "$SICH" ] || aus "Der Melder sieht die Sicherungen nicht"
   gut "Sicherungen: $SICH"
 fi
+# Die Platte soll schlafen dürfen. Ihren freien Platz fragt der Melder nur beim Dateisystem ab; ob sie dabei wirklich in Ruhe bleibt,
+# zeigt ihr Zähler im Kernel. Spricht die Abfrage sie an, lässt der Melder sie ab sofort weg; ungeprüft auch: Sonst weckte er sie
+# womöglich alle 2 Minuten, auch nachts.
+HINWEIS=""
+PP="$("$P" platte-pruefen)"
+case $? in
+  0) rm -f "$E/ohne-platte"; gut "$PP";;
+  1) touch "$E/ohne-platte"; HINWEIS="den freien Platz der Platte zeigt die Seite nicht, Claude Bescheid geben"
+     sag "  FEHLER  $PP; ab jetzt fragt der Melder ihn nicht mehr";;
+  3) sag "  –       Platte: $PP";;
+  *) touch "$E/ohne-platte"; HINWEIS="den freien Platz der Platte zeigt die Seite erst nach einer Prüfung, das Skript später noch einmal starten"
+     sag "  –       Platte: $PP; ungeprüft fragt der Melder den Platz nicht";;
+esac
 "$P" stand | tail -n +2 | tee -a "$B"
 sag "Die Seite zeigt jetzt: $(seite "$WEB?json" | feld text)"
-sag "Ergebnis: ALLES BESTANDEN"
+if [ -z "$HINWEIS" ]; then sag "Ergebnis: ALLES BESTANDEN"; else sag "Ergebnis: BESTANDEN, ABER $HINWEIS"; fi
 echo "Seite: $WEB   Feed: $WEB?feed"; echo "Bericht: $B"

@@ -17,11 +17,13 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && realpath((string) $_SERVER['SCRIPT_FIL
 
 /** So viele frühere Auffälligkeiten zeigt die Seite; der Feed hat mehr. */
 const FRUEHER_ZEIGEN = 6;
-/** Wie die Wege ins Internet im Tagesverlauf heißen: allein und im Satz. */
-const WEGE = ['kabel' => 'Kabel', 'heim' => 'WLAN', 'notweg' => 'WLAN', 'ausweich' => 'Vodafone', 'still' => 'keine Meldung', 'unbekannt' => 'unbekannt'];
+/** Wie die Wege ins Internet im Tagesverlauf heißen: allein und im Satz. Ein Neustart steht im selben Band, ist aber kein Weg. */
+const WEGE = ['kabel' => 'Kabel', 'heim' => 'WLAN', 'notweg' => 'WLAN', 'ausweich' => 'Vodafone', 'still' => 'keine Meldung', 'unbekannt' => 'unbekannt',
+    'neustart' => 'Neustart', 'unerwartet' => 'unerwarteter Neustart'];
 const WEGE_IM_SATZ = ['kabel' => 'über Kabel', 'heim' => 'über WLAN', 'notweg' => 'über WLAN', 'ausweich' => 'über Vodafone', 'still' => 'ohne Meldung', 'unbekannt' => 'unbekannt'];
 /** Der Normalfall; alles andere sticht heraus. */
 const WEGE_NORMAL = ['kabel' => true, 'heim' => true];
+const NEUSTARTS = ['neustart' => true, 'unerwartet' => true];
 
 /**
  * Darf diese Anfrage die Werte sehen? „ohne“: kein Schlüssel dabei; „offen“: der Pi hat noch keinen Fingerabdruck geschickt;
@@ -81,10 +83,18 @@ function einblicke(array $stand, int $jetzt): array
         $auslastung[] = angabe('Arbeitsspeicher', komma($belegt / 1024, 1) . ' von ' . komma($w['ram_gesamt'] / 1024, 1) . ' GB',
             '', $hinweis('ram', 'ram-voll'), $belegt / $w['ram_gesamt']);
     }
+    // Speicher: belegt von gesamt, darunter frei; eine große Platte in ganzen GB.
+    $speicher = function (string $name, $gesamt, $frei, bool $markiert): array {
+        $stellen = stellen((int) $gesamt);
+        $belegt = max(0, $gesamt - $frei);
+        return angabe($name, komma($belegt / 1000, $stellen) . ' von ' . komma($gesamt / 1000, $stellen) . ' GB',
+            gb((int) $frei, $stellen, true) . ' frei', $markiert, $belegt / $gesamt);
+    };
     if (isset($w['sd_frei'], $w['sd_gesamt']) && $w['sd_gesamt'] > 0) {
-        $belegt = max(0, $w['sd_gesamt'] - $w['sd_frei']);
-        $auslastung[] = angabe('SD-Karte', komma($belegt / 1000, 1) . ' von ' . komma($w['sd_gesamt'] / 1000, 1) . ' GB',
-            '', $hinweis('sd-voll'), $belegt / $w['sd_gesamt']);
+        $auslastung[] = $speicher('SD-Karte', $w['sd_gesamt'], $w['sd_frei'], $hinweis('sd-voll'));
+    }
+    if (isset($w['platte_frei'], $w['platte_gesamt']) && $w['platte_gesamt'] > 0) {
+        $auslastung[] = $speicher('USB-Platte', $w['platte_gesamt'], $w['platte_frei'], $hinweis('platte-voll'));
     }
 
     $internet = [];
@@ -311,11 +321,13 @@ function tagesverlauf(array $stand, int $jetzt): ?array
         return max(0, $zeit - $ab) / TAG;
     };
 
-    // Der Weg ins Internet: zusammenhängende Abschnitte, der letzte läuft noch.
+    // Der Weg ins Internet: zusammenhängende Abschnitte, der letzte läuft noch. Die Neustarts stehen mit darin.
     $wege = $stand['tag']['wege'];
     if ($jetzt - (int) $stand['empfangen'] > GRENZE) {
         $wege[] = [(int) $stand['empfangen'], 'still'];
     }
+    $neustarts = $stand['tag']['neustarts'] ?? [];
+    $wege = wege_mit_neustarts($wege, $neustarts, $jetzt);
     $abschnitte = [];
     foreach ($wege as $i => [$beginn, $weg]) {
         $ende = $wege[$i + 1][0] ?? $jetzt;
@@ -329,7 +341,7 @@ function tagesverlauf(array $stand, int $jetzt): ?array
     }), 0);
     $punkte = array_values(array_filter($stoerungen, function (int $zeit) use ($abschnitte): bool {
         foreach ($abschnitte as $a) {
-            if ($a['sticht'] && $zeit > $a['beginn'] - FACH && $zeit < $a['ende']) {
+            if ($a['sticht'] && !isset(NEUSTARTS[$a['weg']]) && $zeit > $a['beginn'] - FACH && $zeit < $a['ende']) {
                 return false;
             }
         }
@@ -348,11 +360,11 @@ function tagesverlauf(array $stand, int $jetzt): ?array
 
     $temperatur = $stand['tag']['temperatur'];
     $faecher = [];
+    // Beim Ablesen steht das Fenster des Fachs einmal oben; in den Zeilen stehen Uhrzeiten nur bei dem, was in dem Fenster geschah.
     for ($i = 0; $i < TAG / FACH; $i++) {
         $beginn = $ab + $i * FACH;
-        $uhr = date('H:i', $beginn) . ' Uhr';
         $grad = $temperatur[intdiv($beginn, FACH)] ?? null;
-        $netz = ['kein Wert', $uhr];
+        $netz = ['kein Wert', ''];
         foreach ($abschnitte as $a) {
             if ($a['ende'] > $beginn && $a['beginn'] < $beginn + FACH) {
                 $netz[0] = WEGE[$a['weg']];
@@ -363,18 +375,18 @@ function tagesverlauf(array $stand, int $jetzt): ?array
             }
         }
         foreach ($punkte as $zeit) {
-            if ($netz[1] === $uhr && $zeit >= $beginn && $zeit < $beginn + FACH) {
+            if ($netz[1] === '' && $zeit >= $beginn && $zeit < $beginn + FACH) {
                 $netz[1] = 'Störung ' . date('H:i', $zeit) . ' Uhr';
             }
         }
-        $sicherung = ['keine', $uhr];
+        $sicherung = ['keine', ''];
         foreach ($laeufe as $l) {
             if ($l['bis'] >= $beginn && $l['beginn'] < $beginn + FACH) {
                 $sicherung = lauf_text($l);
             }
         }
-        $faecher[] = ['grad' => $grad, 'temperatur' => [$grad === null ? 'kein Wert' : komma((float) $grad, 1) . ' °C', $uhr], 'netz' => $netz,
-            'sicherung' => $sicherung];
+        $faecher[] = ['grad' => $grad, 'zeit' => fach_zeit($beginn, $jetzt), 'temperatur' => [$grad === null ? 'kein Wert' : 'höchstens ' . komma((float) $grad, 1) . ' °C', ''],
+            'netz' => $netz, 'sicherung' => $sicherung];
     }
     $grade = array_filter(array_column($faecher, 'grad'), 'is_numeric');
     return [
@@ -382,6 +394,9 @@ function tagesverlauf(array $stand, int $jetzt): ?array
         'faecher' => $faecher,
         'grade' => array_values($grade),
         'stoerungen' => count($stoerungen),
+        'neustarts' => count(array_filter($neustarts, function (array $n) use ($ab): bool {
+            return $n[0] >= $ab;
+        })),
         'abschnitte' => array_map(function (array $a) use ($stelle): array {
             return $a + ['links' => $stelle($a['beginn']), 'breite' => $stelle($a['ende']) - $stelle($a['beginn'])];
         }, $abschnitte),
@@ -404,6 +419,83 @@ function lauf_text(array $l): array
 {
     $was = ['ok' => 'Pi-Abbild', 'laeuft' => 'läuft', 'fehler' => 'gescheitert', 'abgebrochen' => 'abgebrochen'][$l['ergebnis']] ?? 'Pi-Abbild';
     return [$was, zeitraum((int) $l['beginn'], $l['ende'] === null ? null : (int) $l['ende'])];
+}
+
+/** Das Fenster eines Fachs, beim Ablesen die Überschrift: „Heute, 12:00–12:10 Uhr“ oder „Gestern, 21:20–21:30 Uhr“. */
+function fach_zeit(int $beginn, int $jetzt): string
+{
+    return (date('Y-m-d', $beginn) === date('Y-m-d', $jetzt) ? 'Heute, ' : 'Gestern, ') . date('H:i', $beginn) . '–' . date('H:i', $beginn + FACH) . ' Uhr';
+}
+
+/**
+ * Setzt die Neustarts in den Weg ins Internet ein. Vom Herunterfahren (weiß der Pi es nicht: vom Start) bis der Wächter den Weg wieder
+ * kennt, steht „neustart“, nach einem unerwarteten Ende „unerwartet“. Was der Wächter in der Zeit nicht wusste, gehört dazu, aber
+ * höchstens ANLAUF nach dem Start. Vor einem sauberen Herunterfahren lief alles wie vorher, auch wenn bis zur nächsten Meldung mehr
+ * als GRENZE verging; nach einem unerwarteten Ende weiß niemand, wann der Pi ausging: Die Stille bleibt.
+ *
+ * @param list<array{0: int, 1: string}> $wege
+ * @param list<array{0: int, 1: ?int, 2: ?bool, 3: int, 4: string}> $neustarts aus neustarts_fortschreiben()
+ * @return list<array{0: int, 1: string}>
+ */
+function wege_mit_neustarts(array $wege, array $neustarts, int $jetzt): array
+{
+    $unklar = ['unbekannt' => true, 'still' => true];
+    foreach ($neustarts as [$an, $aus, $sauber, $vorher]) {
+        $von = $aus === null ? $an : max($vorher, $an - $aus);
+        $bis = $an + ANLAUF;
+        $davor = null;
+        foreach ($wege as [$beginn, $weg]) {
+            if ($beginn >= $an && !isset($unklar[$weg])) {
+                $bis = min($bis, $beginn);
+                break;
+            }
+            if ($beginn <= $vorher && $weg !== 'still') {
+                $davor = $weg;
+            }
+        }
+        if ($aus !== null && $davor !== null) {
+            $wege = malen($wege, $vorher, $von, $davor);
+        }
+        $wege = malen($wege, $von, $bis < $jetzt ? max($bis, $von + 1) : null, $sauber === false ? 'unerwartet' : 'neustart');
+    }
+    // Was gleich ist und aneinanderstößt, ist ein Abschnitt.
+    $zusammen = [];
+    foreach ($wege as $e) {
+        if ($zusammen === [] || end($zusammen)[1] !== $e[1]) {
+            $zusammen[] = $e;
+        }
+    }
+    return $zusammen;
+}
+
+/**
+ * Setzt von `$von` bis `$bis` (`null`: bis heute) `$was` ein; danach gilt, was vorher dort galt.
+ *
+ * @param list<array{0: int, 1: string}> $wege
+ * @return list<array{0: int, 1: string}>
+ */
+function malen(array $wege, int $von, ?int $bis, string $was): array
+{
+    $danach = null;
+    $neu = [];
+    foreach ($wege as [$beginn, $weg]) {
+        if ($bis !== null && $beginn <= $bis) {
+            $danach = $weg;
+        }
+        if ($beginn < $von) {
+            $neu[] = [$beginn, $weg];
+        }
+    }
+    $neu[] = [$von, $was];
+    if ($bis !== null && $danach !== null) {
+        $neu[] = [$bis, $danach];
+        foreach ($wege as [$beginn, $weg]) {
+            if ($beginn > $bis) {
+                $neu[] = [$beginn, $weg];
+            }
+        }
+    }
+    return $neu;
 }
 
 /** „14:37–15:02 Uhr“, „seit 14:37 Uhr“ oder, wenn es nicht einmal eine Minute dauerte, „14:37 Uhr“. */
@@ -568,7 +660,8 @@ function tag_html(array $stand, int $jetzt): string
             . ($dazu === [] ? '' : ' <small>' . implode(' ·</small> <small>', array_map('x', $dazu)) . '</small>');
         return '<li><span class="name">' . x($name) . '</span> <span class="wert">' . $text . '</span><span class="wert dann"></span>' . "\n" . $bild . "</li>\n";
     };
-    $html = "<section class=\"karte tag\"><h2>Letzte 24 Stunden</h2>\n<ul class=\"angaben\" tabindex=\"0\" aria-label=\"Verlauf, mit den Pfeiltasten abzulesen\">\n";
+    // Beim Ablesen steht statt „Letzte 24 Stunden“ das Fenster, auf das man zeigt: in derselben Zeile, damit nichts verrutscht.
+    $html = "<section class=\"karte tag\"><h2><span class=\"titel\">Letzte 24 Stunden</span><span class=\"fenster\" hidden=\"hidden\"></span></h2>\n<ul class=\"angaben\" tabindex=\"0\" aria-label=\"Verlauf, mit den Pfeiltasten abzulesen\">\n";
     if ($t['skala'] !== null) {
         $von = komma((float) min($t['grade']));
         $bis = komma((float) max($t['grade']));
@@ -579,9 +672,10 @@ function tag_html(array $stand, int $jetzt): string
     foreach ($t['abschnitte'] as $a) {
         $dauern[$a['weg']] = ($dauern[$a['weg']] ?? 0) + $a['ende'] - max($a['beginn'], $t['ab']);
     }
-    // Gleich nach dem Hochfahren weiß der Wächter noch nichts, das braucht niemand zu lesen.
-    $wege = array_filter($dauern, function (int $dauer, string $weg) use ($dauern): bool {
-        return $weg !== 'unbekannt' || $dauer >= ANLAUF || count($dauern) === 1;
+    // Ein Neustart ist kein Weg ins Internet. Gleich nach dem Hochfahren weiß der Wächter noch nichts, das braucht niemand zu lesen.
+    $nur_wege = array_diff_key($dauern, NEUSTARTS);
+    $wege = array_filter($nur_wege, function (int $dauer, string $weg) use ($nur_wege): bool {
+        return $weg !== 'unbekannt' || $dauer >= ANLAUF || count($nur_wege) === 1;
     }, ARRAY_FILTER_USE_BOTH);
     $wert = [];
     foreach (array_intersect_key(WEGE_IM_SATZ, array_diff_key($wege, WEGE_NORMAL)) as $weg => $wie) {
@@ -591,6 +685,9 @@ function tag_html(array $stand, int $jetzt): string
         $wert = [isset($wege['unbekannt']) ? 'unbekannt' : 'immer ' . implode(' oder ', array_intersect_key(WEGE_IM_SATZ, $wege))];
     }
     $dazu = $seit((int) $stand['tag']['wege'][0][0]);
+    if ($t['neustarts'] > 0) {
+        $dazu[] = $t['neustarts'] === 1 ? '1 Neustart' : $t['neustarts'] . ' Neustarts';
+    }
     if (isset($stand['werte']['stoerungen_tag'])) {
         $dazu[] = $t['stoerungen'] === 0 ? 'keine Störung' : ($t['stoerungen'] === 1 ? '1 Störung' : $t['stoerungen'] . ' Störungen');
     }
@@ -607,16 +704,25 @@ function tag_html(array $stand, int $jetzt): string
     }
     $html .= "</p>\n";
 
-    // Was heraussticht, braucht einen Namen; ein ruhiger Tag nicht.
-    if (array_diff_key($dauern, WEGE_NORMAL) !== [] || $t['punkte'] !== []) {
+    // Alles, was zu sehen ist, braucht einen Namen; ein ruhiger Tag mit nichts als der Linie für das Kabel nicht.
+    if (array_diff_key($dauern, WEGE_NORMAL) !== [] || $t['punkte'] !== [] || $t['laeufe'] !== []) {
         $html .= '<p class="legende" aria-hidden="true">';
         foreach (array_intersect_key(WEGE, $dauern) as $weg => $name) {
             $html .= '<span><i class="' . $weg . '"></i>' . x($name) . '</span>';
         }
-        $html .= ($t['punkte'] === [] ? '' : '<span><i class="stoerung"></i>Störung</span>') . "</p>\n";
+        $html .= $t['punkte'] === [] ? '' : '<span><i class="stoerung"></i>Störung</span>';
+        $ergebnisse = array_column($t['laeufe'], 'ergebnis');
+        if (array_intersect(['ok', 'laeuft'], $ergebnisse) !== []) {
+            $html .= '<span><i class="lauf ok"></i>Pi-Abbild</span>';
+        }
+        $schlecht = array_values(array_intersect(['fehler', 'abgebrochen'], $ergebnisse));
+        if ($schlecht !== []) {
+            $html .= '<span><i class="lauf fehler"></i>Pi-Abbild ' . (count($schlecht) === 2 ? 'nicht fertig' : ['fehler' => 'gescheitert', 'abgebrochen' => 'abgebrochen'][$schlecht[0]]) . '</span>';
+        }
+        $html .= "</p>\n";
     }
     $ablesen = array_map(function (array $f) use ($t): array {
-        return $t['laeufe'] === [] ? [$f['temperatur'], $f['netz']] : [$f['temperatur'], $f['netz'], $f['sicherung']];
+        return ['zeit' => $f['zeit'], 'zeilen' => $t['laeufe'] === [] ? [$f['temperatur'], $f['netz']] : [$f['temperatur'], $f['netz'], $f['sicherung']]];
     }, $t['faecher']);
     return $html . '<script type="application/json">' . json_encode($ablesen, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) . "</script>\n</section>\n";
 }

@@ -18,7 +18,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && realpath((string) $_SERVER['SCRIPT_FIL
     exit;
 }
 
-const FASSUNG = '1.3';
+const FASSUNG = '1.4';
 const PI_NAME = '1337-Pi';
 /** So alt darf die letzte Meldung sein (Sekunden). Der Pi meldet sich alle 120 s; ein Neustart oder der Wechsel ins WLAN passt hinein. */
 const GRENZE = 360;
@@ -34,6 +34,7 @@ const HEISS = 80.0;              // °C, drei Meldungen hintereinander; dort nim
 const LAST_VOLL = 1.0;           // Last (15 Minuten) je Prozessorkern
 const RAM_KNAPP = 0.08;          // Anteil des freien Arbeitsspeichers
 const SD_KNAPP_MB = 1500;        // freier Platz auf der SD-Karte
+const PLATTE_KNAPP_MB = 25000;   // freier Platz auf der USB-Platte; ein Pi-Abbild braucht rund 20 GB (Florian, 20.12.2026: „passt“)
 const STOERUNGEN_VIELE = 3;      // Netzstörungen in den letzten 6 Stunden
 const NEUSTART_MELDEN = 43200;   // unerwarteten Neustart 12 Stunden lang zeigen
 const ANLAUF = 600;              // so lange nach dem Start dürfen Dienste noch fehlen
@@ -41,6 +42,7 @@ const ABBILD_SPIELRAUM = 172800; // so lange darf das Pi-Abbild über seinen Abs
 const KONTAKTE_ALT = 176400;     // die Kontakte werden täglich gesichert; ein Lauf darf ausfallen, zwei nicht (2 Tage und 1 Stunde)
 const LAUF_STILL = 600;          // so lange darf eine Sicherung in ihrem Zustand „laufen“, ohne dass sie zu sehen ist (sie startet gerade)
 const FEHLSCHLAG_ABSTAND = 300;  // ein Fehlschlag in systemd bis so lange nach dem letzten Eintrag des Programms gehört zu diesem
+const JAHR = 31536000;
 
 /** Warum ein Lauf von pi-abbild gescheitert ist. Der Pi schickt nur das Stichwort, seine Meldung kann Pfade enthalten. */
 const ABBILD_GRUENDE = [
@@ -98,6 +100,23 @@ function zeitpunkt(int $zeit, ?int $jetzt = null): string
     return date('d.m.Y', $zeit) . ', ' . $uhr;
 }
 
+/** Nachkommastellen für einen Speicher dieser Größe (MB): eine große Platte in ganzen GB. */
+function stellen(int $gesamt): int
+{
+    return $gesamt >= 100000 ? 0 : 1;
+}
+
+/**
+ * Megabyte als Gigabyte mit `$stellen` Nachkommastellen. Was frei ist, wird abgerundet: „25 GB frei“ soll nie heißen, dass es
+ * schon knapp ist.
+ */
+function gb(int $mb, int $stellen, bool $abrunden = false): string
+{
+    $faktor = 10 ** $stellen;
+    $wert = $abrunden ? floor($mb / 1000 * $faktor) / $faktor : $mb / 1000;
+    return komma((float) $wert, $stellen) . ' GB';
+}
+
 function dauer(int $sekunden): string
 {
     $minuten = (int) round($sekunden / 60);
@@ -124,11 +143,18 @@ function werte_saeubern(array $roh): array
 {
     $werte = [];
     foreach (['laeuft', 'last', 'kerne', 'temperatur', 'temperatur_dauer', 'drossel', 'ram_gesamt', 'ram_frei', 'sd_gesamt',
-        'sd_frei', 'fehler_sd', 'fehler_platte', 'aussetzer_platte', 'fehler_speicher', 'netz_alter', 'netz_dauer', 'stoerungen',
-        'stoerung_alter', 'ausgefallen'] as $name) {
+        'sd_frei', 'platte_gesamt', 'platte_frei', 'fehler_sd', 'fehler_platte', 'aussetzer_platte', 'fehler_speicher', 'netz_alter',
+        'netz_dauer', 'stoerungen', 'stoerung_alter', 'ausgefallen'] as $name) {
         if (isset($roh[$name]) && (is_int($roh[$name]) || is_float($roh[$name])) && is_finite((float) $roh[$name])) {
             $werte[$name] = $roh[$name];
         }
+    }
+    // Seit Fassung 1.4: woran die Seite einen Start erkennt und wie lange der Pi davor aus war.
+    if (isset($roh['start']) && is_string($roh['start']) && preg_match('/^[0-9a-f]{8}$/D', $roh['start']) === 1) {
+        $werte['start'] = $roh['start'];
+    }
+    if (isset($roh['aus_dauer']) && is_int($roh['aus_dauer']) && $roh['aus_dauer'] >= 0 && $roh['aus_dauer'] <= JAHR) {
+        $werte['aus_dauer'] = $roh['aus_dauer'];
     }
     foreach (['sauber', 'sd_schreibbar'] as $name) {
         if (isset($roh[$name]) && is_bool($roh[$name])) {
@@ -351,7 +377,10 @@ function deuten(array $w, int $jetzt): array
         $neu('ram-voll', 'Speicher war voll, Programm beendet');
     }
     if (isset($w['sd_frei']) && $w['sd_frei'] < SD_KNAPP_MB) {
-        $neu('sd-voll', 'SD-Karte fast voll: ' . komma($w['sd_frei'] / 1000, 1) . ' GB frei');
+        $neu('sd-voll', 'SD-Karte fast voll: ' . gb((int) $w['sd_frei'], stellen((int) ($w['sd_gesamt'] ?? 0)), true) . ' frei');
+    }
+    if (isset($w['platte_frei']) && $w['platte_frei'] < PLATTE_KNAPP_MB) {
+        $neu('platte-voll', 'USB-Platte fast voll: ' . gb((int) $w['platte_frei'], stellen((int) ($w['platte_gesamt'] ?? 0)), true) . ' frei');
     }
 
     // Sicherungen laufen nur ab und zu. Es zählt, ob sie gelingen und wie alt die letzte ist.
@@ -467,11 +496,12 @@ function weg(array $w): string
 
 /**
  * Schreibt den Tagesverlauf für die Einblicke fort: je Fach die höchste Temperatur, der Weg ins Internet mit jedem Wechsel (er gilt
- * bis zum nächsten; „still“ heißt: keine Meldung) und Beginn und Ende jeder Störung.
+ * bis zum nächsten; „still“ heißt: keine Meldung), Beginn und Ende jeder Störung und die Neustarts.
  *
  * @param array<string, mixed>|null $alt
  * @param array<string, mixed> $werte
- * @return array<string, mixed> mit `seit`, `temperatur`, `wege`, `stoerungen` und `sicherungen` (siehe laeufe_fortschreiben)
+ * @return array<string, mixed> mit `seit`, `temperatur`, `wege`, `stoerungen`, `sicherungen` (siehe laeufe_fortschreiben) und
+ *     `neustarts` (siehe neustarts_fortschreiben)
  */
 function tag_fortschreiben(?array $alt, array $werte, int $jetzt): array
 {
@@ -489,13 +519,23 @@ function tag_fortschreiben(?array $alt, array $werte, int $jetzt): array
 
     $zuletzt = $alt === null ? $jetzt : (int) $alt['empfangen'];
     $still = $jetzt - $zuletzt > GRENZE;
+    // Der Pi meldet, woran man einen Start erkennt. Ändert es sich, war dazwischen ein Neustart.
+    $start = $werte['start'] ?? null;
+    $vorher = $alt['werte']['start'] ?? null;
+    $an = $start !== null && $vorher !== null && $start !== $vorher && isset($werte['laeuft']) ? $jetzt - (int) $werte['laeuft'] : null;
+    $tag['neustarts'] = neustarts_fortschreiben($tag['neustarts'] ?? [], $werte, $jetzt, $an === null ? null : $zuletzt, $ab);
     if ($still) {
         $tag['wege'][] = [$zuletzt, 'still'];
     }
-    if ($tag['wege'] === [] || end($tag['wege'])[1] !== $weg) {
-        // Die Meldungen kommen alle 2 Minuten, der Wächter weiß es genauer: seit wann der neue Weg läuft.
+    if ($tag['wege'] === [] || end($tag['wege'])[1] !== $weg || ($an !== null && $weg !== 'unbekannt')) {
+        // Die Meldungen kommen alle 2 Minuten, der Wächter weiß es genauer: seit wann der neue Weg läuft. Nach einem Neustart steht
+        // der Weg auch dann noch einmal da, wenn es derselbe ist: Ab da weiß der Wächter ihn wieder.
         $beginn = $jetzt - (int) ($werte['netz_dauer'] ?? 0);
-        $tag['wege'][] = [!$still && $beginn > $zuletzt ? $beginn : $jetzt, $weg];
+        if ($an !== null) {
+            $tag['wege'][] = [$jetzt - $an <= GRENZE && $weg !== 'unbekannt' ? max($an, $beginn) : $jetzt, $weg];
+        } else {
+            $tag['wege'][] = [!$still && $beginn > $zuletzt ? $beginn : $jetzt, $weg];
+        }
     }
     while (count($tag['wege']) > 1 && $tag['wege'][1][0] <= $ab) {
         array_shift($tag['wege']);
@@ -518,6 +558,37 @@ function tag_fortschreiben(?array $alt, array $werte, int $jetzt): array
     }));
     $tag['sicherungen'] = laeufe_fortschreiben($tag['sicherungen'] ?? [], $werte, $jetzt, $zuletzt, $ab);
     return $tag;
+}
+
+/**
+ * Die Neustarts für den Tagesverlauf, je [Start, Sekunden aus, sauber, letzte Meldung davor, Kennung des Starts]. Wann der Pi
+ * startete, sagt seine Laufzeit; die Meldung, die am schnellsten ankam, verrät es am genauesten. Wie lange er davor aus war, weiß er
+ * nur, wenn er sauber heruntergefahren wurde, und erst, wenn seine Uhr wieder gestellt ist: Das kann ein paar Meldungen später kommen.
+ *
+ * @param list<array{0: int, 1: ?int, 2: ?bool, 3: int, 4: string}> $liste
+ * @param array<string, mixed> $werte
+ * @param ?int $zuletzt die letzte Meldung vor diesem Start, wenn diese Meldung die erste danach ist; sonst `null`
+ * @return list<array{0: int, 1: ?int, 2: ?bool, 3: int, 4: string}>
+ */
+function neustarts_fortschreiben(array $liste, array $werte, int $jetzt, ?int $zuletzt, int $ab): array
+{
+    $start = $werte['start'] ?? null;
+    if ($start !== null && isset($werte['laeuft'])) {
+        $an = $jetzt - (int) $werte['laeuft'];
+        if ($zuletzt !== null) {
+            $liste[] = [$an, null, $werte['sauber'] ?? null, $zuletzt, $start];
+        }
+        // Auch der neue Eintrag: nie vor der letzten Meldung davor (die kann lange unterwegs gewesen sein).
+        foreach ($liste as $i => [$frueher, $aus, $sauber, $vorher, $kennung]) {
+            if ($kennung === $start) {
+                $sauber = $werte['sauber'] ?? $sauber;
+                $liste[$i] = [max(min($frueher, $an), $vorher + 1), $aus ?? ($sauber === true ? $werte['aus_dauer'] ?? null : null), $sauber, $vorher, $kennung];
+            }
+        }
+    }
+    return array_slice(array_values(array_filter($liste, function (array $n) use ($ab): bool {
+        return $n[0] + ANLAUF >= $ab;
+    })), -20);
 }
 
 /**

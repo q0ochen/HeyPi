@@ -30,8 +30,19 @@
   // Schon vor dem ersten Bild: Mit Einblicken steht die Zeile oben, sonst in der Mitte.
   document.documentElement.classList.toggle("mit-einblicken", schluessel !== null);
 
-  /** Im Tagesverlauf ablesen: Statt der Zusammenfassung stehen dort die Angaben zu einem der Fächer, und ein Strich zeigt, zu welchem. */
+  /**
+   * Im Tagesverlauf ablesen: Statt der Zusammenfassung stehen dort die Angaben zu einem der Fächer, statt der Überschrift sein
+   * Zeitfenster, und ein Strich zeigt, wo es liegt.
+   */
   const VERLAUF = ".tag .angaben";
+  const ueberschrift = (verlauf, zeit) => {
+    const titel = verlauf.parentElement.querySelector("h2 .titel");
+    const fenster = verlauf.parentElement.querySelector("h2 .fenster");
+    if (titel === null || fenster === null) return;
+    titel.hidden = zeit !== null;
+    fenster.hidden = zeit === null;
+    fenster.textContent = zeit ?? "";
+  };
   const ablesen = (verlauf, stelle) => {
     const faecher = JSON.parse(verlauf.parentElement.querySelector("script").textContent);
     const fach = Math.max(0, Math.min(faecher.length - 1, stelle));
@@ -39,14 +50,20 @@
     verlauf.classList.add("liest");
     const zeilen = verlauf.querySelectorAll(".dann");
     // Ohne Temperatur fehlt die obere Zeile.
-    faecher[fach].slice(-zeilen.length).forEach(([wert, dazu], zeile) => {
+    faecher[fach].zeilen.slice(-zeilen.length).forEach(([wert, dazu], zeile) => {
       const klein = document.createElement("small");
       klein.textContent = dazu;
-      zeilen[zeile].replaceChildren(`${wert} `, klein);
+      zeilen[zeile].replaceChildren(...(dazu === "" ? [wert] : [`${wert} `, klein]));
     });
+    ueberschrift(verlauf, faecher[fach].zeit);
     for (const zeiger of verlauf.querySelectorAll(".zeiger")) zeiger.style.left = `${((fach + 0.5) / faecher.length) * 100}%`;
   };
-  const weglegen = () => document.querySelector(".liest")?.classList.remove("liest");
+  const weglegen = () => {
+    const verlauf = document.querySelector(".liest");
+    if (verlauf === null) return;
+    verlauf.classList.remove("liest");
+    ueberschrift(verlauf, null);
+  };
 
   let gehalten = false;
   const zeigen = (ereignis) => {

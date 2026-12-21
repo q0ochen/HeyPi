@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""statusmelder 1.3 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
+"""statusmelder 1.4 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
 
 Läuft als Benutzerdienst, ohne sudo. Liest nur: Auslastung, Temperatur, Speicher, Dienste, Kernelmeldungen, den Zustand des
 Wächters „internetstabilitaet“ und den der Sicherungen (pi-abbild, kontakte-sicherung). Gedeutet wird auf der Statusseite
 (status/web/kern.php), der Pi schickt nur Werte: keine Namen, keine Adressen, keine Meldungstexte, nichts aus Musik, Kalender oder
-Kontakten. Die USB-Platte fasst er nie an (sie soll nachts ruhen): Was die Sicherungen tun, steht auf der SD-Karte und in systemd.
+Kontakten. Die USB-Platte fasst er nie an (sie soll nachts ruhen): Was die Sicherungen tun, steht auf der SD-Karte und in systemd,
+und ihren freien Platz kennt der Kernel, ohne sie zu fragen. Nach einem Neustart sagt er, wie lange der Pi aus war.
 Dazu kommt von HeyPi der Fingerabdruck des Schlüssels, mit dem die Statusseite ihre Einblicke öffnet; der Schlüssel bleibt in HeyPi.
 
 Aufruf:  statusmelder stand     Werte und letzte Antwort der Statusseite zeigen
          statusmelder einmal    jetzt einmal melden
          statusmelder dienst    dauernd melden (startet systemd)
+         statusmelder platte-pruefen   für das Einrichtungsskript: lässt die Platzabfrage die Platte schlafen?
 
-Einstellungen in ~/.config/statusmelder/: „adresse“ (Statusseite) und „kopf“ (Schlüssel, nur für den Benutzer lesbar).
+Einstellungen in ~/.config/statusmelder/: „adresse“ (Statusseite), „kopf“ (Schlüssel, nur für den Benutzer lesbar) und, falls es
+die Platte doch weckt, „ohne-platte“ (dann fragt er ihren freien Platz nicht).
 Nur Standardbibliothek. Quelle: https://github.com/q0ochen/HeyPi, Ordner status/ (CC0).
 """
 import json
@@ -22,7 +25,7 @@ import subprocess
 import sys
 import time
 
-FASSUNG = "1.3"
+FASSUNG = "1.4"
 TAKT = 120              # Sekunden zwischen zwei Meldungen
 NOCHMAL = 20            # nach einer gescheiterten Meldung; nach drei Minuten ohne Erfolg im Minutentakt
 KERNEL_TAKT = 600       # so oft die Kernelmeldungen durchsehen (das Journal zu lesen kostet am meisten)
@@ -39,6 +42,8 @@ THERMOMETER = "/sys/class/thermal/thermal_zone0/temp"
 WAECHTER_STATUS = "/run/internetstabilitaet/status.json"
 WAECHTER_EREIGNISSE = "/var/lib/internetstabilitaet/ereignisse.json"
 HEYPI = "http://127.0.0.1:8930/api/statusseite"      # antwortet nur Programmen auf diesem Rechner
+UHR_GESTELLT = "/run/systemd/timesync/synchronized"    # legt systemd-timesyncd an, sobald die Uhr nach dem Start gestellt ist
+BLOCKGERAETE = "/sys/dev/block"                        # Zähler je Gerät, nach Haupt- und Nebennummer
 
 SYSTEMDIENSTE = ["heypi", "music-assistant", "cups", "nginx", "radicale", "gmx2gmail"]
 BENUTZERDIENSTE = ["heypi-squeezelite"]
@@ -399,12 +404,34 @@ def kontakte(e, jetzt):
 
 
 def eingehaengt(punkt):
-    """Hängt unter `punkt` etwas? Fragt nur den Kernel, die Platte selbst bleibt in Ruhe."""
+    """Was unter `punkt` hängt, als Haupt- und Nebennummer des Geräts („8:1“); None, wenn nichts. Fragt nur den Kernel, die Platte
+    selbst bleibt in Ruhe."""
     for zeile in lesen(EINHAENGUNGEN).splitlines():
         teile = zeile.split()
         if len(teile) > 4 and re.sub(r"\\([0-7]{3})", lambda t: chr(int(t[1], 8)), teile[4]) == punkt:
-            return True
-    return False
+            return teile[2]
+    return None
+
+
+def platte_punkt():
+    """Wo die Platte der Sicherungen hängt (aus deren Einstellungen) und ihre Kennung; ohne Sicherungen (None, None)."""
+    konf, k = konf_lesen(ABBILD_KONF), konf_lesen(KONTAKTE_KONF)
+    return konf.get("PLATTE") or k.get("ZWEIT_EINHAENGEPUNKT") or None, konf.get("PLATTE_UUID")
+
+
+def platte_platz(punkt):
+    """Größe und freier Platz der Platte in MB, wie bei der SD-Karte; nichts, wenn „ohne-platte“ in den Einstellungen liegt."""
+    return {} if os.path.exists(os.path.join(EINSTELLUNGEN, "ohne-platte")) else platz_abfragen(punkt)
+
+
+def platz_abfragen(punkt, zeitlimit=5):
+    """Gefragt wird nur das Dateisystem (statfs): ntfs3 rechnet aus dem Speicher, die Platte läuft dafür nicht an (das prüft das
+    Einrichtungsskript mit „platte-pruefen“). Hängt das Dateisystem, wartet der Melder höchstens 5 Sekunden; dafür ein eigener Prozess."""
+    teile = (befehl("stat", "--file-system", "--format=%S %b %a", "--", punkt, zeitlimit=zeitlimit) or "").split()
+    if len(teile) != 3 or not all(t.isdigit() for t in teile) or int(teile[1]) == 0:
+        return {}
+    groesse, bloecke, frei = (int(t) for t in teile)
+    return {"platte_gesamt": bloecke * groesse // 1_000_000, "platte_frei": frei * groesse // 1_000_000}
 
 
 def platte(punkt, kennung):
@@ -418,15 +445,19 @@ def platte(punkt, kennung):
 
 
 def sicherungen(jetzt):
+    """Die Sicherungen (None: keine eingerichtet) und, solange ihre Platte eingehängt ist, deren Größe und freier Platz."""
     e = einheiten([n for uhr, dienste in SICHERUNGEN.values() for n in (uhr, *dienste)])
-    konf, k = konf_lesen(ABBILD_KONF), konf_lesen(KONTAKTE_KONF)
-    werte = {"abbild": abbild(e, konf, jetzt), "kontakte": kontakte(e, jetzt)}
+    werte = {"abbild": abbild(e, konf_lesen(ABBILD_KONF), jetzt), "kontakte": kontakte(e, jetzt)}
     werte = {name: wert for name, wert in werte.items() if wert}
+    platz = {}
     if werte:
-        p = platte(konf.get("PLATTE") or k.get("ZWEIT_EINHAENGEPUNKT"), konf.get("PLATTE_UUID"))
+        punkt, kennung = platte_punkt()
+        p = platte(punkt, kennung)
         if p:
             werte["platte"] = p
-    return werte or None
+        if p == "da":
+            platz = platte_platz(punkt)
+    return werte or None, platz
 
 
 def laeufe(a, jetzt):
@@ -457,13 +488,15 @@ class Sammler:
         self.kernel, self.kernel_zeit = {}, float("-inf")
         self.temperaturen = []
 
-    def werte(self, sauber):
+    def werte(self, sauber, aus=None):
+        """`sauber`: wurde der Pi vor diesem Start sauber heruntergefahren (None: unbekannt); `aus`: wann (Uhrzeit des Pi)."""
         jetzt, laeuft = time.time(), laeuft_seit()
-        s = sicherungen(jetzt)
+        s, platz = sicherungen(jetzt)
         if time.monotonic() - self.kernel_zeit >= KERNEL_TAKT:
             self.kernel, self.kernel_zeit = kernel_fehler(laeufe((s or {}).get("abbild"), jetzt)), time.monotonic()
-        w = {"format": 1, "laeuft": laeuft, "sauber": sauber, **auslastung(), **sd_karte(), **strom(), **self.kernel,
-             **netz(jetzt, laeuft), "dienste": dienste(), "ausgefallen": len(ausgefallene()), "sicherungen": s, "einblicke": einblicke()}
+        w = {"format": 1, "start": start_kennung(), "laeuft": laeuft, "sauber": sauber, "aus_dauer": aus_dauer(aus, jetzt, laeuft),
+             **auslastung(), **sd_karte(), **platz, **strom(), **self.kernel, **netz(jetzt, laeuft), "dienste": dienste(),
+             "ausgefallen": len(ausgefallene()), "sicherungen": s, "einblicke": einblicke()}
         if "temperatur" in w:
             # Erst wenn drei Meldungen hintereinander heiß sind, ist es mehr als eine kurze Spitze.
             self.temperaturen = (self.temperaturen + [w["temperatur"]])[-3:]
@@ -474,18 +507,39 @@ class Sammler:
 
 # --------------------------------------------------------------------------------------------------- Neustarts
 
+def start_kennung():
+    """Woran die Statusseite einen Start des Pi erkennt: der Anfang der Zufallskennung, die der Kernel bei jedem Start würfelt."""
+    return re.sub(r"[^0-9a-f]", "", lesen(BOOT_ID).lower())[:8] or None
+
+
+def aus_dauer(aus, jetzt, laeuft):
+    """Sekunden vom sauberen Herunterfahren (`aus`, Uhrzeit des Pi) bis zu diesem Start. Erst wenn die Uhr gestellt ist: Bis dahin
+    geht sie nach dem Start ungefähr von der Zeit des Herunterfahrens weiter, und es sähe aus, als wäre der Pi gar nicht aus gewesen."""
+    if not isinstance(aus, (int, float)) or laeuft is None or not os.path.exists(UHR_GESTELLT):
+        return None
+    dauer = int(jetzt - laeuft - aus)
+    return dauer if 0 <= dauer <= 365 * 86400 else None
+
+
 def start_merken():
-    """War der Pi vor diesem Start sauber heruntergefahren? None = unbekannt (erster Lauf)."""
+    """Wie der Pi vor diesem Start heruntergefahren wurde: (sauber, wann). sauber None = unbekannt (erster Lauf), wann nur, wenn sauber."""
     pfad = os.path.join(GEDAECHTNIS, "start.json")
     boot, alt = lesen(BOOT_ID).strip(), json_lesen(pfad)
-    sauber = alt.get("sauber") if alt.get("boot") == boot else (bool(alt.get("ende")) if alt else None)
-    vermerken(pfad, {"boot": boot, "sauber": sauber, "ende": False})
-    return sauber
+    if alt.get("boot") == boot:
+        # Nur der Dienst wurde neu gestartet: Es gilt, was beim Start des Pi vermerkt wurde.
+        sauber, aus = alt.get("sauber"), alt.get("vorher_aus")
+    else:
+        sauber = bool(alt.get("ende")) if alt else None
+        aus = alt.get("aus") if sauber else None
+    aus = aus if isinstance(aus, (int, float)) else None
+    vermerken(pfad, {"boot": boot, "sauber": sauber, "vorher_aus": aus, "ende": False})
+    return sauber, aus
 
 
 def ende_merken():
+    """systemd beendet den Dienst: Fährt der Pi herunter, war es sauber, und jetzt ist die Uhrzeit dazu."""
     pfad = os.path.join(GEDAECHTNIS, "start.json")
-    vermerken(pfad, {**json_lesen(pfad), "ende": True})
+    vermerken(pfad, {**json_lesen(pfad), "ende": True, "aus": time.time()})
 
 
 def vermerken(pfad, daten):
@@ -540,13 +594,13 @@ def dienst():
     signal.signal(signal.SIGINT, beenden)
     letzte_zeile, gescheitert_seit, letzter_grund = None, None, None
     try:
-        sammler, sauber = Sammler(), start_merken()
+        sammler, (sauber, aus) = Sammler(), start_merken()
         sag(f"statusmelder {FASSUNG} läuft, Statusseite {adresse() or 'nicht eingetragen'}")
         if sauber is False:
             sag("Vor diesem Start wurde der Pi nicht sauber heruntergefahren.")
         while True:
             beginn = time.monotonic()
-            werte = sammler.werte(sauber)
+            werte = sammler.werte(sauber, aus)
             antwort, grund = melden(werte)
             merken(werte, antwort, grund)
             if antwort:
@@ -610,9 +664,12 @@ def stand():
     print(f"Letzte Meldung {time.strftime('%d.%m.%Y %H:%M:%S', time.localtime(d['zeit']))}: "
           + (f"{a['stufe']} – {' · '.join(a.get('alle') or []) or a['text']}" if a else f"NICHT ANGEKOMMEN, {d.get('grund')}"))
     print(f"  Auslastung   Last {komma(w.get('last'), 2)} auf {w.get('kerne')} Kernen, {komma(w.get('temperatur'))} °C, "
-          f"Arbeitsspeicher {w.get('ram_frei', '?')} von {w.get('ram_gesamt', '?')} MB frei, SD-Karte {komma(w.get('sd_frei', 0) / 1000)} GB frei")
+          f"Arbeitsspeicher {w.get('ram_frei', '?')} von {w.get('ram_gesamt', '?')} MB frei, SD-Karte {komma(w.get('sd_frei', 0) / 1000)} GB frei"
+          + (f", USB-Platte {komma(w['platte_frei'] / 1000)} GB frei" if "platte_frei" in w else ""))
     print(f"  Internet     {w.get('netz')}, Störungen in 6 Stunden: {w.get('stoerungen', '?')}")
     sauber = {True: "sauber", False: "NICHT sauber"}.get(w.get("sauber"), "unbekannt")
+    if "aus_dauer" in w:
+        sauber += f" ({komma(w['aus_dauer'] / 60)} Min. aus)"
     print(f"  Stabilität   läuft seit {komma(w.get('laeuft', 0) / 3600)} Std., vorheriges Ende: {sauber}, Drosselung/Strom {w.get('drossel', 0):#x}, "
           f"Kernelfehler SD {w.get('fehler_sd', '?')}, USB-Platte {w.get('fehler_platte', '?')}, Speicher {w.get('fehler_speicher', '?')}")
     nicht = [f"{n} ({z})" for n, z in w.get("dienste", {}).items() if z != "active"]
@@ -627,9 +684,61 @@ def stand():
     return 0
 
 
+def platte_pruefen():
+    """Für das Einrichtungsskript: Weckt die Frage nach dem freien Platz die Platte? Ihr Zähler im Kernel darf sich dabei nicht bewegen.
+    0: lässt sie in Ruhe; 1: spricht sie an (dann soll der Melder es lassen); 2: nicht zu prüfen (nicht eingehängt, Zähler fehlen oder sie
+    arbeitet gerade; dann fragt der Melder bis zur nächsten Prüfung auch nicht); 3: keine Platte eingerichtet, nichts abzufragen."""
+    punkt, kennung = platte_punkt()
+    if not punkt:
+        print("keine Platte eingerichtet, nichts abzufragen")
+        return 3
+    geraet = eingehaengt(punkt) if platte(punkt, kennung) == "da" else None
+    pfad = os.path.join(BLOCKGERAETE, geraet or "-", "stat")
+
+    def zaehler(warten=15):
+        """Erledigte Lese- und Schreibaufträge; vorher abwarten, bis keiner mehr unterwegs ist."""
+        for _ in range(warten * 10):
+            teile = lesen(pfad).split()
+            if len(teile) < 9 or not all(t.isdigit() for t in teile[:9]):
+                return None
+            if teile[8] == "0":
+                return int(teile[0]), int(teile[4])
+            time.sleep(0.1)
+        return None
+
+    def ruhig():
+        vorher = zaehler()
+        time.sleep(1)
+        return vorher is not None and zaehler() == vorher
+
+    if zaehler() is None:
+        print("keine eingehängte Platte, nichts zu prüfen" if geraet is None else f"Zähler der Platte ({geraet}) nicht lesbar")
+        return 2
+    for _ in range(5):
+        if ruhig():
+            break
+        time.sleep(2)
+    else:
+        print("die Platte arbeitet gerade, Prüfung nicht möglich")
+        return 2
+    vorher = zaehler()
+    for _ in range(3):
+        platz_abfragen(punkt, zeitlimit=20)
+    nachher = zaehler()
+    if vorher == nachher:
+        print(f"Platzabfrage lässt die Platte in Ruhe (Zähler des Geräts {geraet} unverändert)")
+        return 0
+    if not ruhig():
+        print("die Platte arbeitet gerade, Prüfung nicht möglich")
+        return 2
+    print(f"Platzabfrage spricht die Platte an (Aufträge gelesen {vorher[0]} → {nachher[0]}, geschrieben {vorher[1]} → {nachher[1]})")
+    return 1
+
+
 def einmal():
     alt = json_lesen(os.path.join(GEDAECHTNIS, "start.json"))
-    werte = Sammler().werte(alt.get("sauber") if alt.get("boot") == lesen(BOOT_ID).strip() else None)
+    gleich = alt.get("boot") == lesen(BOOT_ID).strip()
+    werte = Sammler().werte(alt.get("sauber") if gleich else None, alt.get("vorher_aus") if gleich else None)
     antwort, grund = melden(werte)
     merken(werte, antwort, grund)
     if antwort:
@@ -643,8 +752,8 @@ if __name__ == "__main__":
     was = sys.argv[1] if len(sys.argv) > 1 else ""
     if was == "dienst":
         dienst()
-    elif was in ("stand", "einmal"):
-        sys.exit(stand() if was == "stand" else einmal())
+    elif was in ("stand", "einmal", "platte-pruefen"):
+        sys.exit({"stand": stand, "einmal": einmal, "platte-pruefen": platte_pruefen}[was]())
     elif was == "version":
         print(f"statusmelder {FASSUNG}")
     else:
