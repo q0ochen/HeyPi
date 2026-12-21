@@ -95,10 +95,25 @@ export const answers = {
     if (info === null) return "Gerade läuft nichts.";
     return info.artists.length > 0 ? `Gerade läuft ${info.title} von ${listArtists(info.artists)}.` : `Gerade läuft ${info.title}.`;
   },
+  /** `left`: „335 Stunden, also 13 Tage …“ (`spokenLeft`), `until`: „Montag, 4. Januar, 12:00 Uhr“ (`spokenEnd`). */
+  countdownLeft(title: string | null, left: string, until: string): string {
+    return `${title === null ? "Noch" : `Countdown „${title}“: noch`} ${left} – bis ${until}.`;
+  },
+  countdownOver(title: string | null, since: string): string {
+    return `Der Countdown${title === null ? "" : ` „${title}“`} ist abgelaufen – seit ${since}.`;
+  },
+  countdownShown(state: string): string {
+    return `Countdown eingeblendet. ${state}`;
+  },
+  countdownHidden: "Countdown ausgeblendet.",
+  countdownNone: "Gerade läuft kein Countdown. Stellen kannst du ihn in HeyPi ganz unten unter „Timer“.",
+  countdownInPast: "Das Ende liegt schon in der Vergangenheit.",
+  countdownTooFar: "So weit voraus geht der Countdown nicht, höchstens zehn Jahre.",
+  countdownFailed: "Den Countdown konnte ich nicht speichern.",
   help:
     "Ich kann Musik spielen, zum Beispiel: Spiel Musik von Norah Jones, spiel das Album Come Away with Me oder spiel Radio Bayern 3. " +
     "Außerdem verstehe ich Pause, weiter, nächstes Lied, zurück, lauter, leiser, Lautstärke 30 Prozent, " +
-    "Sender aus diesem Lied, Lied wiederholen, endlos weiterspielen, Zufallswiedergabe an und: Was läuft gerade?",
+    "Sender aus diesem Lied, Lied wiederholen, endlos weiterspielen, Zufallswiedergabe an, Countdown aus und die Fragen: Was läuft gerade? Wie lange noch?",
   unknown(text: string): string {
     return text.length === 0 ? `Ja? ${EXAMPLE}` : `Das habe ich nicht verstanden: „${text}“. ${EXAMPLE}`;
   },

@@ -5,18 +5,22 @@ import fastifyStatic from "@fastify/static";
 import {
   addDays,
   answers,
+  cleanCountdownTitle,
   daysBetween,
   insightFingerprint,
   isDay,
   listArtists,
   MAX_CALENDAR_DAYS,
+  MAX_COUNTDOWN_MS,
   understand,
   type CalendarResponse,
+  type CountdownSetting,
   type MediaKind,
   type WeatherResponse,
 } from "@heypi/core";
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { NoCalendar, type CalendarPort } from "./calendar/port";
+import { describeCountdown, type CountdownPort } from "./countdown";
 import { errorAnswer, executeCommand, type CommandResult } from "./handler";
 import type { MusicPort, PlaybackState, RepeatMode } from "./music/port";
 import type { RebootPort } from "./reboot";
@@ -50,6 +54,12 @@ export interface AppOptions {
   readonly places?: readonly Place[];
   /** Woher das Wetter kommt; ohne Angabe gibt es keins. */
   readonly weather?: WeatherPort;
+  /** Der Countdown oben in der Web-App; ohne Angabe gibt es keinen. */
+  readonly countdown?: CountdownPort;
+  /** Zeitzone für vorgelesene Zeiten („bis Montag, 4. Januar, 12:00 Uhr“); Standard Europe/Berlin. */
+  readonly timeZone?: string;
+  /** Uhr (Tests). */
+  readonly now?: () => number;
   /** Die TV-App (APK) zum Nachinstallieren unter /heypi.apk; ohne Angabe oder ohne Datei gibt es sie dort nicht. */
   readonly tvApp?: string | null;
   /** Ordner mit der gebauten Web-App; ohne `index.html` darin gibt es nur die Schnittstelle. */
@@ -74,6 +84,8 @@ export interface StatusResult {
   readonly version: string;
   /** Statusseite des Pi; die Web-App holt sich die Zeile dort selbst, auch wenn der Pi weg ist. `null`: keine. */
   readonly statusseite: string | null;
+  /** Der Countdown oben in der Web-App, auch ausgeblendet (`an: false`); `null`: nie gestellt. */
+  readonly countdown: CountdownSetting | null;
   readonly musik: {
     readonly erreichbar: boolean;
     readonly zustand: PlaybackState;
@@ -97,6 +109,19 @@ export interface StatusResult {
 interface CommandBody {
   readonly text?: string;
   readonly kandidaten?: readonly string[];
+}
+
+/** `PUT /api/countdown`: einblenden mit Ende (und Name) oder ausblenden; ohne `ende` gilt das gespeicherte. */
+interface CountdownBody {
+  readonly an: boolean;
+  readonly ende?: string;
+  readonly titel?: string | null;
+}
+
+/** Antwort auf `PUT /api/countdown`: wie ein Befehl, dazu der Countdown, wie er jetzt gilt. */
+export interface CountdownResult extends Omit<CommandResult, "aktion"> {
+  readonly aktion: "countdown";
+  readonly countdown: CountdownSetting | null;
 }
 
 interface WeatherQuery {
@@ -132,6 +157,19 @@ const calendarSchema = {
       von: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
       bis: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
       neu: { type: "string", enum: ["ja"] },
+    },
+  },
+} as const;
+
+const countdownSchema = {
+  body: {
+    type: "object",
+    required: ["an"],
+    additionalProperties: false,
+    properties: {
+      an: { type: "boolean" },
+      ende: { type: "string", minLength: 1, maxLength: 40 },
+      titel: { type: ["string", "null"], maxLength: 200 },
     },
   },
 } as const;
@@ -190,6 +228,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const statusPage = options.statusPage ?? null;
   const securityPolicy = contentSecurityPolicy(statusPage);
   const insights = await insightFingerprint(options.token);
+  const countdown = options.countdown ?? null;
+  const timeZone = options.timeZone ?? "Europe/Berlin";
+  const now = options.now ?? Date.now;
 
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("X-Content-Type-Options", "nosniff");
@@ -265,6 +306,38 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       return reply.code(202).send(body);
     });
 
+    // Den Countdown stellen, ein- oder ausblenden (Fußzeile der Web-App, „Timer“). Nur mit dem Hauptschlüssel: Der Monitor
+    // zeigt ihn nicht und stellt ihn nicht; per Sprache („Countdown aus“) geht es über /api/befehl.
+    api.put<{ Body: CountdownBody }>("/api/countdown", { schema: countdownSchema }, async (request, reply): Promise<CountdownResult | FastifyReply> => {
+      if (countdown === null) return failure(reply, 503, answers.countdownFailed, "Der Countdown ist nicht eingerichtet.");
+      const body = request.body;
+      const stored = countdown.get();
+      const at = now();
+      let next: CountdownSetting | null = null;
+      if (body.ende !== undefined) {
+        const end = Date.parse(body.ende);
+        if (!Number.isFinite(end)) return failure(reply, 400, answers.badRequest, "ende ist kein Zeitpunkt (ISO 8601).");
+        if (body.an && end <= at) return failure(reply, 400, answers.countdownInPast, "Das Ende liegt in der Vergangenheit.");
+        if (end - at > MAX_COUNTDOWN_MS) return failure(reply, 400, answers.countdownTooFar, "Das Ende liegt zu weit voraus.");
+        next = { ende: new Date(end).toISOString(), titel: cleanCountdownTitle(body.titel ?? ""), an: body.an };
+      } else if (stored !== null) {
+        next = { ...stored, an: body.an, ...(body.titel === undefined ? {} : { titel: cleanCountdownTitle(body.titel ?? "") }) };
+      }
+      if (next === null) {
+        if (body.an) return failure(reply, 400, answers.countdownNone, "Es ist noch kein Countdown gestellt.");
+        return { verstanden: true, aktion: "countdown", antwort: answers.countdownHidden, countdown: null };
+      }
+      try {
+        await countdown.set(next);
+      } catch (error) {
+        request.log.error({ err: error }, "Countdown ließ sich nicht speichern");
+        return failure(reply, 500, answers.countdownFailed, "Der Countdown ließ sich nicht speichern.");
+      }
+      request.log.info({ ende: next.ende, an: next.an }, "Countdown");
+      const antwort = next.an ? answers.countdownShown(describeCountdown(next, at, timeZone)) : answers.countdownHidden;
+      return { verstanden: true, aktion: "countdown", antwort, countdown: next };
+    });
+
     api.post<{ Body: CommandBody }>("/api/befehl", { schema: commandSchema, config: { monitor: true } }, async (request) => {
       const body = request.body ?? {};
       const candidates = [...(body.kandidaten ?? []), ...(body.text === undefined ? [] : [body.text])]
@@ -275,6 +348,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         music,
         volume: options.volume,
         fullMusicVolume: options.volume !== undefined,
+        countdown: options.countdown,
+        timeZone,
+        now,
         onError: (error) => request.log.warn({ err: error, text }, "Musikquelle oder Lautstärke meldet einen Fehler"),
       });
       request.log.info({ text, aktion: result.aktion, verstanden: result.verstanden, antwort: result.antwort }, "Befehl");
@@ -302,6 +378,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return {
           version,
           statusseite: statusPage,
+          countdown: countdown?.get() ?? null,
           musik: {
             erreichbar: true,
             zustand: status.state,
@@ -320,6 +397,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return {
           version,
           statusseite: statusPage,
+          countdown: countdown?.get() ?? null,
           musik: {
             erreichbar: false,
             zustand: "unknown",

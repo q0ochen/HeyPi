@@ -8,6 +8,7 @@ import { IcalCalendar } from "./calendar/ical";
 import { createLoader } from "./calendar/load";
 import { NoCalendar, type CalendarPort } from "./calendar/port";
 import { ConfigError, loadConfig, type Config } from "./config";
+import { FileCountdown, MemoryCountdown } from "./countdown";
 import { FakeMusic } from "./music/fake";
 import { MusicAssistantMusic } from "./music/musicAssistant";
 import { FileReboot } from "./reboot";
@@ -80,6 +81,11 @@ async function main(): Promise<void> {
     volume: config.volumeSocket === null ? undefined : new RememberedVolume(new SystemVolume(config.volumeSocket)),
     calendar: createCalendar(config, () => logger),
     reboot: config.rebootFile === null ? undefined : new FileReboot(config.rebootFile),
+    countdown:
+      config.countdownFile === null
+        ? new MemoryCountdown()
+        : new FileCountdown(config.countdownFile, (message) => logger?.warn({ datei: config.countdownFile }, message)),
+    timeZone: config.timeZone,
     consoleHide: config.consoleHide,
     statusPage: config.statusPage,
     places: config.places,
@@ -110,6 +116,7 @@ async function main(): Promise<void> {
       statusseite: config.statusPage ?? "keine",
       wetter: config.fakeWeather ? "Attrappe" : config.places.map((place) => place.name).join(", ") || "kein Ort",
       lautstaerke: config.volumeSocket === null ? "Music Assistant" : "Pi (heypi-lautstaerke)",
+      countdown: config.countdownFile ?? "nur im Speicher",
     },
     "HeyPi läuft",
   );

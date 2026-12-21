@@ -1,4 +1,18 @@
-export type { Command, CommandKind, MediaKind, PlayCommand, Reading } from "./commands";
+export type { Command, CommandKind, CountdownAction, MediaKind, PlayCommand, Reading } from "./commands";
+export {
+  cleanCountdownTitle,
+  countdownCaption,
+  countdownLeft,
+  countdownLine,
+  endLabel,
+  hoursWord,
+  MAX_COUNTDOWN_MS,
+  MAX_COUNTDOWN_TITLE,
+  readCountdown,
+  spokenEnd,
+  spokenLeft,
+} from "./countdown";
+export type { CountdownLeft, CountdownSetting } from "./countdown";
 export { ALL_MEDIA_KINDS } from "./commands";
 export { parseCandidates, parseCommand, understand } from "./parse";
 export type { Understood } from "./parse";

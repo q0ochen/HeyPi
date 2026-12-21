@@ -22,6 +22,8 @@ export interface PlayCommand {
   readonly readings: readonly Reading[];
 }
 
+export type CountdownAction = "ask" | "show" | "hide";
+
 export type Command =
   | PlayCommand
   | { readonly kind: "resume" }
@@ -43,6 +45,8 @@ export type Command =
   | { readonly kind: "endless"; readonly on: boolean }
   /** Das laufende Lied zu den Favoriten (Music Assistant gibt es an Apple Music weiter). Nur hinzufügen, nie entfernen. */
   | { readonly kind: "favorite" }
+  /** Der Countdown oben in HeyPi: fragen, wie lange noch (`ask`), einblenden (`show`) oder ausblenden (`hide`). */
+  | { readonly kind: "countdown"; readonly action: CountdownAction }
   | { readonly kind: "help" }
   | { readonly kind: "unknown"; readonly text: string };
 

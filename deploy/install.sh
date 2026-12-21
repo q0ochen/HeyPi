@@ -4,7 +4,7 @@
 #   sudo bash install.sh                   einrichten oder auf diese Fassung bringen (wiederholbar)
 #   sudo bash install.sh pruefen           nur nachsehen, nichts ändern
 #   sudo bash install.sh zurueck           HeyPi entfernen; Einstellungen und Music-Assistant-Daten bleiben
-#   sudo bash install.sh zurueck --alles   zusätzlich Einstellungen, Music-Assistant-Daten und -Abbild löschen
+#   sudo bash install.sh zurueck --alles   zusätzlich Einstellungen, Countdown, Music-Assistant-Daten und -Abbild löschen
 #
 # Was eingerichtet wird:
 #   - Pakete aus Debian: nodejs, podman, squeezelite, pipewire-alsa, curl
@@ -46,6 +46,8 @@ ENV_DIR=/etc/heypi
 ENV_FILE=$ENV_DIR/heypi.env
 STATE_DIR=/var/lib/heypi
 MA_DATA=$STATE_DIR/music-assistant
+# Zustand von HeyPi selbst (Countdown); legt systemd an (StateDirectory= in heypi.service).
+HEYPI_DATA=$STATE_DIR/zustand
 QUADLET=/etc/containers/systemd/music-assistant.container
 UNIT=/etc/systemd/system/heypi.service
 USER_UNIT=/etc/systemd/user/heypi-squeezelite.service
@@ -745,11 +747,11 @@ uninstall_all() {
   rm -rf "${INSTALL_ROOT:?}"
   ok "Programm $INSTALL_ROOT entfernt"
   if [[ $ALLES == --alles ]]; then
-    rm -rf "${MA_DATA:?}" "${ENV_DIR:?}"
+    rm -rf "${MA_DATA:?}" "${HEYPI_DATA:?}" "${ENV_DIR:?}"
     userdel heypi 2>/dev/null || true
-    ok "Einstellungen, Music-Assistant-Daten und Benutzer heypi gelöscht"
+    ok "Einstellungen, Countdown, Music-Assistant-Daten und Benutzer heypi gelöscht"
   else
-    info "Bleiben für eine neue Einrichtung: $ENV_FILE (Schlüssel), $MA_DATA (Music Assistant)"
+    info "Bleiben für eine neue Einrichtung: $ENV_FILE (Schlüssel), $HEYPI_DATA (Countdown), $MA_DATA (Music Assistant)"
   fi
   local packages
   packages="$(state_get pakete | xargs)"

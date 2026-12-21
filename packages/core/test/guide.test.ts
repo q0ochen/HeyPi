@@ -13,7 +13,7 @@ describe("Befehlsübersicht", () => {
     const shown = new Set(examples.map(([, , kind]) => kind));
     const all = [
       "play", "station", "resume", "pause", "stop", "next", "previous", "repeat", "shuffle", "endless", "volumeUp", "volumeDown", "volumeSet",
-      "favorite", "nowPlaying", "help",
+      "favorite", "nowPlaying", "countdown", "help",
     ];
     expect([...shown].sort()).toEqual(all.sort());
   });

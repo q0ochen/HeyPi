@@ -275,6 +275,48 @@ describe("Favoriten", () => {
   });
 });
 
+describe("Countdown", () => {
+  it.each([
+    ["Wie lange noch?", "ask"],
+    ["Hey Pi, wie lange noch", "ask"],
+    ["Hey Pie wie lange dauert es noch", "ask"],
+    ["Wie lange läuft der Countdown noch?", "ask"],
+    ["Wie viele Stunden noch?", "ask"],
+    ["Wie viele Tage sind es noch", "ask"],
+    ["Wieviel Zeit ist noch?", "ask"],
+    ["Countdown", "ask"],
+    ["Wie steht der Countdown?", "ask"],
+    ["Was sagt der Timer?", "ask"],
+    ["Count down", "ask"],
+    ["Countdown aus", "hide"],
+    ["Countdown ausblenden", "hide"],
+    ["Blende den Countdown aus", "hide"],
+    ["Mach den Countdown aus bitte", "hide"],
+    ["Schalte den Timer aus", "hide"],
+    ["Countdown weg", "hide"],
+    ["Kein Countdown mehr", "hide"],
+    ["Countdown nicht mehr anzeigen", "hide"],
+    ["Count down aus", "hide"],
+    ["Countdown an", "show"],
+    ["Countdown einblenden", "show"],
+    ["Blende den Countdown wieder ein", "show"],
+    ["Mach den Countdown an", "show"],
+    ["Zeig mir den Countdown", "show"],
+    ["Timer an", "show"],
+  ])("„%s“ → %s", (text, action) => {
+    expect(parseCommand(text)).toEqual({ kind: "countdown", action });
+  });
+
+  it("verwechselt ihn nicht mit Musik, Stopp oder einem Küchentimer", () => {
+    expect(parseCommand("Musik aus")).toEqual({ kind: "stop" });
+    expect(parseCommand("Wie lange läuft das Lied noch?").kind).toBe("unknown");
+    expect(parseCommand("Wie lange dauert es?").kind).toBe("unknown");
+    expect(parseCommand("Stell einen Timer auf 10 Minuten").kind).toBe("unknown");
+    expect(asPlay(parseCommand("Spiel The Final Countdown"))).toMatchObject({ query: "The Final Countdown" });
+    expect(asPlay(parseCommand("Spiel Countdown von Beyoncé"))).toMatchObject({ mediaKind: null, query: "Countdown von Beyoncé" });
+  });
+});
+
 describe("Unverstandenes", () => {
   it("meldet Unbekanntes mit dem bereinigten Text", () => {
     expect(parseCommand("Hey Pi, wie wird das Wetter?")).toEqual({ kind: "unknown", text: "wie wird das Wetter" });

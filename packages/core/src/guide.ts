@@ -82,6 +82,17 @@ export const COMMAND_GUIDE: readonly GuideSection[] = [
     note: "Gilt für den ganzen Pi; lauter und leiser gehen in Zehnerschritten.",
   },
   {
+    title: "Countdown",
+    examples: [
+      { text: "Wie lange noch?", kind: "countdown" },
+      { text: "Countdown aus", kind: "countdown" },
+      { text: "Countdown an", kind: "countdown" },
+    ],
+    note:
+      "Stellen geht ganz unten unter „Timer“: Ende, Uhrzeit und ein Name, wenn du willst. Der Pfeil oben klappt den Countdown " +
+      "zusammen; das merkt sich jedes Gerät selbst. Siri liest auf „Wie lange noch?“ die Stunden vor.",
+  },
+  {
     title: "Fragen",
     examples: [
       { text: "Was läuft gerade?", kind: "nowPlaying" },

@@ -84,6 +84,15 @@ export function ControlIcon({ name }: { readonly name: ControlIconName }) {
 
 const STAR = "M12 3.4l2.65 5.37 5.93.86-4.29 4.18 1.01 5.9L12 16.92l-5.3 2.79 1.01-5.9L3.42 9.63l5.93-.86z";
 
+/** Pfeil am Countdown wie am Menüband von Word: nach oben klappt zu, nach unten auf. */
+export function ChevronIcon({ up }: { readonly up: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" class="control-icon chevron-icon">
+      <path class="line" d={up ? "M6.5 14.5l5.5-5.5 5.5 5.5" : "M6.5 9.5l5.5 5.5 5.5-5.5"} />
+    </svg>
+  );
+}
+
 /** Stern neben dem Titel: hohl, solange das Lied kein Favorit ist; gefüllt, wenn es einer ist. */
 export function StarIcon({ filled }: { readonly filled: boolean }) {
   return (

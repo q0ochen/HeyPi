@@ -1,7 +1,17 @@
-import { COMMAND_GUIDE, insightKey } from "@heypi/core";
+import { COMMAND_GUIDE, insightKey, type CountdownSetting } from "@heypi/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ApiError, authorizationValue, createApi, describeMusic, UnauthorizedError, type HeyPiApi, type MusicLines } from "./api";
+import {
+  ApiError,
+  authorizationValue,
+  createApi,
+  describeMusic,
+  UnauthorizedError,
+  type CountdownRequest,
+  type HeyPiApi,
+  type MusicLines,
+} from "./api";
 import { controls, type Control } from "./controls";
+import { Countdown } from "./countdown";
 import { AT_DRAFT, newer, older, remember, type Recall } from "./history";
 import { ControlIcon, StarIcon } from "./icons";
 import { describePi, loadPiReport, statusPageLink, type PiReport } from "./pistatus";
@@ -9,6 +19,7 @@ import { copyText } from "./platform/clipboard";
 import type { SpeechRecognizer } from "./platform/recognition";
 import type { Speaker } from "./platform/speech";
 import type { Settings } from "./settings";
+import { deviceZone, readTimerFields, timerFields, type TimerFields } from "./timer";
 
 interface Entry {
   readonly id: number;
@@ -62,6 +73,8 @@ const PI_INTERVAL_MS = 60_000;
 const MAX_ENTRIES = 6;
 const MIN_TOKEN_LENGTH = 16;
 const COPIED_NOTE_MS = 8_000;
+/** Datum und Uhrzeit des Countdowns meinen die Uhr an der Wand dieses Geräts. */
+const ZONE = deviceZone();
 
 function MicIcon() {
   return (
@@ -97,6 +110,15 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   const [rebootAsk, setRebootAsk] = useState(false);
   /** „Schlüssel“ angetippt: Kopieren für Siri und Ändern zeigen. */
   const [keyPanel, setKeyPanel] = useState(false);
+  /** Der Countdown oben, wie ihn der Pi zuletzt gemeldet hat (gemerkt: so steht er auch unterwegs ohne Pi da). */
+  const [countdown, setCountdown] = useState<CountdownSetting | null>(() => settings.countdown);
+  /** Mit dem Pfeil zugeklappt; das merkt sich jedes Gerät selbst. */
+  const [folded, setFolded] = useState(() => settings.countdownFolded);
+  /** „Timer“ angetippt: das Formular zum Stellen, sein Inhalt, eine Meldung dazu und ob gerade gespeichert wird. */
+  const [timerPanel, setTimerPanel] = useState(false);
+  const [timer, setTimer] = useState<TimerFields>({ date: "", time: "", title: "" });
+  const [timerError, setTimerError] = useState<string | null>(null);
+  const [timerBusy, setTimerBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const siriFieldRef = useRef<HTMLInputElement>(null);
   const guideRef = useRef<HTMLDialogElement>(null);
@@ -133,6 +155,11 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       // Ältere Fassungen von HeyPi nennen keine Statusseite.
       settings.statusPage = status.statusseite ?? null;
       setStatusPage(status.statusseite ?? null);
+      // Ältere Fassungen kennen keinen Countdown; dann bleibt der gemerkte.
+      if (status.countdown !== undefined) {
+        settings.countdown = status.countdown;
+        setCountdown(status.countdown);
+      }
     } catch (error) {
       if (error instanceof UnauthorizedError) {
         logout(error.message);
@@ -344,7 +371,72 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   const openGuide = () => {
     setKeyPanel(false);
     setRebootAsk(false);
+    setTimerPanel(false);
     guideRef.current?.showModal();
+  };
+
+  /** Der Pfeil am Countdown: gleich merken, damit es auch nach dem Schließen der App so bleibt. */
+  const toggleCountdown = () => {
+    const next = !folded;
+    settings.countdownFolded = next;
+    setFolded(next);
+  };
+
+  const toggleTimer = () => {
+    setKeyPanel(false);
+    setRebootAsk(false);
+    if (!timerPanel) {
+      setTimer(timerFields(countdown, Date.now(), ZONE));
+      setTimerError(null);
+    }
+    setTimerPanel(!timerPanel);
+  };
+
+  /** Countdown stellen und einblenden (mit Ende) oder ausblenden; die Antwort des Pi kommt wie bei einem Befehl darunter. */
+  const saveCountdown = async (show: boolean) => {
+    if (api === null) return;
+    let request: CountdownRequest = { an: false };
+    if (show) {
+      const checked = readTimerFields(timer, Date.now(), ZONE);
+      if ("error" in checked) {
+        setTimerError(checked.error);
+        return;
+      }
+      request = { an: true, ende: new Date(checked.end).toISOString(), titel: timer.title.trim() || null };
+    }
+    setTimerBusy(true);
+    setTimerError(null);
+    try {
+      const response = await api.countdown(request);
+      settings.countdown = response.countdown;
+      setCountdown(response.countdown);
+      if (show) {
+        settings.countdownFolded = false;
+        setFolded(false);
+      }
+      setTimerPanel(false);
+      addEntry("Timer", response.antwort, true);
+      say(response.antwort);
+    } catch (error) {
+      if (error instanceof UnauthorizedError) {
+        logout(error.message);
+        return;
+      }
+      setTimerError(error instanceof ApiError ? error.message : "Das hat nicht geklappt.");
+    } finally {
+      setTimerBusy(false);
+    }
+  };
+
+  const onTimerSubmit = (event: Event) => {
+    event.preventDefault();
+    prepareSpeech();
+    void saveCountdown(true);
+  };
+
+  const editTimer = (change: Partial<TimerFields>) => {
+    setTimerError(null);
+    setTimer((previous) => ({ ...previous, ...change }));
   };
 
   const closeGuide = () => guideRef.current?.close();
@@ -448,6 +540,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     <main class="app">
       <header class="top">
         <h1>HeyPi</h1>
+        {countdown !== null && countdown.an && <Countdown setting={countdown} folded={folded} onToggle={toggleCountdown} zone={ZONE} />}
         <p class="now" aria-live="polite">
           {music.title === null ? (
             <span class="message">{lead}</span>
@@ -588,12 +681,19 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
           <span class="sep" aria-hidden="true">
             ·
           </span>
+          <button type="button" class="link" aria-expanded={timerPanel} onClick={toggleTimer}>
+            Timer
+          </button>
+          <span class="sep" aria-hidden="true">
+            ·
+          </span>
           <button
             type="button"
             class="link"
             aria-expanded={keyPanel}
             onClick={() => {
               setRebootAsk(false);
+              setTimerPanel(false);
               setKeyPanel(!keyPanel);
             }}
           >
@@ -608,12 +708,60 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
             aria-expanded={rebootAsk}
             onClick={() => {
               setKeyPanel(false);
+              setTimerPanel(false);
               setRebootAsk(true);
             }}
           >
             Pi neu starten
           </button>
         </nav>
+        {timerPanel && (
+          <form class="timer" aria-label="Countdown stellen" onSubmit={onTimerSubmit}>
+            <div class="timer-when">
+              <label>
+                Ende
+                <input type="date" required value={timer.date} onInput={(event) => editTimer({ date: event.currentTarget.value })} />
+              </label>
+              <label>
+                Uhrzeit
+                <input type="time" required value={timer.time} onInput={(event) => editTimer({ time: event.currentTarget.value })} />
+              </label>
+            </div>
+            <label class="timer-title">
+              Titel (optional)
+              <input
+                type="text"
+                maxLength={40}
+                autocomplete="off"
+                placeholder="z. B. Ferien"
+                value={timer.title}
+                onInput={(event) => editTimer({ title: event.currentTarget.value })}
+              />
+            </label>
+            {timerError !== null && (
+              <p class="timer-error" role="alert">
+                {timerError}
+              </p>
+            )}
+            <div class="timer-buttons">
+              <button type="submit" class="primary" disabled={timerBusy}>
+                Einblenden
+              </button>
+              {countdown !== null && countdown.an && (
+                <button
+                  type="button"
+                  disabled={timerBusy}
+                  onClick={() => {
+                    prepareSpeech();
+                    void saveCountdown(false);
+                  }}
+                >
+                  Ausblenden
+                </button>
+              )}
+            </div>
+          </form>
+        )}
         {keyPanel && (
           <div class="panel" role="group" aria-label="Zugangsschlüssel">
             <button type="button" onClick={() => void onCopyForSiri()}>

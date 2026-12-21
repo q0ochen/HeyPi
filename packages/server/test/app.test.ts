@@ -124,6 +124,7 @@ describe("Schnittstelle", () => {
     expect(response.json()).toEqual({
       version: "9.9.9",
       statusseite: null,
+      countdown: null,
       musik: {
         erreichbar: true,
         zustand: "playing",
@@ -175,6 +176,7 @@ describe("Schnittstelle", () => {
     expect(response.json()).toEqual({
       version: "9.9.9",
       statusseite: null,
+      countdown: null,
       musik: {
         erreichbar: false,
         zustand: "unknown",

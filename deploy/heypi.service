@@ -14,6 +14,9 @@ EnvironmentFile=/etc/heypi/heypi.env
 RuntimeDirectory=heypi
 RuntimeDirectoryMode=0700
 Environment=HEYPI_NEUSTART_DATEI=/run/heypi/neustart
+# Countdown oben in der Web-App: bleibt über Neustarts in /var/lib/heypi/zustand (systemd setzt STATE_DIRECTORY).
+StateDirectory=heypi/zustand
+StateDirectoryMode=0700
 ExecStart=/usr/bin/node /opt/heypi/current/server/heypi-server.mjs
 Restart=on-failure
 RestartSec=5
@@ -25,7 +28,7 @@ RestartPreventExitStatus=78
 CPUQuota=50%
 MemoryMax=512M
 
-# Abschotten: HeyPi liest nur sein Programm und spricht nur über das Netz.
+# Abschotten: HeyPi liest nur sein Programm, schreibt nur in seinen Zustandsordner und spricht nur über das Netz.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

@@ -137,6 +137,40 @@ function isFavorite(t: readonly string[]): boolean {
   return LIKE.some((pattern) => pattern.test(joined));
 }
 
+// Countdown oben in HeyPi: „Wie lange noch?“, „Countdown aus“, „zeig den Countdown“, „blende den Timer ein“.
+/** „Countdown“ und „Timer“; die Spracherkennung schreibt auch „Count down“ (wird vorher zusammengezogen). */
+const COUNTDOWN_WORDS = new Set(["countdown", "countdowns", "timer", "countdowntimer", "restzeit"]);
+const SHOW_WORDS = new Set([...SWITCH_ON, "einblenden", "einblende", "zeig", "zeige", "zeigen", "anzeigen", "sichtbar"]);
+const HIDE_WORDS = new Set([...SWITCH_OFF, "ausblenden", "ausblende", "verstecken", "verstecke", "versteck", "verbergen", "unsichtbar"]);
+const COUNTDOWN_FRAME = new Set([
+  ...SWITCH_FRAME, "blende", "blend", "blenden", "mir", "uns", "oben", "mein", "meine", "meinen", "unser", "unseren",
+  "wie", "lange", "noch", "steht", "sagt", "zeigt", "viel", "viele", "zeit", "uebrig", "dauert", "laeuft", "es", "ist", "bis", "zum", "ende", "was",
+]);
+/** „Wie lange läuft das Lied noch?“ fragt nach der Musik, nicht nach dem Countdown. */
+const MUSIC_NOUNS = new Set([...TRACK_NOUNS, "musik", "album", "playlist", "sender", "radio", "warteschlange"]);
+const HOW_MUCH_UNITS = new Set(["zeit", "stunden", "stunde", "tage", "tag", "minuten", "sekunden"]);
+
+/** „Wie lange noch?“, „Wie viele Stunden noch?“, „Wie viel Zeit ist noch?“ – auch ohne das Wort Countdown. */
+function asksHowLong(t: readonly string[]): boolean {
+  if (!t.includes("noch") || t.some((word) => MUSIC_NOUNS.has(word))) return false;
+  if (t[0] === "wie" && t.includes("lange")) return true;
+  const howMuch = t[0] === "wieviel" || t[0] === "wieviele" || (t[0] === "wie" && (t[1] === "viel" || t[1] === "viele"));
+  return howMuch && t.some((word) => HOW_MUCH_UNITS.has(word));
+}
+
+function countdownCommand(words: readonly string[]): Command | null {
+  const t = words.join(" ").replace(/\bcount down\b/g, "countdown").split(" ");
+  if (t.some((word) => COUNTDOWN_WORDS.has(word))) {
+    const fits = t.every((word) => COUNTDOWN_WORDS.has(word) || COUNTDOWN_FRAME.has(word) || SHOW_WORDS.has(word) || HIDE_WORDS.has(word));
+    if (!fits) return null;
+    // „nicht mehr anzeigen“: Ausblenden geht vor.
+    if (t.some((word) => HIDE_WORDS.has(word))) return { kind: "countdown", action: "hide" };
+    if (t.some((word) => SHOW_WORDS.has(word))) return { kind: "countdown", action: "show" };
+    return { kind: "countdown", action: "ask" };
+  }
+  return asksHowLong(t) ? { kind: "countdown", action: "ask" } : null;
+}
+
 /**
  * Wiederholen, endlos weiterspielen oder Zufallswiedergabe? „Lied wiederholen“, „Wiederholung aus“, „Endlos weiterspielen“,
  * „Zufallswiedergabe an“, „der Reihe nach“. Steht nichts anderes im Satz, ist es ein Schalter; „spiel Endlosschleife“,
@@ -405,6 +439,9 @@ export function parseCommand(text: string): Command {
   // Vor dem Umformulieren: „mach die Wiederholung an“ hieße sonst „spiel die Wiederholung“.
   const mode = queueMode(norms(words));
   if (mode !== null) return mode;
+  // Vor „… aus“ als Stopp und vor dem Umformulieren („mach den Countdown an“ hieße sonst „spiel den Countdown“).
+  const countdown = countdownCommand(norms(words));
+  if (countdown !== null) return countdown;
   if (isFavorite(norms(words))) return { kind: "favorite" };
   const phrased = rephrased(words) ?? words;
   const phrasedMode = phrased === words ? null : queueMode(norms(phrased));

@@ -1,4 +1,15 @@
-import { ALL_MEDIA_KINDS, answers, defaultRanker, type Choice, type Command, type MediaKind, type PlayCommand, type Ranker } from "@heypi/core";
+import {
+  ALL_MEDIA_KINDS,
+  answers,
+  defaultRanker,
+  type Choice,
+  type Command,
+  type CountdownAction,
+  type MediaKind,
+  type PlayCommand,
+  type Ranker,
+} from "@heypi/core";
+import { describeCountdown, type CountdownPort } from "./countdown";
 import {
   FavoriteError,
   MusicAuthError,
@@ -29,8 +40,31 @@ export interface HandlerDeps {
   /** Music Assistant beim Abspielen auf 100 % stellen, weil die Lautstärke über den Pi läuft. */
   readonly fullMusicVolume?: boolean;
   readonly ranker?: Ranker;
+  /** Der Countdown oben in HeyPi; ohne Angabe gibt es keinen. */
+  readonly countdown?: CountdownPort;
+  /** Zeitzone für „bis Montag, 4. Januar, 12:00 Uhr“; Standard Europe/Berlin. */
+  readonly timeZone?: string;
+  /** Uhr für den Countdown (Tests). */
+  readonly now?: () => number;
   /** Meldet einen Fehler der Musikquelle (fürs Journal). */
   readonly onError?: (error: unknown, command: Command) => void;
+}
+
+/** „Wie lange noch?“, „Countdown aus“, „Countdown an“. Ausgeblendet bleibt der Countdown gespeichert. */
+async function countdownCommand(action: CountdownAction, deps: HandlerDeps, command: Command): Promise<string> {
+  const store = deps.countdown;
+  const setting = store?.get() ?? null;
+  if (store === undefined || setting === null) return action === "hide" ? answers.countdownHidden : answers.countdownNone;
+  const now = deps.now?.() ?? Date.now();
+  const zone = deps.timeZone ?? "Europe/Berlin";
+  if (action === "ask") return describeCountdown(setting, now, zone);
+  try {
+    if (setting.an !== (action === "show")) await store.set({ ...setting, an: action === "show" });
+  } catch (error) {
+    deps.onError?.(error, command);
+    return answers.countdownFailed;
+  }
+  return action === "show" ? answers.countdownShown(describeCountdown(setting, now, zone)) : answers.countdownHidden;
 }
 
 const VOLUME_STEP = 10;
@@ -92,6 +126,8 @@ export async function executeCommand(command: Command, deps: HandlerDeps): Promi
         return reply(answers.unknown(command.text), false);
       case "help":
         return reply(answers.help);
+      case "countdown":
+        return reply(await countdownCommand(command.action, deps, command));
       case "play": {
         if (command.searches.length === 0) return reply(answers.askWhat(command.mediaKind));
         const choice = await findBest(command, music, deps.ranker ?? defaultRanker);

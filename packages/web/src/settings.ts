@@ -1,3 +1,4 @@
+import { readCountdown, type CountdownSetting } from "@heypi/core";
 import { parseHistory } from "./history";
 
 /** Merkt sich Zugangsschlüssel, Vorlesen und frühere Eingaben im Browser (localStorage, falls erlaubt). */
@@ -11,6 +12,8 @@ const TOKEN_KEY = "heypi.zugang";
 const SPEAK_KEY = "heypi.vorlesen";
 const HISTORY_KEY = "heypi.verlauf";
 const STATUS_PAGE_KEY = "heypi.statusseite";
+const COUNTDOWN_KEY = "heypi.countdown";
+const FOLDED_KEY = "heypi.countdown.zu";
 
 /** localStorage kann fehlen oder gesperrt sein (privates Surfen); dann gilt nur die laufende Sitzung. */
 export function browserStore(): KeyValueStore | null {
@@ -74,6 +77,8 @@ export class Settings {
   private memorySpeak = true;
   private memoryHistory: readonly string[] = [];
   private memoryStatusPage: string | null = null;
+  private memoryCountdown: CountdownSetting | null = null;
+  private memoryFolded = false;
 
   constructor(private readonly store: KeyValueStore | null) {}
 
@@ -127,6 +132,47 @@ export class Settings {
     try {
       if (value === null) this.store?.removeItem(STATUS_PAGE_KEY);
       else this.store?.setItem(STATUS_PAGE_KEY, value);
+    } catch {
+      // nur für diese Sitzung
+    }
+  }
+
+  /** Der Countdown, wie ihn der Pi zuletzt gemeldet hat: So steht er oben auch unterwegs ohne Verbindung zum Pi. */
+  get countdown(): CountdownSetting | null {
+    try {
+      const stored = this.store?.getItem(COUNTDOWN_KEY);
+      if (stored === null || stored === undefined) return this.memoryCountdown;
+      return readCountdown(JSON.parse(stored));
+    } catch {
+      return this.memoryCountdown;
+    }
+  }
+
+  set countdown(value: CountdownSetting | null) {
+    this.memoryCountdown = value;
+    try {
+      if (value === null) this.store?.removeItem(COUNTDOWN_KEY);
+      else this.store?.setItem(COUNTDOWN_KEY, JSON.stringify(value));
+    } catch {
+      // nur für diese Sitzung
+    }
+  }
+
+  /** Countdown mit dem Pfeil zugeklappt – merkt sich jedes Gerät selbst. */
+  get countdownFolded(): boolean {
+    try {
+      const stored = this.store?.getItem(FOLDED_KEY);
+      return stored === null || stored === undefined ? this.memoryFolded : stored === "ja";
+    } catch {
+      return this.memoryFolded;
+    }
+  }
+
+  set countdownFolded(value: boolean) {
+    this.memoryFolded = value;
+    try {
+      if (value) this.store?.setItem(FOLDED_KEY, "ja");
+      else this.store?.removeItem(FOLDED_KEY);
     } catch {
       // nur für diese Sitzung
     }

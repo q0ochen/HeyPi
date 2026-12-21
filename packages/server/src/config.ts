@@ -45,6 +45,11 @@ export interface Config {
   readonly places: readonly Place[];
   /** Wetter-Attrappe statt Bright Sky (Entwicklung, Tests). */
   readonly fakeWeather: boolean;
+  /**
+   * Datei für den Countdown oben in der Web-App: HEYPI_COUNTDOWN_DATEI, sonst countdown.json im Zustandsordner, den systemd
+   * dem Dienst gibt (STATE_DIRECTORY, /var/lib/heypi/zustand); `null`: nur im Speicher (Entwicklung, Tests).
+   */
+  readonly countdownFile: string | null;
 }
 
 export class ConfigError extends Error {
@@ -125,6 +130,17 @@ function calendarSelf(value: string | undefined): string[] {
   });
 }
 
+/** systemd nennt in STATE_DIRECTORY alle Zustandsordner, durch „:“ getrennt; der erste gehört HeyPi. */
+function countdownFile(explicit: string | undefined, stateDirectory: string | undefined): string | null {
+  const file = text(explicit);
+  if (file !== null) {
+    if (!file.startsWith("/")) throw new ConfigError(`HEYPI_COUNTDOWN_DATEI ist kein absoluter Pfad: ${file}`);
+    return file;
+  }
+  const directory = text(stateDirectory)?.split(":")[0] ?? "";
+  return directory.startsWith("/") ? `${directory.replace(/\/+$/, "")}/countdown.json` : null;
+}
+
 export function loadConfig(env: Readonly<Record<string, string | undefined>>, defaultWebDir: string | null = null): Config {
   const token = text(env.HEYPI_TOKEN) ?? "";
   if (token.length < MIN_TOKEN_LENGTH) {
@@ -184,5 +200,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
     statusPage: statusPage(env.HEYPI_STATUSSEITE),
     places: places(env.HEYPI_ORTE),
     fakeWeather: flag(env.HEYPI_FAKE_WETTER),
+    countdownFile: countdownFile(env.HEYPI_COUNTDOWN_DATEI, env.STATE_DIRECTORY),
   };
 }

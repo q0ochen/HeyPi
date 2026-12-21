@@ -28,6 +28,7 @@ describe("Einstellungen", () => {
       statusPage: null,
       places: [],
       fakeWeather: false,
+      countdownFile: null,
     });
   });
 

@@ -76,6 +76,46 @@ describe("Einstellungen im Browser", () => {
   });
 });
 
+describe("Countdown im Browser", () => {
+  const countdown = { ende: "2027-01-04T11:00:00.000Z", titel: "Ferien", an: true };
+
+  it("merkt sich den letzten Countdown vom Pi, damit er auch unterwegs ohne Pi oben steht", () => {
+    const store = memoryStore();
+    const settings = new Settings(store);
+    expect(settings.countdown).toBeNull();
+    settings.countdown = countdown;
+    expect(new Settings(store).countdown).toEqual(countdown);
+    settings.countdown = null;
+    expect(store.data.has("heypi.countdown")).toBe(false);
+  });
+
+  it("überhört Unbrauchbares im Speicher", () => {
+    const store = memoryStore();
+    store.data.set("heypi.countdown", "{kaputt");
+    expect(new Settings(store).countdown).toBeNull();
+    store.data.set("heypi.countdown", JSON.stringify({ ende: "nie", titel: null, an: true }));
+    expect(new Settings(store).countdown).toBeNull();
+  });
+
+  it("merkt sich je Gerät, ob er zugeklappt ist", () => {
+    const store = memoryStore();
+    const settings = new Settings(store);
+    expect(settings.countdownFolded).toBe(false);
+    settings.countdownFolded = true;
+    expect(new Settings(store).countdownFolded).toBe(true);
+    settings.countdownFolded = false;
+    expect(store.data.has("heypi.countdown.zu")).toBe(false);
+  });
+
+  it("kommt ohne nutzbaren Speicher aus", () => {
+    const settings = new Settings(brokenStore);
+    settings.countdown = countdown;
+    settings.countdownFolded = true;
+    expect(settings.countdown).toEqual(countdown);
+    expect(settings.countdownFolded).toBe(true);
+  });
+});
+
 describe("neuer Startlink bei laufender Seite", () => {
   function setup(hash: string): { fire: () => void; reloads: () => number; place: { hash: string } } {
     let listener: (() => void) | null = null;

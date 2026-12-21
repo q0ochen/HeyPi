@@ -1,4 +1,4 @@
-import type { CalendarResponse, Day, WeatherResponse } from "@heypi/core";
+import type { CalendarResponse, CountdownSetting, Day, WeatherResponse } from "@heypi/core";
 
 /** Antwort von `POST /api/befehl`. */
 export interface CommandResponse {
@@ -18,6 +18,8 @@ export interface StatusResponse {
   readonly version: string;
   /** Adresse der Statusseite, von der die Statuszeile kommt; `null`: keine. Erst ab 0.2.11. */
   readonly statusseite?: string | null;
+  /** Der Countdown oben, auch ausgeblendet; `null`: nie gestellt. Erst ab 0.2.17. */
+  readonly countdown?: CountdownSetting | null;
   readonly musik: {
     readonly erreichbar: boolean;
     readonly zustand: PlaybackState;
@@ -36,6 +38,19 @@ export interface StatusResponse {
     readonly favorit?: boolean | null;
     readonly fehler?: string;
   };
+}
+
+/** Was `PUT /api/countdown` schickt: einblenden mit Ende (und Name) oder ausblenden. */
+export interface CountdownRequest {
+  readonly an: boolean;
+  /** Ende als ISO-Zeitpunkt; ohne Angabe gilt das gespeicherte. */
+  readonly ende?: string;
+  readonly titel?: string | null;
+}
+
+/** Antwort von `PUT /api/countdown`: ein Satz wie bei einem Befehl und der Countdown, wie er jetzt gilt. */
+export interface CountdownResponse extends CommandResponse {
+  readonly countdown: CountdownSetting | null;
 }
 
 /** Antwort von `GET /api/gesund` (ohne Schlüssel): lebt HeyPi, und in welcher Fassung. */
@@ -73,6 +88,8 @@ export interface HeyPiApi {
   calendar(from: Day, to: Day, options?: { readonly fresh?: boolean }): Promise<CalendarResponse>;
   /** Startet den Pi neu (nur mit dem Hauptschlüssel). */
   reboot(): Promise<CommandResponse>;
+  /** Stellt den Countdown oben, blendet ihn ein oder aus (nur mit dem Hauptschlüssel). */
+  countdown(request: CountdownRequest): Promise<CountdownResponse>;
   /** Einstellungen der Konsole am Fernseher. */
   consoleSettings(): Promise<ConsoleSettings>;
   /** Wetter am Ort des Aufrufers (Konsole am Fernseher). */
@@ -165,6 +182,12 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
         { method: "GET" },
       ),
     reboot: () => whileAlive<CommandResponse>("/api/neustart", { method: "POST" }),
+    countdown: (body) =>
+      whileAlive<CountdownResponse>("/api/countdown", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
     consoleSettings: () => request<ConsoleSettings>("/api/konsole", { method: "GET" }),
     weather: () => request<WeatherResponse>("/api/wetter", { method: "GET", signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) }),
     health: () => request<HealthResponse>("/api/gesund", { method: "GET", signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) }),

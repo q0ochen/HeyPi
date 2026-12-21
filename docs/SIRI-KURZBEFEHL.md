@@ -48,3 +48,5 @@ Wörterbuchwert sprechen
 ## Kurz und schnell
 
 Für Dinge ohne Diktat lohnt sich je ein eigener Kurzbefehl mit festem Text, zum Beispiel **„Pi Pause“** oder **„Pi leiser“**: wie oben, aber statt „Text diktieren“ steht im JSON-Feld `text` direkt `Pause` bzw. `leiser`.
+
+Genauso für den Countdown: Kurzbefehl **„Pi Countdown“** mit festem Text `Wie lange noch` – dann reicht „Hey Siri, Pi Countdown“, und Siri sagt etwa „Noch 335 Stunden, also 13 Tage, 23 Stunden und 48 Minuten – bis Montag, 4. Januar, 12:00 Uhr.“ Mit dem Kurzbefehl „Pi“ und Diktat geht es auch: „Hey Siri, Pi“ → „Wie lange noch?“

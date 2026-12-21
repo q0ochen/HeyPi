@@ -28,11 +28,14 @@ Im Kopf der Web-App steht in einer Zeile, **wie es dem Pi geht**: grün, orange 
 | „Zufallswiedergabe an“, „Zufallswiedergabe aus“ | mischt die Warteschlange bzw. spielt wieder der Reihe nach (bei einem Sender geht beides nicht: Er sucht die Lieder selbst aus) |
 | „Lauter“, „leiser“, „Lautstärke 30 Prozent“ | ändert die Lautstärke |
 | „Was läuft gerade?“ | sagt Titel und Künstler |
+| „Wie lange noch?“, „Countdown aus“, „Countdown an“ | sagt, wie lange der Countdown noch läuft („Noch 335 Stunden, also 13 Tage, 23 Stunden und 48 Minuten …“), oder blendet ihn oben in der Web-App aus und wieder ein |
 | „Hilfe“ | zählt das hier auf |
 
 „Hey Pi“ und Höflichkeiten („bitte“, „mal“) dürfen davorstehen; Umformulierungen wie „Kannst du Queen spielen?“, „Ich will Radio Bayern 3 hören“ oder „Mach die Musik aus“ klappen auch. Erkennungsfehler wie „Nora Jones“ gleicht HeyPi über den Klang aus (Kölner Phonetik).
 
 Die Web-App zeigt die Sätze unten unter **Befehle**; ein Klick legt einen Satz ins Eingabefeld. Das Feld bedient sich wie eine Befehlszeile: ↑ und ↓ holen frühere Eingaben zurück, Esc leert es, und am Rechner kann man einfach lostippen. Darunter liegt eine Steuerleiste aus Symbolen: zurück, Pause/Weiter, nächstes Lied, Wiederholen, Zufallswiedergabe, leiser, lauter. Der Wiederholen-Knopf schaltet reihum: Lied wiederholen, endlos weiterspielen (∞), aus. Was an ist, ist hervorgehoben; bei einem Sender sind Wiederholen und Zufall blass. Der Stern rechts neben dem Titel macht das laufende Lied zum Favoriten (gefüllt: schon einer).
+
+Ganz oben, über dem Lied, kann ein **Countdown** stehen: Tage, Stunden, Minuten und Sekunden, darunter groß die Stunden insgesamt. Gestellt wird er unten unter **Timer** (Ende, Uhrzeit, Titel); er gilt für alle Geräte. Der Pfeil klappt ihn zu einer Zeile zusammen, das merkt sich jedes Gerät selbst. Er rechnet nur mit der Uhr des Geräts und steht darum auch unterwegs ohne Verbindung zum Pi da.
 
 ## Aufbau
 
@@ -93,6 +96,8 @@ Ganztägiges steht als Tag mit ausschließendem Ende (`"beginn": "2026-12-09", "
   "warnungen": ["Frost"], "quelle": "Deutscher Wetterdienst (über Bright Sky)" }
 ```
 
+`PUT /api/countdown` stellt den Countdown oben in der Web-App (nur mit dem Hauptschlüssel): `{ "an": true, "ende": "2027-01-04T11:00:00Z", "titel": "Ferien" }` blendet ihn ein, `{ "an": false }` aus; ohne `ende` gilt das gespeicherte. `GET /api/status` meldet ihn als `countdown` (auch ausgeblendet, `null`: nie gestellt).
+
 `GET /heypi.apk` (ohne Schlüssel) liefert die TV-App, die `heypi update` neben den Server legt – zum Nachinstallieren am Fernseher.
 
 ## Einstellungen
@@ -116,6 +121,7 @@ Der Server liest seine Einstellungen aus der Umgebung (auf dem Pi aus `/etc/heyp
 | `HEYPI_ZEITZONE` | `Europe/Berlin` | Tagesgrenzen und Zeiten ohne Zone |
 | `HEYPI_STATUSSEITE` | – | Adresse der Statusseite (https), deren Zeile die Web-App zeigt (setzt `sudo heypi statusseite`); leer: keine Statuszeile |
 | `HEYPI_KONSOLE_AUSBLENDEN` | – | Kalender (Namen wie in Google Kalender, mehrere durch `;`), die langes OK an der Konsole aus- und einblendet (setzt `sudo heypi konsole ausblenden`) |
+| `HEYPI_COUNTDOWN_DATEI` | `countdown.json` im Zustandsordner (`STATE_DIRECTORY`, auf dem Pi `/var/lib/heypi/zustand`) | wo der Countdown liegt; ohne beides nur im Speicher |
 | `HEYPI_ORTE` | – | Orte für das Wetter in der Konsole: `Name Netz Breite Länge`, mehrere durch `;`, etwa `Bamberg 192.168.178.0/24 49.89 10.89` (setzt `sudo heypi wetter`). Welcher Ort gilt, erkennt HeyPi am Netz des Fernsehers; leer: kein Wetter |
 
 ## Entwickeln
