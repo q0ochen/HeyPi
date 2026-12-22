@@ -72,30 +72,84 @@ function cellNodes(doc: Document, text: string): Node[] {
   });
 }
 
+/** Ein Abschnitt mit seinen Spalten in der Zeile und den Farben, wie sie gezeichnet werden (umgekehrt schon getauscht). */
+export interface Piece {
+  readonly segment: AnsiSegment;
+  readonly start: number;
+  readonly end: number;
+  readonly fg: string | undefined;
+  readonly bg: string | undefined;
+}
+
+/** Zerlegt eine Zeile des Zeichners in Abschnitte mit ihren Spalten (gezählt wie im Terminal). */
+export function pieces(line: string): Piece[] {
+  let column = 0;
+  return parseAnsi(line).map((segment) => {
+    let { fg, bg } = segment;
+    if (segment.inverse === true) [fg, bg] = [bg ?? BACKGROUND, fg ?? FOREGROUND];
+    const start = column;
+    column += textWidth(segment.text);
+    return { segment, start, end: column, fg, bg };
+  });
+}
+
+/**
+ * Geht die Farbfläche in der Zeile darunter weiter – gleiche Farbe über denselben Spalten – und endet hier kein Termin?
+ * Dann reicht sie ein Stück in die nächste Zeile, unter deren Fläche: So bleibt keine Naht, auch wenn ein Gerät die
+ * Zeilen auf Bruchteile eines Bildpunkts legt.
+ */
+export function continuesBelow(piece: Piece, below: readonly Piece[] | undefined): boolean {
+  if (piece.bg === undefined || piece.segment.underline === true || below === undefined) return false;
+  return below.some((other) => other.bg === piece.bg && other.start <= piece.start && other.end >= piece.end);
+}
+
+/** Wie ein Abschnitt gezeichnet wird: Klassen aus konsole.css und Farben (die setzt die Seite über das DOM). */
+export interface Look {
+  readonly classes: readonly string[];
+  readonly color?: string;
+  readonly background?: string;
+}
+
+/**
+ * Klassen und Farben eines Abschnitts; null: einfacher Text ohne eigenen Stil. Eine Farbfläche füllt die ganze Zeile
+ * (`flaeche`); unterstrichen heißt „hier endet ein Termin“ (`ende`: unten der Trennstrich), sonst reicht sie in die
+ * nächste Zeile, wenn sie dort weitergeht (`weiter`).
+ */
+export function look(piece: Piece, below: readonly Piece[] | undefined): Look | null {
+  const { segment, fg, bg } = piece;
+  const classes: string[] = [];
+  if (segment.bold === true) classes.push("fett");
+  if (segment.dim === true) classes.push("blass");
+  if (segment.strike === true) classes.push("durch");
+  if (bg !== undefined) {
+    classes.push("flaeche");
+    if (segment.underline === true) classes.push("ende");
+    else if (continuesBelow(piece, below)) classes.push("weiter");
+  }
+  if (classes.length === 0 && fg === undefined) return null;
+  return { classes, ...(fg === undefined ? {} : { color: fg }), ...(bg === undefined ? {} : { background: bg }) };
+}
+
 /** Farben setzt die Seite über das DOM: Die Sicherheitsregeln verbieten style-Attribute im HTML. */
-function segmentNodes(doc: Document, segment: AnsiSegment): Node[] {
-  const inner = cellNodes(doc, segment.text);
-  const styled =
-    segment.bold === true || segment.dim === true || segment.strike === true || segment.inverse === true || segment.fg !== undefined || segment.bg !== undefined;
-  if (!styled) return inner;
+function pieceNodes(doc: Document, piece: Piece, below: readonly Piece[] | undefined): Node[] {
+  const inner = cellNodes(doc, piece.segment.text);
+  const style = look(piece, below);
+  if (style === null) return inner;
   const span = doc.createElement("span");
-  if (segment.bold === true) span.classList.add("fett");
-  if (segment.dim === true) span.classList.add("blass");
-  if (segment.strike === true) span.classList.add("durch");
-  let { fg, bg } = segment;
-  if (segment.inverse === true) [fg, bg] = [bg ?? BACKGROUND, fg ?? FOREGROUND];
-  if (fg !== undefined) span.style.color = fg;
-  if (bg !== undefined) span.style.backgroundColor = bg;
+  span.classList.add(...style.classes);
+  if (style.color !== undefined) span.style.color = style.color;
+  if (style.background !== undefined) span.style.backgroundColor = style.background;
   span.append(...inner);
   return [span];
 }
 
 /** Die Zeilen des Zeichners als Knoten für ein <pre>. */
 export function lineNodes(doc: Document, lines: readonly string[]): Node[] {
+  const placed = lines.map(pieces);
   const nodes: Node[] = [];
-  lines.forEach((line, index) => {
+  placed.forEach((line, index) => {
     if (index > 0) nodes.push(doc.createTextNode("\n"));
-    for (const segment of parseAnsi(line)) nodes.push(...segmentNodes(doc, segment));
+    for (const piece of line) nodes.push(...pieceNodes(doc, piece, placed[index + 1]));
   });
   return nodes;
 }

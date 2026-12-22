@@ -33,7 +33,8 @@ export interface TextView {
   readonly interactive: boolean;
   /**
    * Für den Fernseher: im Raster die Zeit über dem Titel und der Titel auf bis zu zwei Zeilen umgebrochen
-   * (mit einer Leerzeile zwischen den Terminen, solange es passt). Ohne: eine Zeile je Termin.
+   * (mit einer Leerzeile zwischen den Terminen, solange es passt). Die letzte Zeile eines farbigen Termins ist
+   * unterstrichen: Dort zeichnet die Konsole den Trennstrich zum nächsten. Ohne: eine Zeile je Termin.
    */
   readonly stacked?: boolean;
   /** So viele Wochen ab `monday` zeigt die Liste (Standard 1); 2 am Fernseher, damit es am Wochenende weitergeht. */
@@ -90,6 +91,8 @@ interface Style {
   readonly dim?: boolean;
   readonly strike?: boolean;
   readonly inverse?: boolean;
+  /** Unterstrichen (SGR 4): am Fernseher die letzte Zeile eines Termins – die Konsole zeichnet darunter einen Trennstrich. */
+  readonly underline?: boolean;
 }
 
 const LEVELS = [0, 95, 135, 175, 215, 255];
@@ -125,6 +128,7 @@ function paint(text: string, style: Style, mode: ColorMode): string {
   const codes: string[] = [];
   if (style.bold === true) codes.push("1");
   if (style.dim === true) codes.push("2");
+  if (style.underline === true) codes.push("4");
   if (style.inverse === true) codes.push("7");
   if (style.strike === true) codes.push("9");
   if (style.fg !== undefined) codes.push(colorCode(style.fg, 38, mode));
@@ -269,8 +273,11 @@ function nowLine(label: string, width: number, mode: ColorMode): string {
   return paint(fit(text + "─".repeat(Math.max(0, width - textWidth(text))), width), { fg: NOW_COLOR, bold: true }, mode);
 }
 
-/** Eine Zeile eines Termins in `width` Spalten; `body` ohne den Rand links. */
-function entryLine(body: string, item: EntryItem, width: number, info: readonly CalendarInfo[], mode: ColorMode, bold: boolean): string {
+/**
+ * Eine Zeile eines Termins in `width` Spalten; `body` ohne den Rand links. `last`: die letzte Zeile des Termins im Raster
+ * des Fernsehers – unterstrichen, damit die Konsole den Trennstrich zum nächsten zieht (nur auf der Farbfläche).
+ */
+function entryLine(body: string, item: EntryItem, width: number, info: readonly CalendarInfo[], mode: ColorMode, bold: boolean, last = false): string {
   if (mode === "none") return fit(` ${body}`, width);
   const { entry } = item;
   const own = calendarColor(info[entry.kalender]);
@@ -288,7 +295,7 @@ function entryLine(body: string, item: EntryItem, width: number, info: readonly 
       shown.slice(text.length)
     );
   }
-  return paint(fit(` ${body}`, width), { fg: own === undefined ? WHITE : textColorOn(own), bg: own, bold, inverse: own === undefined }, mode);
+  return paint(fit(` ${body}`, width), { fg: own === undefined ? WHITE : textColorOn(own), bg: own, bold, inverse: own === undefined, underline: last }, mode);
 }
 
 function renderItem(item: Item, width: number, info: readonly CalendarInfo[], mode: ColorMode): string {
@@ -350,14 +357,19 @@ export function wrap(text: string, width: number, most: number): string[] {
   return [...lines.slice(0, most - 1), fit(lines.slice(most - 1).join(" "), width).trimEnd()];
 }
 
-/** Ein Termin über mehrere Zeilen (Fernseher): erst die Zeit, darunter fett der Titel; Ganztägiges nur mit Titel. */
+/**
+ * Ein Termin über mehrere Zeilen (Fernseher): erst die Zeit, darunter fett der Titel; Ganztägiges nur mit Titel.
+ * Die letzte Zeile ist unterstrichen: Dort zieht die Konsole den Trennstrich zum nächsten Termin.
+ */
 function stackedItem(item: Item, width: number, info: readonly CalendarInfo[], mode: ColorMode): string[] {
   if (item.kind === "now") return [nowLine(item.label, width, mode)];
   const cross = item.entry.abgesagt ? "✗ " : "";
   const title = cleanText(item.entry.titel) || "(ohne Titel)";
   const room = width - 1;
   const texts = item.label === null ? wrap(cross + title, room, TITLE_LINES) : [cross + item.label, ...wrap(title, room, TITLE_LINES)];
-  return texts.map((text, index) => entryLine(text, item, width, info, mode, item.ongoing || (item.label !== null && index > 0)));
+  return texts.map((text, index) =>
+    entryLine(text, item, width, info, mode, item.ongoing || (item.label !== null && index > 0), index === texts.length - 1),
+  );
 }
 
 /**

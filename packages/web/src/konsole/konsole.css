@@ -51,6 +51,32 @@ body {
   text-decoration: line-through;
 }
 
+/*
+ * Farbflächen (Termine, „heute“ im Kopf) über die ganze Zeilenhöhe. Ein Hintergrund im Fließtext reicht nur so hoch wie
+ * die Schrift; je nach Gerät blieb dann zwischen zwei Zeilen ein Bildpunkt frei – am Fire TV dunkle Striche in jeder
+ * zweiten Zeile, mitten durch Termine (Florian, 22.12.). Geht die Fläche in der nächsten Zeile weiter (draw.ts), reicht
+ * sie ein Stück darunter, damit auch bei Zeilen auf Bruchteilen eines Bildpunkts keine Naht bleibt.
+ */
+.flaeche {
+  display: inline-block;
+  vertical-align: top;
+  height: var(--zeile, 1.17em);
+}
+
+/*
+ * Geht die Fläche in der nächsten Zeile weiter, reicht sie 3 px hinein, unter deren Fläche – ohne die Zeile zu verschieben.
+ * 1 px genügte bei krummen Pixeldichten nicht immer (Probe mit Faktor 2,625: eine Naht blieb, mit 3 px keine).
+ */
+.weiter {
+  height: calc(var(--zeile, 1.17em) + 3px);
+  margin-bottom: -3px;
+}
+
+/* Letzte Zeile eines Termins (vom Zeichner unterstrichen): unten ein feiner Strich in der Farbe des Grundes. */
+.ende {
+  box-shadow: inset 0 -1px 0 #0b0d10;
+}
+
 /* Zeichen, die die Schrift nicht hat (Emoji, fremde Schriften): ein Kästchen so breit wie gezählt, damit die Spalten stehen. */
 .zelle1,
 .zelle2 {

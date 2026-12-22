@@ -283,7 +283,62 @@ describe("Text-Ansicht: Fernseher", () => {
   it("färbt Zeit und Titel wie den Termin, den Titel fett", () => {
     const lines = renderWeek(tv({ color: "truecolor" })).lines.join("\n");
     expect(lines).toContain(`${ESC}[38;2;255;255;255;48;2;31;111;235m 19:00–21:00   ${ESC}[0m`);
-    expect(lines).toContain(`${ESC}[1;38;2;255;255;255;48;2;31;111;235m Elternabend   ${ESC}[0m`);
+    // Die letzte Zeile eines Termins ist unterstrichen (4): Dort zieht die Konsole den Trennstrich.
+    expect(lines).toContain(`${ESC}[1;4;38;2;255;255;255;48;2;31;111;235m Elternabend   ${ESC}[0m`);
+  });
+
+  describe("Trennstrich nach jedem Termin", () => {
+    // Ein Tag (Do 10.12.) mit Terminen dicht an dicht: ein Titel über zwei Zeilen, einer in einer Zeile, ein ganztägiger
+    // über zwei Zeilen, ein abgelehnter. Spalte 4 der Woche: ab Zeichen 1 + 3 · 16, 15 breit.
+    const DAY: CalendarResponse = {
+      ...CALENDAR,
+      termine: [
+        entry("Telefonat mit der Praxis wegen Überweisung", "2026-12-10T07:00:00Z", "2026-12-10T07:45:00Z"),
+        entry("Kurz", "2026-12-10T09:50:00Z", "2026-12-10T10:10:00Z", { kalender: 1 }),
+        entry("Besprechung", "2026-12-10T14:00:00Z", "2026-12-10T14:50:00Z"),
+        entry("Stammtisch", "2026-12-10T17:00:00Z", "2026-12-10T17:30:00Z", { abgesagt: true }),
+        entry("Weihnachtsferien", "2026-12-10", "2026-12-11", { ganztags: true, kalender: 2 }),
+      ],
+    };
+    const column = (lines: readonly string[]) =>
+      lines.map((line) => {
+        let used = 0;
+        return parseAnsi(line).filter((segment) => {
+          const start = used;
+          used += textWidth(segment.text);
+          return start === 1 + 3 * 16;
+        })[0];
+      });
+
+    it("unterstreicht nur die letzte Zeile jedes farbigen Termins", () => {
+      const cells = column(renderWeek(tv({ calendar: DAY, color: "truecolor", height: 18 })).lines).filter((cell) => cell?.bg !== undefined);
+      const shown = cells.map((cell) => `${cell.text.trim()}${cell.underline === true ? " ▁" : ""}`);
+      expect(shown).toEqual([
+        "Weihnachtsfer-",
+        "ien ▁",
+        "08:00–08:45",
+        "Telefonat mit",
+        "der Praxis we… ▁",
+        "10:50–11:10",
+        "Kurz ▁",
+        "15:00–15:50",
+        "Besprechung ▁",
+      ]);
+      // Dicht an dicht: Die Woche passt nur ohne Leerzeilen, die Termine berühren sich.
+      const lines = renderWeek(tv({ calendar: DAY, color: "truecolor", height: 18 })).lines;
+      expect(row(lines, "10:50–11:10")).toBe(row(lines, "der Praxis we…") + 1);
+    });
+
+    it("unterstreicht nichts ohne Farbfläche, in der Liste und im Terminal", () => {
+      const underlined = (overrides: Partial<TextView>) =>
+        renderWeek(view({ calendar: DAY, color: "truecolor", ...overrides })).lines.flatMap(parseAnsi).filter((segment) => segment.underline === true);
+      // Abgelehnt und vergangen: ohne Fläche, also ohne Strich.
+      expect(underlined({ width: 113, height: 40, interactive: false, stacked: true }).map((segment) => segment.text.trim())).not.toContain("Stammtisch");
+      expect(underlined({ width: 113, height: 40, interactive: false, stacked: true, nowMs: Date.parse("2026-12-11T12:00:00Z") })).toEqual([]);
+      expect(underlined({ width: 56, height: 30, interactive: false, listWeeks: 2, listWrap: true })).toEqual([]);
+      expect(underlined({ width: 160, height: 30 })).toEqual([]);
+      expect(underlined({ width: 160, height: 30, color: "256" })).toEqual([]);
+    });
   });
 
   it("zeigt in der Liste zwei Wochen, ab heute", () => {
@@ -363,6 +418,18 @@ describe("Text-Ansicht im Browser: Farbcodes", () => {
     ]);
     expect(parseAnsi(`${ESC}[2;9m✗ Abgesagt${ESC}[0m`)).toEqual([{ text: "✗ Abgesagt", dim: true, strike: true }]);
     expect(parseAnsi(`${ESC}[1;7mMi 9.12.${ESC}[m`)).toEqual([{ text: "Mi 9.12.", bold: true, inverse: true }]);
+  });
+
+  it("kennt unterstrichen (4) als Ende eines Termins und hebt es mit 24 wieder auf", () => {
+    expect(parseAnsi(`${ESC}[1;4;38;2;31;31;31;48;2;159;198;231m Besprechung ${ESC}[0m`)).toEqual([
+      { text: " Besprechung ", bold: true, underline: true, fg: "#1f1f1f", bg: "#9fc6e7" },
+    ]);
+    expect(parseAnsi(`${ESC}[4mEnde${ESC}[24mweiter`)).toEqual([{ text: "Ende", underline: true }, { text: "weiter" }]);
+    // Gleiche Farbe, aber einmal unterstrichen: zwei Abschnitte.
+    expect(parseAnsi(`${ESC}[48;5;244mA${ESC}[0m${ESC}[4;48;5;244mB${ESC}[0m`)).toEqual([
+      { text: "A", bg: "#808080" },
+      { text: "B", underline: true, bg: "#808080" },
+    ]);
   });
 
   it("kennt die 256er-Palette und legt Gleiches zusammen", () => {

@@ -1,6 +1,6 @@
 // Zerlegt eine Zeile der Text-Ansicht in Abschnitte mit Stil, damit ein Browser sie zeichnen kann (Konsole am Fernseher).
-// Die Zeilen tragen Farbcodes wie im Terminal (SGR); render.ts schreibt fett (1), blass (2), umgekehrt (7),
-// durchgestrichen (9), Farben (38/48 mit ;2;r;g;b oder ;5;n) und zurück (0).
+// Die Zeilen tragen Farbcodes wie im Terminal (SGR); render.ts schreibt fett (1), blass (2), unterstrichen (4),
+// umgekehrt (7), durchgestrichen (9), Farben (38/48 mit ;2;r;g;b oder ;5;n) und zurück (0).
 
 export interface AnsiSegment {
   readonly text: string;
@@ -13,6 +13,8 @@ export interface AnsiSegment {
   readonly strike?: boolean;
   /** Schrift- und Hintergrundfarbe getauscht (wie im Terminal). */
   readonly inverse?: boolean;
+  /** Unterstrichen: am Fernseher die letzte Zeile eines Termins, darunter kommt der Trennstrich. */
+  readonly underline?: boolean;
 }
 
 type Style = { -readonly [Key in Exclude<keyof AnsiSegment, "text">]?: AnsiSegment[Key] };
@@ -50,12 +52,14 @@ function apply(style: Style, codes: string): Style {
     if (code === 0) for (const key of Object.keys(next) as (keyof Style)[]) delete next[key];
     else if (code === 1) next.bold = true;
     else if (code === 2) next.dim = true;
+    else if (code === 4) next.underline = true;
     else if (code === 7) next.inverse = true;
     else if (code === 9) next.strike = true;
     else if (code === 22) {
       delete next.bold;
       delete next.dim;
-    } else if (code === 27) delete next.inverse;
+    } else if (code === 24) delete next.underline;
+    else if (code === 27) delete next.inverse;
     else if (code === 29) delete next.strike;
     else if (code === 39) delete next.fg;
     else if (code === 49) delete next.bg;
@@ -77,7 +81,15 @@ function apply(style: Style, codes: string): Style {
 }
 
 function sameStyle(a: Style, b: Style): boolean {
-  return a.fg === b.fg && a.bg === b.bg && a.bold === b.bold && a.dim === b.dim && a.strike === b.strike && a.inverse === b.inverse;
+  return (
+    a.fg === b.fg &&
+    a.bg === b.bg &&
+    a.bold === b.bold &&
+    a.dim === b.dim &&
+    a.strike === b.strike &&
+    a.inverse === b.inverse &&
+    a.underline === b.underline
+  );
 }
 
 /** Abschnitte einer Zeile; gleich gestaltete Nachbarn werden zusammengelegt, die Farbcodes verschwinden. */

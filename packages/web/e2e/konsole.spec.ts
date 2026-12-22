@@ -192,6 +192,120 @@ test("bricht in der Liste lange Titel um, statt sie abzuschneiden", async ({ pag
   await expect(text).not.toContainText("Gesetz mit…");
 });
 
+test("zeichnet Termine als ganze Flächen, mit einem feinen Strich nach jedem – auch bei krummen Maßen", async ({ page }) => {
+  // 1025 × 576 bei Faktor 2 gibt 16,5 px Zeilenhöhe. Bis 0.2.18 lief hier wie am Fire TV in jeder zweiten Zeile ein
+  // dunkler Strich quer durch die Termine (Florian, 22.12.): Die Farbe reichte nur so hoch wie die Schrift.
+  await page.setViewportSize({ width: 1025, height: 576 });
+  // Freitag dicht an dicht, damit die Woche nur ohne Leerzeilen passt und sich die Termine berühren.
+  await page.route(
+    (url) => url.pathname === "/api/kalender",
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { termine: Record<string, unknown>[] };
+      const friday = (hour: number, minutes: number) => new Date(Date.UTC(2026, 11, 11, hour - 1, 0) + minutes * 60_000).toISOString();
+      [
+        [7, 0, 20, "Frühstück"],
+        [8, 0, 45, "Telefonat mit der Praxis wegen Überweisung"],
+        [9, 15, 30, "Spaziergang"],
+        [10, 50, 20, "Pause"],
+        [12, 0, 15, "Anruf Bank"],
+        [13, 0, 30, "Mittagessen"],
+        [14, 0, 50, "Besprechung"],
+        [18, 0, 60, "Spieleabend bei Freunden"],
+      ].forEach(([hour, minute, length, titel], index) =>
+        body.termine.push({
+          id: `dicht-${index}`,
+          titel,
+          beginn: friday(Number(hour), Number(minute)),
+          ende: friday(Number(hour), Number(minute) + Number(length)),
+          ganztags: false,
+          abgesagt: false,
+          kalender: 0,
+        }),
+      );
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await open(page);
+  const text = konsole(page);
+  await expect(text).toContainText("Besprechung");
+  const { line, boxes } = await page.evaluate(() => {
+    const pre = document.getElementById("konsole") as HTMLElement;
+    return {
+      line: Number.parseFloat(pre.style.lineHeight),
+      boxes: [...pre.querySelectorAll<HTMLElement>("span.flaeche")].map((span) => {
+        const rect = span.getBoundingClientRect();
+        return {
+          left: rect.left,
+          top: rect.top,
+          bottom: rect.bottom,
+          color: span.style.backgroundColor,
+          text: (span.textContent ?? "").trim(),
+          weiter: span.classList.contains("weiter"),
+          ende: span.classList.contains("ende"),
+        };
+      }),
+    };
+  });
+  expect(line).toBe(16.5);
+  // Jede Fläche so hoch wie die Zeile; geht sie weiter, reicht sie 3 px in die nächste, und die beginnt genau darunter.
+  for (const box of boxes) {
+    expect(box.bottom - box.top).toBeCloseTo(line + (box.weiter ? 3 : 0), 1);
+    if (!box.weiter) continue;
+    const below = boxes.find((other) => Math.abs(other.left - box.left) < 0.5 && Math.abs(other.top - (box.top + line)) < 0.1);
+    expect(below?.color, box.text).toBe(box.color);
+  }
+  // Zeit und Titel gehören zusammen; der Strich kommt erst nach dem Titel.
+  const classes = (label: string) => {
+    const box = boxes.find((candidate) => candidate.text === label);
+    return box === undefined ? "fehlt" : box.ende ? "ende" : box.weiter ? "weiter" : "allein";
+  };
+  expect(["08:00–08:45", "Telefonat mit", "der Praxis we…", "10:50–11:10", "Pause", "Besprechung"].map(classes)).toEqual([
+    "weiter",
+    "weiter",
+    "ende",
+    "weiter",
+    "ende",
+    "ende",
+  ]);
+
+  // Im Bild, für jeden Termin über mehrere Zeilen: In seiner ersten Spalte (ein Leerzeichen; rechte Hälfte, denn links
+  // ragt der Balken ▌ eines abgesagten Termins darunter ein Stück herauf) ist jede Bildzeile in seiner Farbe, bis auf den
+  // Strich ganz unten in der Farbe des Grundes (#0b0d10).
+  const terms: { x: number; from: number; to: number; text: string }[] = [];
+  for (const box of boxes) {
+    if (!box.weiter || boxes.some((other) => other.weiter && other.left === box.left && Math.abs(other.top + line - box.top) < 0.1)) continue;
+    let last = box;
+    for (;;) {
+      const next = boxes.find((other) => Math.abs(other.left - last.left) < 0.5 && Math.abs(other.top - (last.top + line)) < 0.1);
+      if (next === undefined || !last.weiter) break;
+      last = next;
+    }
+    terms.push({ x: Math.round((box.left + 6) * 2), from: Math.ceil(box.top * 2), to: Math.floor(last.bottom * 2), text: box.text });
+  }
+  expect(terms.length).toBeGreaterThanOrEqual(8);
+  const png = (await page.screenshot()).toString("base64");
+  const columns = await page.evaluate(
+    async ({ png, terms }) => {
+      const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
+      context.drawImage(bitmap, 0, 0);
+      return terms.map(({ x, from, to }) => {
+        const data = context.getImageData(x, from, 1, to - from).data;
+        return Array.from({ length: to - from }, (_, row) => (data[4 * row] + data[4 * row + 1] + data[4 * row + 2]) / 3);
+      });
+    },
+    { png, terms },
+  );
+  columns.forEach((column, index) => {
+    const inner = column.slice(0, -3);
+    expect(Math.min(...inner), `${terms[index].text}: ${inner.map(Math.round).join(" ")}`).toBeGreaterThan(column[0] - 3);
+    expect(Math.min(...column.slice(-2)), terms[index].text).toBeLessThan(20);
+  });
+});
+
 test("braucht einen Schlüssel und übernimmt einen nachgereichten Startlink", async ({ page }) => {
   await page.goto("/konsole");
   await expect(konsole(page)).toContainText("Kein Schlüssel: Startbefehl oder Link aus „sudo heypi konsole“ nehmen.");
