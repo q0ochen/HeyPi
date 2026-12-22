@@ -23,12 +23,15 @@ $jetzt = strtotime('2026-12-19 17:25:00');
 $gut = ['format' => 1, 'laeuft' => 3700, 'sauber' => true, 'last' => 0.35, 'kerne' => 4, 'temperatur' => 52.1, 'temperatur_dauer' => 51.1,
     'drossel' => 0, 'ram_gesamt' => 7818, 'ram_frei' => 6100, 'sd_gesamt' => 29000, 'sd_frei' => 14600, 'sd_schreibbar' => true,
     'fehler_sd' => 0, 'fehler_platte' => 0, 'fehler_speicher' => 0, 'netz' => 'kabel', 'netz_alter' => 8, 'netz_dauer' => 3000, 'stoerungen' => 0,
-    'dienste' => array_fill_keys(array_keys(DIENSTE), 'active'), 'ausgefallen' => 0];
+    'dienste' => array_fill_keys(dienst_namen(), 'active'), 'ausgefallen' => 0];
 $mit = function (array $anders) use ($gut): array { return werte_saeubern(array_replace_recursive($gut, $anders)); };
 // Die Sicherungen, wenn alles gut ist: das Pi-Abbild von gestern (40 Minuten), die Kontakte von heute Mittag.
 $sg = ['abbild' => ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'ok', 'abbilder' => 1, 'gut_alter' => 86400, 'lauf_alter' => 84000, 'dauer' => 2400, 'abstand' => 7, 'uhr_in' => 69300],
     'kontakte' => ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'ok', 'kopie' => 'ok', 'alter' => 18000, 'karten' => 870, 'uhr_in' => 68700], 'platte' => 'da'];
 $sich = function (array $anders) use ($sg): array { return ['sicherungen' => array_replace_recursive($sg, $anders)]; };
+// BackupDrive, wenn alles gut ist: heute um 12:35 Uhr, 870 Karten, 2 Stände in OneDrive (ab Melder 1.5).
+$bd = ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'ok', 'lauf_alter' => 17400, 'gut_alter' => 17400, 'karten' => 870, 'staende' => 2, 'angemeldet' => true, 'uhr_in' => 69300];
+$mit_bd = function (array $anders = []) use ($sich, $bd): array { return $sich(['backupdrive' => $anders + $bd]); };
 $zeile = function (array $anders) use ($mit, $jetzt): string { return zeile(deuten($mit($anders), $jetzt)); };
 
 // --- Deuten -----------------------------------------------------------------------------------------------------
@@ -102,6 +105,31 @@ $faelle = array_merge($faelle, [
     [['sd_frei' => 1499], 'SD-Karte fast voll: 1,4 GB frei'],                                       // abgerundet: knapp ist knapp
     [['aussetzer_platte' => 3, 'fehler_platte' => 1], 'USB-Platte meldet Fehler'],
     [$sich(['platte' => 'fehlt', 'abbild' => ['ergebnis' => 'fehler', 'grund' => 'platte', 'lauf_alter' => 300]]), 'Platte für Sicherungen fehlt (+1)'],
+]);
+// Das Dateifach (ab Melder 1.5): ein Eintrag aus zwei Diensten. Steht nur einer, sagt die Zeile, welcher.
+$faelle = array_merge($faelle, [
+    [['dienste' => ['onedrive' => 'failed']], 'Dateifach: OneDrive-Abgleich läuft nicht'],
+    [['dienste' => ['dateifach' => 'inactive']], 'Dateifach: Upload ins Netz läuft nicht'],
+    [['dienste' => ['onedrive' => 'inactive', 'dateifach' => 'failed']], 'Dateifach läuft nicht'],
+    [['dienste' => ['dateifach' => 'activating'], 'laeuft' => 120], 'Alles in Ordnung'],               // startet noch
+    [['dienste' => ['onedrive' => 'failed'], 'laeuft' => 120], 'Dateifach: OneDrive-Abgleich läuft nicht'],
+    [['dienste' => ['heypi' => 'failed', 'onedrive' => 'failed']], '2 Dienste laufen nicht: HeyPi, Dateifach'],
+    [['dienste' => ['onedrive' => 'reloading']], 'Alles in Ordnung'],
+]);
+// BackupDrive (ab Melder 1.5): wie bei den Kontakten, dazu die Anmeldung bei Microsoft.
+$faelle = array_merge($faelle, [
+    [$mit_bd(), 'Alles in Ordnung'],
+    [$mit_bd(['ergebnis' => 'fehler', 'schritt' => 'hochladen', 'lauf_alter' => 600]), 'BackupDrive gescheitert'],
+    [$mit_bd(['ergebnis' => 'fehler', 'schritt' => 'bauen', 'lauf_alter' => 600, 'gut_alter' => null, 'karten' => null]), 'BackupDrive gescheitert'],
+    [$mit_bd(['aktiv' => true, 'ergebnis' => 'fehler', 'lauf_alter' => 86400]), 'Alles in Ordnung'],          // der nächste Versuch läuft gerade
+    [$mit_bd(['gut_alter' => 2 * 86400 + 3600]), 'Alles in Ordnung'],                                       // ein Lauf darf ausfallen
+    [$mit_bd(['gut_alter' => 2 * 86400 + 3601]), 'BackupDrive seit 2 Tagen ohne neuen Stand'],
+    [$mit_bd(['ergebnis' => 'keins', 'gut_alter' => null, 'lauf_alter' => null, 'karten' => null, 'staende' => 0]), 'BackupDrive: noch kein Stand'],
+    [$mit_bd(['uhr' => 'aus']), 'BackupDrive: Zeitschaltung aus'],
+    [$mit_bd(['angemeldet' => false]), 'BackupDrive: nicht mehr angemeldet'],
+    [$mit_bd(['angemeldet' => null]), 'Alles in Ordnung'],                                                  // nicht zu sagen: kein Alarm
+    [$mit_bd(['ergebnis' => 'fehler', 'schritt' => 'hochladen', 'lauf_alter' => 600, 'angemeldet' => false]), 'BackupDrive gescheitert (+1)'],
+    [$mit_bd(['ergebnis' => 'fehler', 'lauf_alter' => 600]) + ['laeuft' => 120], 'BackupDrive gescheitert'],     // gleich nach dem Start: bleibt
 ]);
 foreach ($faelle as $i => [$anders, $soll]) gleich($zeile($anders), $soll, "Fall $i " . json_encode($anders));
 gleich(zeile(deuten($mit(['sauber' => false, 'laeuft' => 7200]), strtotime('2026-12-20 01:00'))), 'Unerwarteter Neustart: gestern, 23:00 Uhr', 'Neustart gestern');
@@ -189,7 +217,10 @@ gleich(strpos(json_encode(als_json($z, $jetzt + 720)) . als_feed($z, $jetzt + 72
 
 /** „Name: Wert (Zusatz)“, auffällige mit „!“ davor. */
 $lesen = function (array $angaben): array {
-    return array_map(function ($a) { return ($a['auffaellig'] ? '!' : '') . $a['name'] . ': ' . $a['wert'] . ($a['dazu'] === '' ? '' : ' (' . $a['dazu'] . ')'); }, $angaben);
+    return array_map(function ($a) {
+        $dazu = implode(' · ', array_filter([$a['dazu'], $a['naeheres']], 'strlen'));
+        return ($a['auffaellig'] ? '!' : '') . $a['name'] . ': ' . $a['wert'] . ($dazu === '' ? '' : ' (' . $dazu . ')');
+    }, $angaben);
 };
 $stand = function (array $anders = []) use ($mit, $jetzt): array { return aufnehmen(null, $mit($anders), $jetzt); };
 $e = einblicke($stand(), $jetzt);
@@ -247,6 +278,51 @@ gleich([$lesen(einblicke($stand(['aussetzer_platte' => 3]), $jetzt)['stabilitaet
 gleich(einblicke($stand(), $jetzt)['sicherungen'], [], 'ohne Sicherungen kein Abschnitt');
 gleich(strpos(einblicke_html($stand(), $jetzt), 'Sicherungen'), false, 'ohne Sicherungen keine Karte');
 gleich(strpos(einblicke_html($stand($sich([])), $jetzt), '<h2>Sicherungen</h2>') !== false, true, 'mit Sicherungen eine Karte');
+
+// BackupDrive: ein eigener Eintrag direkt unter den Kontakten (Florian, 23.12.2026), zusammengeschrieben.
+$karte_bd = function (array $anders = []) use ($stand, $jetzt, $lesen, $mit_bd): array { return $lesen(einblicke($stand($mit_bd($anders)), $jetzt)['sicherungen']); };
+gleich($karte_bd(), ['Pi-Abbild: gestern, 17:25 Uhr (Dauer 40 Min. · nächste am 25.12.)', 'Kontakte: 12:25 Uhr (870 Karten · auch auf der Platte)',
+    'BackupDrive: 12:35 Uhr (870 Karten in OneDrive · 2 Stände)', 'USB-Platte: angeschlossen'], 'BackupDrive unter den Kontakten');
+gleich($karte_bd(['ergebnis' => 'fehler', 'schritt' => 'hochladen', 'lauf_alter' => 600, 'gut_alter' => 17400 + 86400])[2],
+    '!BackupDrive: gescheitert (17:15 Uhr beim Hochladen · letzte gute gestern, 12:35 Uhr · Näheres: bash ~/Claude/30-backupdrive.sh stand)', 'gescheitert beim Hochladen');
+gleich($karte_bd(['ergebnis' => 'fehler', 'schritt' => 'bauen', 'lauf_alter' => 600, 'gut_alter' => null])[2],
+    '!BackupDrive: gescheitert (17:15 Uhr beim Bauen der Datei · Näheres: bash ~/Claude/30-backupdrive.sh stand)', 'gescheitert beim Bauen, noch nie gut');
+gleich($karte_bd(['ergebnis' => 'fehler', 'schritt' => null, 'lauf_alter' => null])[2],
+    '!BackupDrive: gescheitert (letzte gute 12:35 Uhr · Näheres: bash ~/Claude/30-backupdrive.sh stand)', 'gescheitert, mehr weiß der Melder nicht');
+gleich($karte_bd(['aktiv' => true])[2], 'BackupDrive: läuft gerade', 'läuft gerade');
+gleich(strpos(einblicke_html($stand($mit_bd(['ergebnis' => 'fehler', 'schritt' => 'hochladen', 'lauf_alter' => 600])), $jetzt),
+    '<small class="naeheres"><span>Näheres:</span> <span>bash</span> <span>~/Claude/30-backupdrive.sh</span> <span>stand</span></small>') !== false, true,
+    'wo man nachsieht: eine eigene Zeile, Befehle ganz');
+gleich($karte_bd(['ergebnis' => 'keins', 'gut_alter' => null, 'lauf_alter' => null, 'staende' => 0])[2], '!BackupDrive: noch kein Stand', 'noch kein Stand');
+gleich($karte_bd(['gut_alter' => 3 * 86400 + 60])[2], '!BackupDrive: 16.12.2026, 17:24 Uhr (870 Karten in OneDrive · 2 Stände)', 'überfällig');
+gleich($karte_bd(['uhr' => 'aus', 'angemeldet' => false])[2], '!BackupDrive: 12:35 Uhr (870 Karten in OneDrive · 2 Stände · Zeitschaltung ist aus · nicht mehr angemeldet)', 'aus und abgemeldet');
+gleich($karte_bd(['karten' => null, 'staende' => 1])[2], 'BackupDrive: 12:35 Uhr (Kontakte in OneDrive · 1 Stand)', 'ohne Kartenzahl, ein Stand');
+gleich($karte_bd(['karten' => 1, 'staende' => null])[2], 'BackupDrive: 12:35 Uhr (1 Karte in OneDrive)', 'eine Karte, Stände unbekannt');
+gleich($lesen(einblicke($stand(['sicherungen' => ['backupdrive' => $bd]]), $jetzt)['sicherungen']), ['BackupDrive: 12:35 Uhr (870 Karten in OneDrive · 2 Stände)'], 'BackupDrive allein');
+gleich(werte_saeubern(['sicherungen' => ['backupdrive' => ['uhr' => 'nie', 'aktiv' => 1, 'ergebnis' => 'laeuft', 'schritt' => 'Pfad /home/q0ochen', 'lauf_alter' => -1,
+    'gut_alter' => '5', 'karten' => 2000000, 'staende' => 1.5, 'angemeldet' => 'ja', 'uhr_in' => null, 'fremd' => 'x']]])['sicherungen'],
+    ['backupdrive' => ['uhr' => 'aus', 'aktiv' => false, 'ergebnis' => 'keins']], 'Unsinn bei BackupDrive fällt weg');
+gleich($sortiert(werte_saeubern(['sicherungen' => ['backupdrive' => $bd]])['sicherungen']['backupdrive']), $sortiert($bd), 'was der Melder von BackupDrive schickt, kommt durch');
+gleich(werte_saeubern(['sicherungen' => ['backupdrive' => ['angemeldet' => false]]])['sicherungen']['backupdrive']['angemeldet'], false, '„nicht angemeldet“ geht nicht verloren');
+
+// Das Dateifach unter „Dienste“: ein Eintrag aus zwei Diensten am Pi.
+gleich(array_column(dienste_liste($stand()), 'name'), ['HeyPi', 'Music Assistant', 'Lautsprecher', 'Druckserver', 'Webserver', 'Kontakte-Server', 'Mail-Abgleich', 'Dateifach'], 'acht Einträge');
+gleich(strpos(einblicke_html($stand(), $jetzt), 'Dienste <small>8 von 8 laufen</small>') !== false, true, '8 von 8');
+gleich(dienste_liste($stand(['dienste' => ['onedrive' => 'failed']]))[7], ['name' => 'Dateifach', 'zustand' => 'fehlt', 'text' => 'OneDrive-Abgleich läuft nicht'], 'der Abgleich steht');
+gleich(dienste_liste($stand(['dienste' => ['dateifach' => 'inactive']]))[7]['text'], 'Upload ins Netz läuft nicht', 'der Upload steht');
+gleich(dienste_liste($stand(['dienste' => ['dateifach' => 'inactive', 'onedrive' => 'inactive']]))[7]['text'], 'läuft nicht', 'beides steht');
+gleich(dienste_liste($stand(['laeuft' => 120, 'dienste' => ['dateifach' => 'activating']]))[7]['zustand'], 'startet', 'gleich nach dem Start');
+$vorher = $gut;
+unset($vorher['dienste']['onedrive'], $vorher['dienste']['dateifach']);
+$alt = aufnehmen(null, werte_saeubern($vorher), $jetzt);
+gleich([count(dienste_liste($alt)), $alt['text']], [7, 'Alles in Ordnung'], 'Melder bis 1.4: ohne Dateifach, wie bisher');
+unset($vorher['dienste']['dateifach']);
+$vorher['dienste']['onedrive'] = 'failed';
+gleich(count(dienste_liste(aufnehmen(null, werte_saeubern($vorher), $jetzt))), 7, 'ein Teil allein ist kein Eintrag');
+gleich(werte_saeubern(['dienste' => ['dateifach' => 'failed', 'backupdrive' => 'failed', 'onedrive' => 'active']]), ['dienste' => ['onedrive' => 'active', 'dateifach' => 'failed']],
+    'nur überwachte Dienste, in fester Reihenfolge');
+gleich(array_column(deuten($mit(['dienste' => ['onedrive' => 'failed']]), $jetzt), 'id'), ['dienst-dateifach-onedrive'], 'Kennung nennt den Teil');
+gleich(array_column(deuten($mit(['dienste' => ['onedrive' => 'failed', 'dateifach' => 'failed']]), $jetzt), 'id'), ['dienst-dateifach'], 'beide: wie jeder andere Dienst');
 
 // Wann die nächste kommt: Die Zeitschaltung sieht täglich nach, fällig ist sie nach dem Abstand in Kalendertagen.
 $naechste = function (array $anders) use ($sg, $jetzt): string { return naechstes_abbild(array_replace($sg['abbild'], $anders), $jetzt, $jetzt); };
@@ -401,6 +477,17 @@ gleich($karte($laufen($laufen(null, 0, 60), 60, 64, ['netz' => 'fehlt', 'laeuft'
 gleich($karte($laufen($laufen(null, 0, 60), 60, 120, ['netz' => 'heim']), $jetzt + 7200)[1], 'immer über Kabel oder über WLAN seit 17:25 Uhr', 'beide Normalfälle');
 gleich([substr_count(tag_html($u, (int) $u['empfangen']), 'Grenze'), substr_count(tag_html($laufen(null, 0, 60, ['temperatur' => 79.5]), $jetzt + 3500), 'Grenze 80 °C')], [0, 1], 'die Grenze steht nur da, wenn sie nahe ist');
 gleich($karte($u, (int) $u['empfangen'] + 30 * 3600), ['immer ohne Meldung keine Störung', 'keine Meldung'], 'länger als einen Tag weg: keine Kurve mehr');
+// Was im Band nicht zu sehen ist, braucht keinen Namen: ein „unbekannt“ unter 10 Minuten nennt die Legende so wenig wie die Zeile
+// (Florian, 22.12.2026). Ab 10 Minuten nennen es beide.
+$u = $laufen(null, 0, 25 * 60, $tagelang);
+$u = $laufen($u, 25 * 60, 25 * 60 + 4, ['netz' => 'fehlt'] + $tagelang);
+$u = $laufen($u, 25 * 60 + 4, 25 * 60 + 20, $tagelang);
+gleich([array_column(tagesverlauf($u, (int) $u['empfangen'])['abschnitte'], 'weg'), $karte($u, (int) $u['empfangen'])],
+    [['kabel', 'unbekannt', 'kabel'], ['52 °C', 'immer über Kabel keine Störung', '']], 'kurz unbekannt: im Band, aber ohne Namen');
+$u = $laufen(null, 0, 25 * 60, $tagelang);
+$u = $laufen($u, 25 * 60, 25 * 60 + 16, ['netz' => 'fehlt'] + $tagelang);
+$u = $laufen($u, 25 * 60 + 16, 25 * 60 + 20, $tagelang);
+gleich($karte($u, (int) $u['empfangen']), ['52 °C', '16 Min. unbekannt keine Störung', 'Kabel unbekannt'], 'lange unbekannt: mit Namen');
 
 // Sicherungen im Tagesverlauf: Beginn und Ende auf die Sekunde, aus dem Zustand des Programms.
 $beginn = $jetzt + 370;              // 17:31:10

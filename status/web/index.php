@@ -92,6 +92,7 @@ small { color: var(--blass); font-size: .85rem; font-weight: 400; }
 .angaben li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .1rem .75rem; padding: .3rem 0; }
 .wert { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .wert small, .wert span { display: inline-block; }
+.naeheres { grid-column: 1 / -1; text-align: right; overflow-wrap: anywhere; } .naeheres span { white-space: nowrap; }
 .balken { grid-column: 1 / -1; height: 6px; margin: .15rem 0 .2rem; border-radius: 3px; background: var(--spur); overflow: hidden; }
 .balken span { display: block; height: 100%; border-radius: 3px; background: var(--balken); }
 .auffaellig .balken { background: var(--warnspur); } .auffaellig .balken span { background: var(--orange); }

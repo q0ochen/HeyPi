@@ -18,7 +18,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && realpath((string) $_SERVER['SCRIPT_FIL
     exit;
 }
 
-const FASSUNG = '1.4';
+const FASSUNG = '1.5';
 const PI_NAME = '1337-Pi';
 /** So alt darf die letzte Meldung sein (Sekunden). Der Pi meldet sich alle 120 s; ein Neustart oder der Wechsel ins WLAN passt hinein. */
 const GRENZE = 360;
@@ -40,6 +40,7 @@ const NEUSTART_MELDEN = 43200;   // unerwarteten Neustart 12 Stunden lang zeigen
 const ANLAUF = 600;              // so lange nach dem Start dürfen Dienste noch fehlen
 const ABBILD_SPIELRAUM = 172800; // so lange darf das Pi-Abbild über seinen Abstand (meist 7 Tage) hinaus sein: 2 Tage
 const KONTAKTE_ALT = 176400;     // die Kontakte werden täglich gesichert; ein Lauf darf ausfallen, zwei nicht (2 Tage und 1 Stunde)
+const BACKUPDRIVE_ALT = 176400;  // BackupDrive lädt sie täglich nach OneDrive: dasselbe
 const LAUF_STILL = 600;          // so lange darf eine Sicherung in ihrem Zustand „laufen“, ohne dass sie zu sehen ist (sie startet gerade)
 const FEHLSCHLAG_ABSTAND = 300;  // ein Fehlschlag in systemd bis so lange nach dem letzten Eintrag des Programms gehört zu diesem
 const JAHR = 31536000;
@@ -57,7 +58,7 @@ const ABBILD_GRUENDE = [
 /** Was pi-abbild gerade tut, so wie es das schreibt (siehe statusmelder). */
 const SCHRITT = '/^Schritt [1-5] von 5: [A-Za-zÄÖÜäöüß ]{3,40}?(?: \(\d{1,4},\d GB\)|: (\d{1,4},\d) GB von etwa (\d{1,4},\d) GB)?$/u';
 
-/** Überwachte Dienste und wie sie in der Zeile heißen. */
+/** Überwachte Dienste und wie sie in der Zeile heißen. Nur was dauernd läuft; was ab und zu läuft, steht bei den Sicherungen. */
 const DIENSTE = [
     'heypi' => 'HeyPi',
     'music-assistant' => 'Music Assistant',
@@ -66,7 +67,14 @@ const DIENSTE = [
     'nginx' => 'Webserver',
     'radicale' => 'Kontakte-Server',
     'gmx2gmail' => 'Mail-Abgleich',
+    'dateifach' => 'Dateifach',
 ];
+/**
+ * Einträge aus mehreren Diensten am Pi, mit dem, was jeder tut. So ein Eintrag läuft nur, wenn alle laufen. Das Dateifach (Florian,
+ * 23.12.2026) ist der Abgleich mit OneDrive und der Upload nach datein.e-ip.eu und druck.e-ip.eu: Stünde nur der Upload, fiele es sonst
+ * erst in der Schule auf.
+ */
+const TEILE = ['dateifach' => ['onedrive' => 'OneDrive-Abgleich', 'dateifach' => 'Upload ins Netz']];
 
 const PUNKT = ['gruen' => '🟢', 'orange' => '🟠', 'rot' => '🔴'];
 
@@ -134,6 +142,58 @@ function dauer(int $sekunden): string
 // Deuten
 
 /**
+ * Die Dienste am Pi, deren Zustand der Melder schickt, in der Reihenfolge der Einträge.
+ *
+ * @return list<string>
+ */
+function dienst_namen(): array
+{
+    $namen = [];
+    foreach (DIENSTE as $eintrag => $_) {
+        foreach (array_keys(TEILE[$eintrag] ?? [$eintrag => '']) as $name) {
+            $namen[] = $name;
+        }
+    }
+    return $namen;
+}
+
+/**
+ * Die Einträge unter „Dienste“ in fester Reihenfolge, je mit dem Zustand aus systemd. Besteht einer aus mehreren Diensten (TEILE), zählt
+ * der schlechteste: „failed“ vor allem anderen, sonst der erste, der nicht läuft; `stehen` nennt dann, was davon nicht läuft. Fehlt ein
+ * Teil in der Meldung (Melder bis Fassung 1.4), fehlt der Eintrag.
+ *
+ * @param array<string, string> $dienste
+ * @return array<string, array{zustand: string, stehen: list<string>}>
+ */
+function eintraege(array $dienste): array
+{
+    $liste = [];
+    foreach (DIENSTE as $eintrag => $_) {
+        $teile = TEILE[$eintrag] ?? [$eintrag => DIENSTE[$eintrag]];
+        $zustaende = array_intersect_key($dienste, $teile);
+        if (count($zustaende) < count($teile)) {
+            continue;
+        }
+        $stehen = array_filter($zustaende, function (string $zustand): bool {
+            return !in_array($zustand, ['active', 'reloading'], true);
+        });
+        $zustand = $stehen === [] ? reset($zustaende) : (in_array('failed', $stehen, true) ? 'failed' : reset($stehen));
+        $liste[$eintrag] = ['zustand' => $zustand, 'stehen' => array_values(array_intersect_key($teile, $stehen))];
+    }
+    return $liste;
+}
+
+/**
+ * Was bei einem Eintrag nicht läuft: bei einem aus mehreren Diensten der Teil, wenn es nur einer ist („Upload ins Netz läuft nicht“).
+ *
+ * @param list<string> $stehen
+ */
+function steht(string $eintrag, array $stehen): string
+{
+    return (count(TEILE[$eintrag] ?? []) > 1 && count($stehen) === 1 ? $stehen[0] . ' ' : '') . 'läuft nicht';
+}
+
+/**
  * Nimmt nur bekannte Felder in der erwarteten Form; alles andere fällt weg.
  *
  * @param array<mixed> $roh
@@ -170,7 +230,7 @@ function werte_saeubern(array $roh): array
         })), -100);
     }
     $werte['dienste'] = [];
-    foreach (DIENSTE as $dienst => $_) {
+    foreach (dienst_namen() as $dienst) {
         $zustand = $roh['dienste'][$dienst] ?? null;
         if (is_string($zustand) && preg_match('/^[a-z-]{1,20}$/', $zustand) === 1) {
             $werte['dienste'][$dienst] = $zustand;
@@ -184,7 +244,8 @@ function werte_saeubern(array $roh): array
 }
 
 /**
- * Die Sicherungen in fester Form: das Pi-Abbild (`abbild`), die Kontakte (`kontakte`) und die USB-Platte, auf die beide schreiben.
+ * Die Sicherungen in fester Form: das Pi-Abbild (`abbild`), die Kontakte (`kontakte`), BackupDrive (`backupdrive`, die Kontakte in
+ * OneDrive) und die USB-Platte, auf die die ersten beiden schreiben.
  * Zeiten kommen als Alter in Sekunden, wie alles vom Pi: Seine Uhr und die des Webspace müssen nicht übereinstimmen.
  *
  * @param mixed $roh
@@ -236,6 +297,22 @@ function sicherungen_saeubern($roh): array
             'kopie' => $wahl($k['kopie'] ?? null, ['ok', 'uebersprungen', 'fehler', 'keine']) ?? 'keine',
             'uhr_in' => $zahl($k['uhr_in'] ?? null),
             'fehlgeschlagen_alter' => $zahl($k['fehlgeschlagen_alter'] ?? null),
+        ]);
+    }
+    // Seit Fassung 1.5: BackupDrive, täglich die Kontakte als vCard-Datei nach OneDrive.
+    if (is_array($roh['backupdrive'] ?? null)) {
+        $b = $roh['backupdrive'];
+        $s['backupdrive'] = $vorhanden([
+            'uhr' => $wahl($b['uhr'] ?? null, ['an', 'aus']) ?? 'aus',
+            'aktiv' => ($b['aktiv'] ?? false) === true,
+            'ergebnis' => $wahl($b['ergebnis'] ?? null, ['ok', 'fehler']) ?? 'keins',
+            'schritt' => $wahl($b['schritt'] ?? null, ['bauen', 'hochladen']),
+            'lauf_alter' => $zahl($b['lauf_alter'] ?? null),
+            'gut_alter' => $zahl($b['gut_alter'] ?? null),
+            'karten' => $zahl($b['karten'] ?? null, 1000000),
+            'staende' => $zahl($b['staende'] ?? null, 100000),
+            'angemeldet' => is_bool($b['angemeldet'] ?? null) ? $b['angemeldet'] : null,
+            'uhr_in' => $zahl($b['uhr_in'] ?? null),
         ]);
     }
     $platte = $wahl($roh['platte'] ?? null, ['da', 'steckt', 'fehlt']);
@@ -296,6 +373,26 @@ function kontakte_lage(array $k): string
 }
 
 /**
+ * Wie es um BackupDrive steht: „aktiv“, „fehler“ (der letzte Lauf ist gescheitert; das bleibt, bis einer gelingt), „keins“ (kein guter
+ * Lauf und kein Stand bekannt), „alt“ (seit 49 Stunden keiner) oder „gut“. Ob die Zeitschaltung an ist und die Anmeldung da, kommt dazu.
+ *
+ * @param array<string, mixed> $b
+ */
+function backupdrive_lage(array $b): string
+{
+    if ($b['aktiv']) {
+        return 'aktiv';
+    }
+    if ($b['ergebnis'] === 'fehler') {
+        return 'fehler';
+    }
+    if (!isset($b['gut_alter'])) {
+        return 'keins';
+    }
+    return $b['gut_alter'] > BACKUPDRIVE_ALT ? 'alt' : 'gut';
+}
+
+/**
  * Was nicht stimmt, das Wichtigste zuerst; leer heißt: alles in Ordnung.
  * `id` bleibt gleich, solange es derselbe Hinweis ist, auch wenn sich eine Zahl im Text ändert.
  *
@@ -338,18 +435,21 @@ function deuten(array $w, int $jetzt): array
         $neu('netz-wackelt', 'Netz wackelt: ' . (int) $w['stoerungen'] . ' Störungen in 6 Stunden');
     }
 
-    // Dienste
+    // Dienste. Steht von einem Eintrag aus mehreren nur einer, sagt die Zeile, welcher („Dateifach: Upload ins Netz läuft nicht“).
     $fehlen = [];
-    foreach ($w['dienste'] ?? [] as $dienst => $zustand) {
-        $fehlt = !in_array($zustand, ['active', 'reloading'], true) && ($angelaufen || $zustand === 'failed');
-        if ($fehlt && isset(DIENSTE[$dienst])) {
-            $fehlen[$dienst] = DIENSTE[$dienst];
+    foreach (eintraege($w['dienste'] ?? []) as $eintrag => $e) {
+        if (!in_array($e['zustand'], ['active', 'reloading'], true) && ($angelaufen || $e['zustand'] === 'failed')) {
+            $fehlen[$eintrag] = $e['stehen'];
         }
     }
     if (count($fehlen) === 1) {
-        $neu('dienst-' . key($fehlen), current($fehlen) . ' läuft nicht');
+        $eintrag = (string) key($fehlen);
+        $stehen = current($fehlen);
+        $text = steht($eintrag, $stehen);
+        $teil = $text === 'läuft nicht' ? '' : (string) array_search($stehen[0], TEILE[$eintrag], true);
+        $neu('dienst-' . $eintrag . ($teil === '' ? '' : '-' . $teil), DIENSTE[$eintrag] . ($teil === '' ? ' ' : ': ') . $text);
     } elseif (count($fehlen) > 1) {
-        $neu('dienste-' . implode('-', array_keys($fehlen)), count($fehlen) . ' Dienste laufen nicht: ' . implode(', ', $fehlen));
+        $neu('dienste-' . implode('-', array_keys($fehlen)), count($fehlen) . ' Dienste laufen nicht: ' . implode(', ', array_intersect_key(DIENSTE, $fehlen)));
     }
     $weitere = (int) ($w['ausgefallen'] ?? 0);
     if ($weitere > 0) {
@@ -413,6 +513,22 @@ function deuten(array $w, int $jetzt): array
         }
         if ($k['uhr'] !== 'an') {
             $neu('kontakte-uhr', 'Kontakte-Sicherung: Zeitschaltung aus');
+        }
+    }
+    if (isset($s['backupdrive'])) {
+        $b = $s['backupdrive'];
+        $lage = backupdrive_lage($b);
+        $texte = ['fehler' => 'BackupDrive gescheitert', 'keins' => 'BackupDrive: noch kein Stand'];
+        if (isset($texte[$lage])) {
+            $neu('backupdrive-' . $lage, $texte[$lage]);
+        } elseif ($lage === 'alt') {
+            $neu('backupdrive-alt', 'BackupDrive seit ' . intdiv((int) $b['gut_alter'], 86400) . ' Tagen ohne neuen Stand');
+        }
+        if ($b['uhr'] !== 'an') {
+            $neu('backupdrive-uhr', 'BackupDrive: Zeitschaltung aus');
+        }
+        if (($b['angemeldet'] ?? true) === false) {
+            $neu('backupdrive-anmeldung', 'BackupDrive: nicht mehr angemeldet');
         }
     }
     return $hinweise;

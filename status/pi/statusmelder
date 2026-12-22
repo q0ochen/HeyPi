@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""statusmelder 1.4 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
+"""statusmelder 1.5 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
 
-Läuft als Benutzerdienst, ohne sudo. Liest nur: Auslastung, Temperatur, Speicher, Dienste, Kernelmeldungen, den Zustand des
-Wächters „internetstabilitaet“ und den der Sicherungen (pi-abbild, kontakte-sicherung). Gedeutet wird auf der Statusseite
-(status/web/kern.php), der Pi schickt nur Werte: keine Namen, keine Adressen, keine Meldungstexte, nichts aus Musik, Kalender oder
-Kontakten. Die USB-Platte fasst er nie an (sie soll nachts ruhen): Was die Sicherungen tun, steht auf der SD-Karte und in systemd,
-und ihren freien Platz kennt der Kernel, ohne sie zu fragen. Nach einem Neustart sagt er, wie lange der Pi aus war.
+Läuft als Benutzerdienst, ohne sudo. Liest nur: Auslastung, Temperatur, Speicher, Dienste (auch das Dateifach), Kernelmeldungen, den
+Zustand des Wächters „internetstabilitaet“ und den der Sicherungen (pi-abbild, kontakte-sicherung, BackupDrive). Gedeutet wird auf der
+Statusseite (status/web/kern.php), der Pi schickt nur Werte: keine Namen, keine Adressen, keine Meldungstexte, nichts aus Musik,
+Kalender oder Kontakten. Die USB-Platte fasst er nie an (sie soll nachts ruhen): Was die Sicherungen tun, steht auf der SD-Karte und in
+systemd, und ihren freien Platz kennt der Kernel, ohne sie zu fragen. Die Stände von BackupDrive und dessen Anmeldung öffnet er nie, er
+zählt nur ihre Namen und sieht nach, ob es die Anmeldung gibt. Nach einem Neustart sagt er, wie lange der Pi aus war.
 Dazu kommt von HeyPi der Fingerabdruck des Schlüssels, mit dem die Statusseite ihre Einblicke öffnet; der Schlüssel bleibt in HeyPi.
 
 Aufruf:  statusmelder stand     Werte und letzte Antwort der Statusseite zeigen
@@ -25,7 +26,7 @@ import subprocess
 import sys
 import time
 
-FASSUNG = "1.4"
+FASSUNG = "1.5"
 TAKT = 120              # Sekunden zwischen zwei Meldungen
 NOCHMAL = 20            # nach einer gescheiterten Meldung; nach drei Minuten ohne Erfolg im Minutentakt
 KERNEL_TAKT = 600       # so oft die Kernelmeldungen durchsehen (das Journal zu lesen kostet am meisten)
@@ -46,7 +47,9 @@ UHR_GESTELLT = "/run/systemd/timesync/synchronized"    # legt systemd-timesyncd 
 BLOCKGERAETE = "/sys/dev/block"                        # Zähler je Gerät, nach Haupt- und Nebennummer
 
 SYSTEMDIENSTE = ["heypi", "music-assistant", "cups", "nginx", "radicale", "gmx2gmail"]
-BENUTZERDIENSTE = ["heypi-squeezelite"]
+# onedrive und dateifach sind zusammen das Dateifach: der Abgleich mit OneDrive und der Upload nach datein.e-ip.eu und druck.e-ip.eu.
+# Die Statusseite macht daraus einen Eintrag.
+BENUTZERDIENSTE = ["heypi-squeezelite", "onedrive", "dateifach"]
 # cupsd darf sich bei Untätigkeit beenden; die Steckdose weckt ihn beim nächsten Druck.
 AUF_ABRUF = {"cups": "cups.socket"}
 UEBERWACHT = {f"{d}.service" for d in SYSTEMDIENSTE + BENUTZERDIENSTE}
@@ -63,8 +66,16 @@ NACH_KENNUNG = "/dev/disk/by-uuid"
 PROZESSE = "/proc"
 SICHERUNGEN = {"abbild": ("pi-abbild.timer", ["pi-abbild@jetzt.service", "pi-abbild@faellig.service"]),
                "kontakte": ("kontakte-sicherung.timer", ["kontakte-sicherung.service"])}
+# BackupDrive (Benutzerdienste, aus dem Fernwartungs-Chat, seit 23.12.2026): täglich um 12:35 Uhr eine vCard-Datei mit allen Kontakten
+# nach OneDrive /Backup/Kontakte. Der Dienst baut sie erst (ExecStartPre) und lädt sie dann hoch (ExecStart), danach ist er inaktiv.
+BACKUPDRIVE = ("backupdrive.timer", "backupdrive.service")
+BACKUPDRIVE_STAENDE = os.path.join(HEIM, ".local/share/backupdrive/Backup/Kontakte")   # = ~/Claude/BackupDrive/Kontakte
+BACKUPDRIVE_ANMELDUNG = os.path.join(HEIM, ".config/backupdrive/refresh_token")       # nur, ob es sie gibt; gelesen wird sie nie
+BACKUPDRIVE_STAND = re.compile(r"^kontakte-\d{4}-\d{2}-\d{2}\.vcf$")
+# So schreibt das Bauprogramm jeden Stand ins Journal; nur die Zahl geht weiter.
+BACKUPDRIVE_KARTEN = re.compile(r"^kontakte-\d{4}-\d{2}-\d{2}\.vcf: (\d{1,7}) Karten, ")
 # Scheitert eine Sicherung, sagt das ihr eigener Abschnitt; als „weiterer Dienst ausgefallen“ zählt sie nicht.
-SICHERUNGSDIENST = re.compile(r"^(pi-abbild@[\w-]*|kontakte-sicherung)\.service$")
+SICHERUNGSDIENST = re.compile(r"^(pi-abbild@[\w-]*|kontakte-sicherung|backupdrive)\.service$")
 # Was pi-abbild gerade tut, genau so, wie es das schreibt; anderes schickt der Melder nicht weiter.
 SCHRITT = re.compile(r"Schritt [1-5] von 5: [A-Za-zÄÖÜäöüß ]{3,40}?(?: \(\d{1,4},\d GB\)|: \d{1,4},\d GB von etwa \d{1,4},\d GB)?")
 # Warum ein Lauf von pi-abbild gescheitert ist, als Stichwort: Die Meldung selbst kann Pfade enthalten und bleibt auf dem Pi.
@@ -290,12 +301,14 @@ def unix(wert):
     return int(treffer[1]) if treffer else None
 
 
-def einheiten(namen):
-    """Zustand von systemd-Einheiten in einem Aufruf: Name → Eigenschaften."""
-    eigenschaften = "Id,LoadState,ActiveState,UnitFileState,NextElapseUSecRealtime,StateChangeTimestamp"
-    aus = befehl("systemctl", "show", "--timestamp=unix", "-p", eigenschaften, *namen) or ""
+def einheiten(namen, benutzer=False):
+    """Zustand von systemd-Einheiten in einem Aufruf: Name → Eigenschaften. `benutzer`: die Einheiten des Benutzers."""
+    ebene = ["--user"] if benutzer else []
+    eigenschaften = ("Id,LoadState,ActiveState,UnitFileState,NextElapseUSecRealtime,StateChangeTimestamp,"
+                     "Result,InactiveExitTimestamp,InactiveEnterTimestamp,ExecMainStartTimestamp")
+    aus = befehl("systemctl", *ebene, "show", "--timestamp=unix", "-p", eigenschaften, *namen) or ""
     if "Id=" not in aus:
-        aus = befehl("systemctl", "show", "-p", eigenschaften, *namen) or ""
+        aus = befehl("systemctl", *ebene, "show", "-p", eigenschaften, *namen) or ""
     alle = {}
     for block in aus.split("\n\n"):
         e = dict(z.split("=", 1) for z in block.splitlines() if "=" in z)
@@ -403,6 +416,85 @@ def kontakte(e, jetzt):
     return {name: wert for name, wert in werte.items() if wert is not None}
 
 
+def backupdrive(jetzt):
+    """BackupDrive: wie der letzte Lauf ausging, wann der letzte gute war, wie viele Stände es gibt. None: nicht eingerichtet.
+
+    Wann ein Lauf endete, steht in InactiveEnterTimestamp, ob er gelang, in Result. ExecMainExitTimestamp taugt dafür nicht: Scheitert
+    schon das Bauen (ExecStartPre), startet das Hochladen nicht, und dort bliebe die Zeit des Laufs davor stehen. Ob das Hochladen dran
+    war, zeigt ExecMainStartTimestamp. Beim Neustart des Pi vergisst systemd das alles; darum merkt sich der Melder den letzten Lauf, den
+    letzten guten und dessen Kartenzahl (je Lauf einmal aus dem Journal gelesen). Weiß er gar nichts, gilt der neueste Stand im Ordner."""
+    e = einheiten(list(BACKUPDRIVE), benutzer=True)
+    uhr = zeitschaltung(e.get(BACKUPDRIVE[0]))
+    try:
+        staende = [n for n in os.listdir(BACKUPDRIVE_STAENDE) if BACKUPDRIVE_STAND.match(n)]
+    except OSError:
+        staende = None
+    if uhr is None and staende is None:
+        return None
+    pfad = os.path.join(GEDAECHTNIS, "backupdrive.json")
+    alt = backupdrive_gedaechtnis(json_lesen(pfad))
+    g = dict(alt)
+    d = e.get(BACKUPDRIVE[1], {})
+    beginn, ende = unix(d.get("InactiveExitTimestamp")), unix(d.get("InactiveEnterTimestamp"))
+    if ende and d.get("ActiveState") in ("inactive", "failed") and (beginn is None or ende >= beginn) and ende != g["ende"]:
+        gut = d.get("Result") == "success"                                  # „failed“ heißt immer: Result ist etwas anderes
+        hochladen = beginn is not None and (unix(d.get("ExecMainStartTimestamp")) or 0) >= beginn
+        g.update(ende=ende, ergebnis="ok" if gut else "fehler", schritt=None if gut else "hochladen" if hochladen else "bauen")
+        if gut:
+            g.update(gut=ende, karten=karten_im_journal(beginn or ende - 3600, ende))
+    if g != alt:
+        vermerken(pfad, g)
+    neuester = None
+    for name in staende or []:
+        try:
+            neuester = max(neuester or 0, os.stat(os.path.join(BACKUPDRIVE_STAENDE, name)).st_mtime)
+        except OSError:
+            pass
+
+    def alter(zeit):
+        return max(0, int(jetzt - zeit)) if zeit else None
+
+    werte = {"uhr": uhr or "aus", "aktiv": laufend(d), "ergebnis": g["ergebnis"] or "keins",
+             "schritt": g["schritt"] if g["ergebnis"] == "fehler" else None, "lauf_alter": alter(g["ende"]),
+             "gut_alter": alter(g["gut"] or neuester), "karten": g["karten"] if g["gut"] else None,
+             "staende": None if staende is None else len(staende), "angemeldet": angemeldet(BACKUPDRIVE_ANMELDUNG),
+             "uhr_in": naechste(e.get(BACKUPDRIVE[0]), jetzt) if uhr == "an" else None}
+    return {name: wert for name, wert in werte.items() if wert is not None}
+
+
+def backupdrive_gedaechtnis(alt):
+    """Was sich der Melder über BackupDrive gemerkt hat, in fester Form: Die Datei kann halb geschrieben oder von Hand geändert sein."""
+    def zeit(wert):
+        return wert if type(wert) is int and wert > 0 else None
+    karten = alt.get("karten")
+    return {"ende": zeit(alt.get("ende")), "ergebnis": alt.get("ergebnis") if alt.get("ergebnis") in ("ok", "fehler") else None,
+            "schritt": alt.get("schritt") if alt.get("schritt") in ("bauen", "hochladen") else None, "gut": zeit(alt.get("gut")),
+            "karten": karten if type(karten) is int and karten >= 0 else None}
+
+
+def karten_im_journal(von, bis):
+    """Wie viele Karten der Stand eines Laufs hat. Das Bauprogramm schreibt es ins Journal („kontakte-2026-12-23.vcf: 870 Karten, …“);
+    gelesen wird nur die Zeit dieses Laufs, weiter geht nur die Zahl. None: nicht (mehr) im Journal."""
+    aus = befehl("journalctl", "--user", "-u", BACKUPDRIVE[1], f"--since=@{int(von) - 5}", f"--until=@{int(bis) + 5}",
+                 "-o", "cat", "-q", "--no-pager", zeitlimit=30) or ""
+    karten = None
+    for zeile in aus.splitlines():
+        treffer = BACKUPDRIVE_KARTEN.match(zeile.strip())
+        if treffer:
+            karten = int(treffer[1])
+    return karten
+
+
+def angemeldet(pfad):
+    """Gibt es die Anmeldung (eine Datei mit Inhalt)? Nur ihre Größe zählt, geöffnet wird sie nie. None: nicht zu sagen."""
+    try:
+        return os.stat(pfad).st_size > 0
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+
+
 def eingehaengt(punkt):
     """Was unter `punkt` hängt, als Haupt- und Nebennummer des Geräts („8:1“); None, wenn nichts. Fragt nur den Kernel, die Platte
     selbst bleibt in Ruhe."""
@@ -447,7 +539,7 @@ def platte(punkt, kennung):
 def sicherungen(jetzt):
     """Die Sicherungen (None: keine eingerichtet) und, solange ihre Platte eingehängt ist, deren Größe und freier Platz."""
     e = einheiten([n for uhr, dienste in SICHERUNGEN.values() for n in (uhr, *dienste)])
-    werte = {"abbild": abbild(e, konf_lesen(ABBILD_KONF), jetzt), "kontakte": kontakte(e, jetzt)}
+    werte = {"abbild": abbild(e, konf_lesen(ABBILD_KONF), jetzt), "kontakte": kontakte(e, jetzt), "backupdrive": backupdrive(jetzt)}
     werte = {name: wert for name, wert in werte.items() if wert}
     platz = {}
     if werte:
@@ -646,6 +738,21 @@ def sicherungen_text(s, zeit):
         teile.append(f"Kontakte {um(k['alter'])} {'in Ordnung' if k.get('ergebnis') == 'ok' else 'FEHLER'}" if "alter" in k else "Kontakte: noch keine")
         if k.get("uhr") != "an":
             teile.append("Zeitschaltung Kontakte AUS")
+    b = s.get("backupdrive")
+    if b:
+        if b.get("aktiv"):
+            teile.append("BackupDrive läuft")
+        elif b.get("ergebnis") == "fehler":
+            wo = "beim Hochladen" if b.get("schritt") == "hochladen" else "beim Bauen"
+            teile.append(f"BackupDrive GESCHEITERT ({wo}, Näheres: bash ~/Claude/30-backupdrive.sh stand)")
+        elif "gut_alter" in b:
+            teile.append(f"BackupDrive {um(b['gut_alter'])} in Ordnung ({b.get('staende', '?')} Stände)")
+        else:
+            teile.append("BackupDrive: noch kein Stand")
+        if b.get("uhr") != "an":
+            teile.append("Zeitschaltung BackupDrive AUS")
+        if b.get("angemeldet") is False:
+            teile.append("BackupDrive NICHT ANGEMELDET")
     if s.get("platte"):
         teile.append({"da": "Platte da", "steckt": "Platte NICHT EINGEHÄNGT", "fehlt": "Platte FEHLT"}[s["platte"]])
     return " · ".join(teile)

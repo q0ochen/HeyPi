@@ -17,7 +17,8 @@ const REPORT_KEY = "meldeschluessel-nur-fuer-den-test";
 // Auf den GitHub-Rechnern gibt es PHP; dort soll der Test lieber scheitern als still ausfallen.
 test.skip(() => !process.env.CI && spawnSync("php", ["-v"]).status !== 0, "PHP fehlt auf diesem Rechner");
 
-const services = ["heypi", "music-assistant", "heypi-squeezelite", "cups", "nginx", "radicale", "gmx2gmail"];
+// onedrive und dateifach sind zusammen ein Eintrag: das Dateifach.
+const services = ["heypi", "music-assistant", "heypi-squeezelite", "cups", "nginx", "radicale", "gmx2gmail", "onedrive", "dateifach"];
 const GOOD = {
   format: 1, laeuft: 66_000, sauber: true, last: 0.31, kerne: 4, temperatur: 51.6, temperatur_dauer: 51.1, drossel: 0,
   ram_gesamt: 7818, ram_frei: 6409, sd_gesamt: 29_000, sd_frei: 12_200, sd_schreibbar: true, fehler_sd: 0, fehler_platte: 0, fehler_speicher: 0,
@@ -27,16 +28,18 @@ const GOOD = {
   sicherungen: {
     abbild: { uhr: "an", aktiv: false, ergebnis: "ok", abbilder: 2, gut_alter: 3 * 86_400, lauf_alter: 3 * 86_400 - 1500, dauer: 1500, abstand: 7, uhr_in: 50_000 },
     kontakte: { uhr: "an", aktiv: false, ergebnis: "ok", kopie: "ok", alter: 30_000, karten: 870, uhr_in: 56_000 },
+    backupdrive: { uhr: "an", aktiv: false, ergebnis: "ok", lauf_alter: 29_400, gut_alter: 29_400, karten: 870, staende: 2, angemeldet: true, uhr_in: 57_000 },
     platte: "da",
   },
 };
 /** Alles auf einmal kaputt: die längsten Texte auf der Seite. */
 const BAD = {
   ...GOOD, sauber: false, laeuft: 4000, last: 5.2, temperatur: 84.2, temperatur_dauer: 82, drossel: 0x50005, ram_frei: 300, sd_frei: 900, platte_frei: 24_999, fehler_sd: 3, fehler_platte: 2,
-  netz: "ausweich", stoerungen: 12, stoerung_alter: 100_000, ausgefallen: 3, dienste: { ...GOOD.dienste, "music-assistant": "failed", radicale: "failed" },
+  netz: "ausweich", stoerungen: 12, stoerung_alter: 100_000, ausgefallen: 3, dienste: { ...GOOD.dienste, "music-assistant": "failed", radicale: "failed", dateifach: "failed" },
   sicherungen: {
     abbild: { uhr: "aus", aktiv: false, ergebnis: "fehler", grund: "abbild", abbilder: 1, gut_alter: 12 * 86_400, lauf_alter: 4000, dauer: 30, abstand: 7 },
     kontakte: { uhr: "aus", aktiv: false, ergebnis: "ok", kopie: "uebersprungen", alter: 30_000, karten: 870 },
+    backupdrive: { uhr: "aus", aktiv: false, ergebnis: "fehler", schritt: "hochladen", lauf_alter: 4000, gut_alter: 3 * 86_400, karten: 870, staende: 30, angemeldet: false },
     platte: "steckt",
   },
 };
@@ -156,8 +159,13 @@ test("zeigt die Werte, wenn man aus HeyPi kommt, sonst nur die Zeile", async ({ 
   await expect(statusPage.locator("h1")).toHaveText("Alles in Ordnung");
   await expect(insights(statusPage)).toContainText("Temperatur 52 °C Grenze 80 °C");
   await expect(insights(statusPage)).toContainText("Verbindung Kabel");
-  await expect(insights(statusPage)).toContainText("7 von 7 laufen");
-  await expect(insights(statusPage).locator(".karte", { hasText: "Sicherungen" })).toContainText(/Pi-Abbild \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr Dauer 25 Min\./);
+  await expect(insights(statusPage)).toContainText("8 von 8 laufen");
+  await expect(insights(statusPage).locator(".dienste li").last()).toHaveText("Dateifach läuft");
+  const backups = insights(statusPage).locator(".karte", { hasText: "Sicherungen" });
+  await expect(backups).toContainText(/Pi-Abbild \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr Dauer 25 Min\./);
+  // BackupDrive steht direkt unter den Kontakten (Florian, 23.12.2026).
+  await expect(backups.locator("li .name")).toHaveText(["Pi-Abbild", "Kontakte", "BackupDrive", "USB-Platte"]);
+  await expect(backups.locator("li").nth(2)).toHaveText(/^BackupDrive (gestern, )?\d\d:\d\d Uhr 870 Karten in OneDrive · 2 Stände$/);
   // Der Schlüssel verschwindet aus der Adresszeile; dieser Browser merkt ihn sich.
   expect(statusPage.url()).toBe(STATUS_PAGE);
   await statusPage.reload();

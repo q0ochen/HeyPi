@@ -45,14 +45,14 @@ function zugang(?array $stand, string $schluessel): string
 
 /**
  * Eine Angabe: Name, Wert und was blass dahinter steht. `auffaellig` heißt: über der Grenze. Ist die Zeile oben grün, ist es keine.
- * Mit `anteil` (0 bis 1) kommt ein Balken dazu, voll heißt: an der Grenze.
+ * Mit `anteil` (0 bis 1) kommt ein Balken dazu, voll heißt: an der Grenze. `naeheres`: wo man nachsieht, als eigene Zeile darunter.
  *
- * @return array{name: string, wert: string, dazu: string, auffaellig: bool, anteil: ?float}
+ * @return array{name: string, wert: string, dazu: string, auffaellig: bool, anteil: ?float, naeheres: string}
  */
-function angabe(string $name, string $wert, string $dazu = '', bool $auffaellig = false, ?float $anteil = null): array
+function angabe(string $name, string $wert, string $dazu = '', bool $auffaellig = false, ?float $anteil = null, string $naeheres = ''): array
 {
     return ['name' => $name, 'wert' => $wert, 'dazu' => $dazu, 'auffaellig' => $auffaellig,
-        'anteil' => $anteil === null ? null : max(0.0, min(1.0, $anteil))];
+        'anteil' => $anteil === null ? null : max(0.0, min(1.0, $anteil)), 'naeheres' => $naeheres];
 }
 
 /**
@@ -209,7 +209,7 @@ function sicherungen_angaben(array $s, int $gemeldet, int $jetzt, int $laeuft, c
             } else {
                 $was = 'begonnen ' . $wann((int) ($a['lauf_alter'] ?? 0)) . ', nicht fertig geworden';
             }
-            $angaben[] = angabe('Pi-Abbild', $lage === 'fehler' ? 'gescheitert' : 'abgebrochen', $dazu([$was, $letzte, 'Näheres: pi-abbild stand']), $markiert);
+            $angaben[] = angabe('Pi-Abbild', $lage === 'fehler' ? 'gescheitert' : 'abgebrochen', $dazu([$was, $letzte]), $markiert, null, 'Näheres: pi-abbild stand');
         } elseif ($lage === 'keins') {
             $angaben[] = angabe('Pi-Abbild', 'noch keins', $naechste, $markiert);
         } else {
@@ -232,7 +232,8 @@ function sicherungen_angaben(array $s, int $gemeldet, int $jetzt, int $laeuft, c
         } elseif ($lage === 'fehler') {
             $fehlschlag = $k['fehlgeschlagen_alter'] ?? null;
             $zuletzt = $fehlschlag !== null && (!isset($k['alter']) || $fehlschlag < $k['alter'] - FEHLSCHLAG_ABSTAND) ? $fehlschlag : ($k['alter'] ?? null);
-            $angaben[] = angabe('Kontakte', 'gescheitert', $dazu([$zuletzt === null ? '' : $wann((int) $zuletzt), $uhr, 'Näheres: kontakte-sicherung --status']), $markiert);
+            $angaben[] = angabe('Kontakte', 'gescheitert', $dazu([$zuletzt === null ? '' : $wann((int) $zuletzt), $uhr]), $markiert, null,
+                'Näheres: kontakte-sicherung --status');
         } elseif ($lage === 'keins') {
             $angaben[] = angabe('Kontakte', 'noch keine', $uhr, $markiert);
         } else {
@@ -240,6 +241,28 @@ function sicherungen_angaben(array $s, int $gemeldet, int $jetzt, int $laeuft, c
                 'fehler' => 'Kopie auf die Platte gescheitert', 'keine' => 'nur auf der SD-Karte'][$k['kopie']];
             $karten = isset($k['karten']) ? ($k['karten'] === 1 ? '1 Karte' : $k['karten'] . ' Karten') : '';
             $angaben[] = angabe('Kontakte', $wann((int) $k['alter']), $dazu([$karten, $kopie, $uhr]), $markiert);
+        }
+    }
+    if (isset($s['backupdrive'])) {
+        // Florian (23.12.2026): als eigener Eintrag unter den Kontakten, „BackupDrive“ zusammengeschrieben.
+        $b = $s['backupdrive'];
+        $lage = backupdrive_lage($b);
+        $markiert = $hinweis('backupdrive-fehler', 'backupdrive-keins', 'backupdrive-alt', 'backupdrive-uhr', 'backupdrive-anmeldung');
+        $hinten = [$b['uhr'] === 'an' ? '' : 'Zeitschaltung ist aus', ($b['angemeldet'] ?? true) ? '' : 'nicht mehr angemeldet'];
+        if ($lage === 'aktiv') {
+            $angaben[] = angabe('BackupDrive', 'läuft gerade', $dazu($hinten), $markiert);
+        } elseif ($lage === 'fehler') {
+            $wo = ['bauen' => 'beim Bauen der Datei', 'hochladen' => 'beim Hochladen'][$b['schritt'] ?? ''] ?? '';
+            $angaben[] = angabe('BackupDrive', 'gescheitert', $dazu(array_merge([
+                trim((isset($b['lauf_alter']) ? $wann((int) $b['lauf_alter']) : '') . ' ' . $wo),
+                isset($b['gut_alter']) ? 'letzte gute ' . $wann((int) $b['gut_alter']) : '',
+            ], $hinten)), $markiert, null, 'Näheres: bash ~/Claude/30-backupdrive.sh stand');
+        } elseif ($lage === 'keins') {
+            $angaben[] = angabe('BackupDrive', 'noch kein Stand', $dazu($hinten), $markiert);
+        } else {
+            $was = isset($b['karten']) ? ($b['karten'] === 1 ? '1 Karte' : $b['karten'] . ' Karten') . ' in OneDrive' : 'Kontakte in OneDrive';
+            $staende = isset($b['staende']) ? ($b['staende'] === 1 ? '1 Stand' : $b['staende'] . ' Stände') : '';
+            $angaben[] = angabe('BackupDrive', $wann((int) $b['gut_alter']), $dazu(array_merge([$was, $staende], $hinten)), $markiert);
         }
     }
     if (isset($s['platte'])) {
@@ -251,6 +274,7 @@ function sicherungen_angaben(array $s, int $gemeldet, int $jetzt, int $laeuft, c
 
 /**
  * Die überwachten Dienste in fester Reihenfolge. `zustand`: „gut“, „fehlt“ oder „startet“ (gleich nach dem Hochfahren, noch kein Alarm).
+ * Bei einem Eintrag aus mehreren Diensten sagt `text`, welcher davon nicht läuft.
  *
  * @param array<string, mixed> $stand
  * @return list<array{name: string, zustand: string, text: string}>
@@ -260,16 +284,13 @@ function dienste_liste(array $stand): array
     $w = $stand['werte'];
     $angelaufen = ($w['laeuft'] ?? PHP_INT_MAX) >= ANLAUF;
     $liste = [];
-    foreach ($w['dienste'] ?? [] as $dienst => $zustand) {
-        if (!isset(DIENSTE[$dienst])) {
-            continue;
-        }
+    foreach (eintraege($w['dienste'] ?? []) as $eintrag => ['zustand' => $zustand, 'stehen' => $stehen]) {
         if (in_array($zustand, ['active', 'reloading'], true)) {
-            $liste[] = ['name' => DIENSTE[$dienst], 'zustand' => 'gut', 'text' => 'läuft'];
+            $liste[] = ['name' => DIENSTE[$eintrag], 'zustand' => 'gut', 'text' => 'läuft'];
         } elseif ($zustand !== 'failed' && !$angelaufen) {
-            $liste[] = ['name' => DIENSTE[$dienst], 'zustand' => 'startet', 'text' => 'startet'];
+            $liste[] = ['name' => DIENSTE[$eintrag], 'zustand' => 'startet', 'text' => 'startet'];
         } else {
-            $liste[] = ['name' => DIENSTE[$dienst], 'zustand' => 'fehlt', 'text' => 'läuft nicht'];
+            $liste[] = ['name' => DIENSTE[$eintrag], 'zustand' => 'fehlt', 'text' => steht($eintrag, $stehen)];
         }
     }
     return $liste;
@@ -571,8 +592,13 @@ function angaben_html(string $titel, array $angaben): string
     }
     $html = '<section class="karte"><h2>' . x($titel) . "</h2>\n<ul class=\"angaben\">\n";
     foreach ($angaben as $a) {
+        // Was blass dahinter steht, bricht zwischen den Angaben um und nicht mittendrin („870 Karten in OneDrive ·“ / „2 Stände“).
+        $dazu = '<span>' . implode(' ·</span> <span>', array_map('x', explode(' · ', $a['dazu']))) . '</span>';
+        // Wo man nachsieht, steht über die ganze Breite und bricht nur zwischen Wörtern um: Befehle bleiben ganz.
+        $naeheres = '<span>' . implode('</span> <span>', array_map('x', explode(' ', $a['naeheres']))) . '</span>';
         $html .= '<li' . ($a['auffaellig'] ? ' class="auffaellig"' : '') . '><span class="name">' . ($a['auffaellig'] ? zeichen('fehlt') : '') . x($a['name'])
-            . '</span> <span class="wert">' . x($a['wert']) . ($a['dazu'] === '' ? '' : ' <small>' . x($a['dazu']) . '</small>') . '</span>'
+            . '</span> <span class="wert">' . x($a['wert']) . ($a['dazu'] === '' ? '' : ' <small>' . $dazu . '</small>') . '</span>'
+            . ($a['naeheres'] === '' ? '' : '<small class="naeheres">' . $naeheres . '</small>')
             . ($a['anteil'] === null ? '' : '<span class="balken"><span style="width:' . number_format($a['anteil'] * 100, 1, '.', '') . '%"></span></span>') . "</li>\n";
     }
     return $html . "</ul></section>\n";
@@ -704,10 +730,12 @@ function tag_html(array $stand, int $jetzt): string
     }
     $html .= "</p>\n";
 
-    // Alles, was zu sehen ist, braucht einen Namen; ein ruhiger Tag mit nichts als der Linie für das Kabel nicht.
-    if (array_diff_key($dauern, WEGE_NORMAL) !== [] || $t['punkte'] !== [] || $t['laeufe'] !== []) {
+    // Alles, was zu sehen ist, braucht einen Namen; ein ruhiger Tag mit nichts als der Linie für das Kabel nicht. Was im Band nicht zu
+    // sehen ist, auch nicht: ein „unbekannt“ unter 10 Minuten, wie in der Zeile darüber (Florian, 22.12.2026).
+    $sichtbar = $wege + array_intersect_key($dauern, NEUSTARTS);
+    if (array_diff_key($sichtbar, WEGE_NORMAL) !== [] || $t['punkte'] !== [] || $t['laeufe'] !== []) {
         $html .= '<p class="legende" aria-hidden="true">';
-        foreach (array_intersect_key(WEGE, $dauern) as $weg => $name) {
+        foreach (array_intersect_key(WEGE, $sichtbar) as $weg => $name) {
             $html .= '<span><i class="' . $weg . '"></i>' . x($name) . '</span>';
         }
         $html .= $t['punkte'] === [] ? '' : '<span><i class="stoerung"></i>Störung</span>';

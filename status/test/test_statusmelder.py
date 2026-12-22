@@ -71,6 +71,9 @@ class Grundlage(unittest.TestCase):
                           ("EINHAENGUNGEN", "proc/self/mountinfo"), ("NACH_KENNUNG", "dev/disk/by-uuid"), ("PROZESSE", "proc")):
             setattr(m, name, os.path.join(self.w, rel))
         os.makedirs(m.NACH_KENNUNG)
+        # BackupDrive: Ordner der Stände und Anmeldung im Probeordner (angelegt nur in den Tests, die sie brauchen)
+        m.BACKUPDRIVE_STAENDE = os.path.join(self.w, "home/.local/share/backupdrive/Backup/Kontakte")
+        m.BACKUPDRIVE_ANMELDUNG = os.path.join(self.w, "home/.config/backupdrive/refresh_token")
         datei(m.EINHAENGUNGEN, "29 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw\n")
         datei(m.BOOT_ID, "6f1c2e0a-93d4-4b55-8c1e-2a7d5e9f0b31\n")
         datei(m.UPTIME, "3700.12 14000.00\n")
@@ -163,11 +166,22 @@ class Werte(Grundlage):
 
     def test_ausgefallene_ohne_die_ueberwachten(self):
         datei(os.path.join(self.w, "ausgefallen-system"), "cups.service loaded failed failed CUPS\nfwupd.service loaded failed failed x\n")
-        datei(os.path.join(self.w, "ausgefallen-user"), "onedrive.service loaded failed failed y\n")
-        self.assertEqual(self.m.ausgefallene(), ["fwupd.service", "onedrive.service"])
+        # onedrive und dateifach sind das Dateifach, backupdrive steht bei den Sicherungen: Sie zählen nicht als weitere.
+        datei(os.path.join(self.w, "ausgefallen-user"), "onedrive.service loaded failed failed y\ndateifach.service loaded failed failed z\n"
+              "backupdrive.service loaded failed failed b\npipewire.service loaded failed failed p\n")
+        self.assertEqual(self.m.ausgefallene(), ["fwupd.service", "pipewire.service"])
         w = self.m.Sammler().werte(True)
         self.assertEqual(w["ausgefallen"], 2)
         self.assertNotIn("fwupd", json.dumps(w))                    # Namen bleiben auf dem Pi
+
+    def test_das_dateifach_sind_zwei_benutzerdienste(self):
+        datei(os.path.join(self.w, "zustand-dateifach"), "failed\n")
+        d = self.m.dienste(warten=0)
+        self.assertEqual((d["onedrive"], d["dateifach"]), ("active", "failed"))
+        aufrufe = os.path.join(self.w, "aufrufe")
+        self.befehl("systemctl", f'echo "$*" >> {aufrufe}; [ "$1" = --user ] && shift; shift; for d in "$@"; do echo active; done')
+        self.m.dienste(warten=0)
+        self.assertIn("--user is-active heypi-squeezelite onedrive dateifach", self.m.lesen(aufrufe))
 
     def test_kernelmeldungen(self):
         self.befehl("journalctl", r'''cat <<'X'
@@ -512,6 +526,200 @@ class Sicherungen(Grundlage):
         self.assertTrue(next(z for z in aus if "Auslastung" in z).endswith(", USB-Platte 266,8 GB frei"))
 
 
+class BackupDrive(Grundlage):
+    """BackupDrive: systemd, die Namen der Stände, ob es die Anmeldung gibt, die Kartenzahl aus dem Journal. Die Stände und die
+    Anmeldung selbst öffnet der Melder nie."""
+    BAU = ("kontakte-{tag}.vcf: 870 Karten, 3.2 MB aus kontakte-2026-12-07_032939.tar.gz (kontakte-sicherung vom 22.12.2026 12:25); "
+           "{n} Staende am Pi")
+
+    def setUp(self):
+        super().setUp()
+        self.jetzt = int(time.time())
+        self.staende = self.m.BACKUPDRIVE_STAENDE
+        os.makedirs(self.staende)
+        datei(self.m.BACKUPDRIVE_ANMELDUNG, "M.C5_BAY.0.U.-geheim", 0o600)
+        for tag, vor in (("2026-12-21", 2 * 86400), ("2026-12-22", 86400), ("2026-12-23", 3600)):
+            pfad = os.path.join(self.staende, f"kontakte-{tag}.vcf")
+            datei(pfad, "BEGIN:VCARD\r\nFN:Erika Mustermann\r\nEND:VCARD\r\n", 0o600)
+            os.utime(pfad, (self.jetzt - vor, self.jetzt - vor))
+        datei(os.path.join(self.staende, "notiz.txt"), "zählt nicht\n")                          # kein Stand
+        datei(os.path.join(self.staende, "kontakte-2026-12-23.vcf.neu"), "halb\n")              # auch keiner
+        # Was der Melder nie öffnen darf: die Stände (Kontakte) und die Anmeldung.
+        echt = open
+
+        def bewacht(pfad, *a, **k):
+            if str(pfad).startswith((self.staende, self.m.BACKUPDRIVE_ANMELDUNG)):
+                raise AssertionError(f"geöffnet: {pfad}")
+            return echt(pfad, *a, **k)
+        self.m.open = bewacht
+        # Das Journal des Dienstes: was das Bauprogramm und das Hochladen schreiben, dazu systemd selbst.
+        self.journal = os.path.join(self.w, "journal-aufrufe")
+        self.befehl("journalctl", f'''[[ " $* " == *" backupdrive.service "* ]] || exit 0         # die Kernelmeldungen: keine
+echo "$*" >> {self.journal}
+cat <<'X'
+{self.BAU.format(tag="2026-12-23", n=3)}
+Uploading new file: ./Backup/Kontakte/kontakte-2026-12-23.vcf ... done
+Sync with Microsoft OneDrive is complete
+Finished backupdrive.service - Backup Drive: Sicherungen nach OneDrive /Backup hochladen.
+X''')
+
+    def lauf(self, ende=None, beginn=None, ergebnis="success", zustand=None, haupt=None, uhr=("active", "enabled")):
+        """Was systemd über den letzten Lauf weiß, in Sekunden vor jetzt: Beginn, Ende und wann das Hochladen begann (ExecStart)."""
+        vor = lambda s: "" if s is None else f"@{self.jetzt - s}"                    # noqa: E731
+        self.einheit("backupdrive.timer", ActiveState=uhr[0], UnitFileState=uhr[1], NextElapseUSecRealtime=f"@{self.jetzt + 7200}")
+        self.einheit("backupdrive.service", ActiveState=zustand or ("inactive" if ergebnis == "success" else "failed"), UnitFileState="static",
+                     Result=ergebnis, InactiveExitTimestamp=vor(beginn), InactiveEnterTimestamp=vor(ende), ExecMainStartTimestamp=vor(haupt))
+
+    def b(self):
+        w = self.m.Sammler().werte(True)
+        self.assertNotIn("kontakte-2026", json.dumps(w))                               # keine Namen, keine Kontakte
+        self.assertNotIn("Mustermann", json.dumps(w))
+        return (w.get("sicherungen") or {}).get("backupdrive")
+
+    def test_nicht_eingerichtet(self):
+        os.rename(self.staende, self.staende + "-weg")
+        self.assertIsNone(self.m.Sammler().werte(True).get("sicherungen"))
+
+    def test_ein_guter_lauf(self):
+        self.lauf(ende=3600, beginn=3613, haupt=3604)
+        b = self.b()
+        self.assertEqual({k: b[k] for k in ("uhr", "aktiv", "ergebnis", "karten", "staende", "angemeldet")},
+                         {"uhr": "an", "aktiv": False, "ergebnis": "ok", "karten": 870, "staende": 3, "angemeldet": True})
+        for name, soll in (("lauf_alter", 3600), ("gut_alter", 3600), ("uhr_in", 7200)):
+            self.assertAlmostEqual(b[name], soll, delta=3, msg=name)
+        self.assertNotIn("schritt", b)
+        # Im Journal nur die Zeit dieses Laufs, die Zahl daraus; gemerkt auch über einen Neustart des Pi hinweg.
+        self.assertEqual(self.m.lesen(self.journal).split(),
+                         ["--user", "-u", "backupdrive.service", f"--since=@{self.jetzt - 3618}", f"--until=@{self.jetzt - 3595}", "-o", "cat", "-q", "--no-pager"])
+        self.assertEqual(self.m.json_lesen(os.path.join(self.m.GEDAECHTNIS, "backupdrive.json")),
+                         {"ende": self.jetzt - 3600, "ergebnis": "ok", "schritt": None, "gut": self.jetzt - 3600, "karten": 870})
+
+    def test_das_journal_einmal_je_lauf(self):
+        self.lauf(ende=3600, beginn=3613, haupt=3604)
+        geschrieben, echt = [], self.m.vermerken
+        self.m.vermerken = lambda pfad, daten: (geschrieben.append(pfad), echt(pfad, daten))
+        for _ in range(3):
+            self.assertEqual(self.b()["karten"], 870)
+        self.assertEqual((len(self.m.lesen(self.journal).splitlines()), len(geschrieben)), (1, 1))     # auch die SD-Karte bleibt in Ruhe
+        self.lauf(ende=60, beginn=75, haupt=70)                                                      # der nächste Lauf
+        self.assertAlmostEqual(self.b()["gut_alter"], 60, delta=3)
+        self.assertEqual((len(self.m.lesen(self.journal).splitlines()), len(geschrieben)), (2, 2))
+
+    def test_gescheitert_beim_bauen(self):
+        self.lauf(ende=86400, beginn=86413, haupt=86404)
+        self.b()
+        # Scheitert schon das Bauen, startet das Hochladen nicht: Dessen Zeiten sind die vom Lauf davor.
+        self.lauf(ende=60, beginn=75, ergebnis="exit-code", haupt=86404)
+        b = self.b()
+        self.assertEqual((b["ergebnis"], b["schritt"], b["karten"]), ("fehler", "bauen", 870))
+        self.assertAlmostEqual(b["lauf_alter"], 60, delta=3)
+        self.assertAlmostEqual(b["gut_alter"], 86400, delta=3)                                    # der letzte gute bleibt
+        self.assertEqual(len(self.m.lesen(self.journal).splitlines()), 1)                         # ohne neuen Stand nichts zu zählen
+
+    def test_gescheitert_beim_hochladen(self):
+        self.lauf(ende=60, beginn=75, ergebnis="exit-code", haupt=70)
+        b = self.b()
+        self.assertEqual((b["ergebnis"], b["schritt"]), ("fehler", "hochladen"))
+        self.assertAlmostEqual(b["gut_alter"], 3600, delta=3)                                     # weiß er nichts Besseres: der neueste Stand
+        self.assertNotIn("karten", b)
+        self.lauf(ende=60, beginn=75, ergebnis="timeout", haupt=70)                               # anderes Ergebnis, derselbe Lauf
+        self.assertEqual(self.b()["ergebnis"], "fehler")
+        for ergebnis, ende in (("timeout", 40), ("signal", 30), ("start-limit-hit", 20)):            # jedes andere Ergebnis ist ein Fehlschlag
+            self.lauf(ende=ende, beginn=ende + 5, ergebnis=ergebnis, haupt=ende + 3)
+            b = self.b()
+            self.assertEqual(b["ergebnis"], "fehler", ergebnis)
+            self.assertAlmostEqual(b["lauf_alter"], ende, delta=3)
+
+    def test_nach_einem_neustart_des_pi(self):
+        self.lauf(ende=86400, beginn=86413, haupt=86404)
+        self.b()
+        self.lauf(ende=600, beginn=615, ergebnis="exit-code", haupt=610)
+        self.b()
+        # Neustart: systemd weiß nichts mehr vom Lauf (Result ist dann „success“), der Melder schon.
+        self.lauf(zustand="inactive")
+        b = self.b()
+        self.assertEqual((b["ergebnis"], b["schritt"], b["karten"]), ("fehler", "hochladen", 870))
+        self.assertAlmostEqual(b["lauf_alter"], 600, delta=3)
+        self.assertAlmostEqual(b["gut_alter"], 86400, delta=3)
+        self.lauf(ende=30, beginn=45, haupt=40)                                                     # der Zeitplan holt ihn nach
+        b = self.b()
+        self.assertEqual(b["ergebnis"], "ok")
+        self.assertNotIn("schritt", b)
+
+    def test_ohne_gedaechtnis_gilt_der_neueste_stand(self):
+        self.lauf(zustand="inactive")
+        b = self.b()
+        self.assertEqual((b["ergebnis"], b["staende"]), ("keins", 3))
+        self.assertAlmostEqual(b["gut_alter"], 3600, delta=3)
+        for name in ("lauf_alter", "karten", "schritt"):
+            self.assertNotIn(name, b)
+        self.assertFalse(os.path.exists(self.journal))                                              # das Journal braucht er dafür nicht
+        for n in os.listdir(self.staende):
+            os.unlink(os.path.join(self.staende, n))
+        b = self.b()
+        self.assertEqual(b["staende"], 0)
+        self.assertNotIn("gut_alter", b)
+
+    def test_laeuft_gerade(self):
+        self.lauf(ende=86400, beginn=86413, haupt=86404)
+        self.b()
+        self.lauf(ende=86400, beginn=20, zustand="activating", haupt=86404)
+        b = self.b()
+        self.assertTrue(b["aktiv"])
+        self.assertEqual(b["ergebnis"], "ok")
+        self.assertAlmostEqual(b["gut_alter"], 86400, delta=3)
+
+    def test_anmeldung_und_zeitschaltung(self):
+        self.lauf(ende=3600, beginn=3613, haupt=3604, uhr=("inactive", "disabled"))
+        b = self.b()
+        self.assertEqual((b["uhr"], b["angemeldet"]), ("aus", True))
+        self.assertNotIn("uhr_in", b)
+        datei(self.m.BACKUPDRIVE_ANMELDUNG, "", 0o600)                                               # leer: abgemeldet
+        self.assertIs(self.b()["angemeldet"], False)
+        os.unlink(self.m.BACKUPDRIVE_ANMELDUNG)
+        self.assertIs(self.b()["angemeldet"], False)
+        os.unlink(os.path.join(self.w, "show-backupdrive.timer"))                                      # Zeitplan entfernt: aus
+        self.assertEqual(self.b()["uhr"], "aus")
+
+    def test_kein_journal_mehr(self):
+        self.befehl("journalctl", "echo 'Uploading new file: ./Backup/Kontakte/kontakte-2026-12-23.vcf ... done'")
+        self.lauf(ende=3600, beginn=3613, haupt=3604)
+        b = self.b()
+        self.assertEqual(b["ergebnis"], "ok")
+        self.assertNotIn("karten", b)
+
+    def test_unsinn_im_gedaechtnis(self):
+        datei(os.path.join(self.m.GEDAECHTNIS, "backupdrive.json"), json.dumps({"ende": "gestern", "ergebnis": "vielleicht", "schritt": "/home/x",
+                                                                                "gut": True, "karten": -3}))
+        self.lauf(zustand="inactive")
+        b = self.b()
+        self.assertEqual(b["ergebnis"], "keins")
+        self.assertNotIn("karten", b)
+        datei(os.path.join(self.m.GEDAECHTNIS, "backupdrive.json"), "{halb")
+        self.assertEqual(self.b()["ergebnis"], "keins")
+
+    def test_gesperrte_sd_karte(self):
+        datei(os.path.join(self.w, "merk"), "kein Ordner")                                       # Merken scheitert, melden nicht
+        self.lauf(ende=3600, beginn=3613, haupt=3604)
+        self.assertEqual(self.b()["ergebnis"], "ok")
+
+    def test_stand_nennt_backupdrive(self):
+        um = time.strftime("%d.%m. %H:%M", time.localtime(self.jetzt - 3600))
+        merk = os.path.join(self.m.GEDAECHTNIS, "backupdrive.json")
+        for lauf, soll in (({"ende": 3600, "beginn": 3613, "haupt": 3604}, f"BackupDrive {um} in Ordnung (3 Stände)"),
+                           ({"ende": 60, "beginn": 75, "ergebnis": "exit-code", "haupt": 70},
+                            "BackupDrive GESCHEITERT (beim Hochladen, Näheres: bash ~/Claude/30-backupdrive.sh stand)"),
+                           ({"ende": 60, "beginn": 20, "zustand": "activating"}, "BackupDrive läuft"),
+                           ({"ende": 3600, "beginn": 3613, "haupt": 3604, "uhr": ("inactive", "disabled")},
+                            f"BackupDrive {um} in Ordnung (3 Stände) · Zeitschaltung BackupDrive AUS")):
+            if os.path.exists(merk):
+                os.unlink(merk)                                                                    # jeder Fall für sich
+            self.lauf(**lauf)
+            self.assertEqual(self.m.sicherungen_text({"backupdrive": self.b()}, time.time()), soll, lauf)
+        os.unlink(self.m.BACKUPDRIVE_ANMELDUNG)
+        self.assertTrue(self.m.sicherungen_text({"backupdrive": self.b()}, time.time()).endswith("BackupDrive NICHT ANGEMELDET"))
+
+
 class Stoerungen(Grundlage):
     def zaehle(self, *ereignisse, start=900_000):
         """Anzahl der Störungen in 6 Stunden. Vor wie vielen Minuten die letzte war, steht danach in self.letzte; die der letzten
@@ -718,7 +926,7 @@ m.dienst()
         self.assertEqual(self.m.stand(), 0)
         text = "\n".join(aus)
         self.assertIn("gruen – Alles in Ordnung", text)
-        self.assertIn("7 von 7 laufen", text)
+        self.assertIn("9 von 9 laufen", text)                        # Dienste am Pi; das Dateifach sind zwei davon
         self.assertIn("noch zu: HeyPi ab 0.2.13 muss laufen", text)
         self.assertEqual(stat.S_IMODE(os.stat(self.m.LAUFZEIT).st_mode), 0o700)
 
