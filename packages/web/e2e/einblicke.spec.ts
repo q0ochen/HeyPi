@@ -278,7 +278,11 @@ test("zeigt die letzten 24 Stunden, abzulesen mit Maus und Pfeiltasten", async (
   await refresh();
   for (let step = 0; step < 200; step++) await page.keyboard.press("ArrowLeft");
   expect(await dayValues(page)).toEqual(["höchstens 60,4 °C", "Kabel"]);
-  await expect(day(page).locator("h2")).toHaveText(/^Gestern, \d\d:\d0–\d\d:\d0 Uhr$/, { useInnerText: true });
+  // Das erste Fach beginnt 143 Fächer vor dem laufenden – gestern, in den letzten 10 Minuten vor Mitternacht aber heute um 0 Uhr.
+  const first = (Math.floor(now / 600) - 143) * 600;
+  const date = (seconds: number) => new Date(seconds * 1000).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" });
+  const span = `${clockTime(first + 600, 10)}–${clockTime(first + 600, 0)} Uhr`;
+  await expect(day(page).locator("h2")).toHaveText(`${date(first) === date(now) ? "Heute" : "Gestern"}, ${span}`, { useInnerText: true });
   await expect(day(page).locator(".angaben")).toHaveAttribute("data-fach", "0");
 });
 
