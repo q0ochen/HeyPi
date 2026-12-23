@@ -326,6 +326,8 @@ test("zeigt einen Neustart als Neustart, nicht als unbekannt", async ({ page, co
   const now = await remember([[3000, "kabel"], [179, "unbekannt"], [178, "kabel"]], () => 50.2, [], [[180, 40, true, 182]]);
   await context.clock.install();
   await page.goto(link);
+  // Die Einblicke holt die Seite erst nach dem Laden; vorher gibt es den Verlauf noch nicht.
+  await expect(day(page)).toBeVisible();
   expect(await dayValues(page)).toEqual(["50 °C", "immer über Kabel 1 Neustart · 1 Störung"]);
   await expect(day(page).locator(".legende")).toHaveText("KabelNeustartStörung");
   const mark = (await day(page).locator(".band .neustart").boundingBox())!;
