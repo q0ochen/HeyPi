@@ -18,7 +18,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && realpath((string) $_SERVER['SCRIPT_FIL
     exit;
 }
 
-const FASSUNG = '1.6';
+const FASSUNG = '1.7';
 const PI_NAME = '1337-Pi';
 /** So alt darf die letzte Meldung sein (Sekunden). Der Pi meldet sich alle 120 s; ein Neustart oder der Wechsel ins WLAN passt hinein. */
 const GRENZE = 360;
@@ -43,6 +43,7 @@ const KONTAKTE_ALT = 176400;     // die Kontakte werden täglich gesichert; ein 
 const BACKUPDRIVE_ALT = 176400;  // BackupDrive lädt sie täglich nach OneDrive: dasselbe
 const WEBSITES_ABSTAND = 7;      // Tage: so oft kommt ein neues Archiv der Websites (backupdrive-websites, Fassung 1.0)
 const WEBSITES_ALT = 10;         // Tage: ab so alt ist das neueste vollständige Archiv zu alt; ein einzelner gescheiterter Versuch davor nicht
+const KALENDER_ALT = 40;         // Tage: ab so alt ist der neueste vollständige Stand der Kalender zu alt (backupdrive-kalender, Fassung 1.0)
 const LAUF_STILL = 600;          // so lange darf eine Sicherung in ihrem Zustand „laufen“, ohne dass sie zu sehen ist (sie startet gerade)
 const FEHLSCHLAG_ABSTAND = 300;  // ein Fehlschlag in systemd bis so lange nach dem letzten Eintrag des Programms gehört zu diesem
 const JAHR = 31536000;
@@ -247,8 +248,8 @@ function werte_saeubern(array $roh): array
 
 /**
  * Die Sicherungen in fester Form: das Pi-Abbild (`abbild`), die Kontakte (`kontakte`), BackupDrive (`backupdrive`, die Kontakte in
- * OneDrive), die Websites (`websites`, einmal pro Woche als Archiv in BackupDrive) und die USB-Platte, auf die die ersten beiden
- * schreiben.
+ * OneDrive), die Websites (`websites`, einmal pro Woche als Archiv in BackupDrive), die Google-Kalender (`kalender`, einmal im Monat in
+ * BackupDrive) und die USB-Platte, auf die die ersten beiden schreiben.
  * Zeiten kommen als Alter in Sekunden, wie alles vom Pi: Seine Uhr und die des Webspace müssen nicht übereinstimmen.
  *
  * @param mixed $roh
@@ -334,6 +335,24 @@ function sicherungen_saeubern($roh): array
             'ergebnis' => $versuch === null ? null : $ergebnis,
             'versuch_alter' => $ergebnis === null ? null : $versuch,
             'luecken' => $ergebnis === 'unvollstaendig' && $versuch !== null ? $zahl($x['luecken'] ?? null, 100000) : null,
+        ]);
+    }
+    // Seit Fassung 1.7: die Google-Kalender. Vom Pi kommen nur Zahlen, Zeiten und das Ergebnis des letzten Versuchs, keine Namen.
+    if (is_array($roh['kalender'] ?? null)) {
+        $x = $roh['kalender'];
+        $tage = $zahl($x['tage'] ?? null, 36500);
+        $ergebnis = $wahl($x['ergebnis'] ?? null, ['vollstaendig', 'unvollstaendig', 'gescheitert']);
+        $versuch = $zahl($x['versuch_alter'] ?? null);
+        $s['kalender'] = $vorhanden([
+            'uhr' => $wahl($x['uhr'] ?? null, ['an', 'aus']),
+            'staende' => $zahl($x['staende'] ?? null, 1000) ?? 0,
+            'tage' => $tage,
+            'alter' => $tage === null ? null : $zahl($x['alter'] ?? null),
+            'kalender' => $tage === null ? null : $zahl($x['kalender'] ?? null, 1000),
+            'eintraege' => $tage === null ? null : $zahl($x['eintraege'] ?? null, 100000000),
+            'ergebnis' => $versuch === null ? null : $ergebnis,
+            'versuch_alter' => $ergebnis === null ? null : $versuch,
+            'luecken' => $ergebnis === 'unvollstaendig' && $versuch !== null ? $zahl($x['luecken'] ?? null, 1000) : null,
         ]);
     }
     $platte = $wahl($roh['platte'] ?? null, ['da', 'steckt', 'fehlt']);
@@ -425,6 +444,20 @@ function websites_lage(array $x): string
         return 'keins';
     }
     return $x['tage'] >= WEBSITES_ALT ? 'alt' : 'gut';
+}
+
+/**
+ * Wie es um die Google-Kalender steht: „keins“ (kein vollständiger Stand), „alt“ (der neueste ist 40 Tage alt oder älter) oder „gut“.
+ * Ein gescheiterter oder unvollständiger Versuch ändert daran nichts, am nächsten Tag kommt der nächste (Florian, 24.12.2026).
+ *
+ * @param array<string, mixed> $x
+ */
+function kalender_lage(array $x): string
+{
+    if (!isset($x['tage'])) {
+        return 'keins';
+    }
+    return $x['tage'] >= KALENDER_ALT ? 'alt' : 'gut';
 }
 
 /**
@@ -573,6 +606,15 @@ function deuten(array $w, int $jetzt): array
             $neu('websites-keins', 'Websites: noch kein vollständiges Archiv');
         } elseif ($lage === 'alt') {
             $neu('websites-alt', 'Websites seit ' . $x['tage'] . ' Tagen ohne neues Archiv');
+        }
+    }
+    if (isset($s['kalender'])) {
+        $x = $s['kalender'];
+        $lage = kalender_lage($x);
+        if ($lage === 'keins') {
+            $neu('kalender-keins', 'Kalender: noch kein vollständiger Stand');
+        } elseif ($lage === 'alt') {
+            $neu('kalender-alt', 'Kalender seit ' . $x['tage'] . ' Tagen ohne neuen Stand');
         }
     }
     return $hinweise;

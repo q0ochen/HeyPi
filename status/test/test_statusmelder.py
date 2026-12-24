@@ -78,6 +78,9 @@ class Grundlage(unittest.TestCase):
         # Die Websites (ab 1.6): Archive und der Vermerk von backupdrive-websites, auch im Probeordner
         m.WEBSITES_ORDNER = os.path.join(self.w, "home/.local/share/backupdrive/Backup/Websites")
         m.WEBSITES_ZUSTAND = os.path.join(self.w, "home/.local/state/backupdrive/websites.json")
+        # Die Google-Kalender (ab 1.7): die Stände in BackupDrive und der Vermerk von kalender-sicherung
+        m.KALENDER_ORDNER = os.path.join(self.w, "home/.local/share/backupdrive/Backup/Kalender")
+        m.KALENDER_ZUSTAND = os.path.join(self.w, "var/backups/kalender/stand.json")
         datei(m.EINHAENGUNGEN, "29 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw\n")
         datei(m.BOOT_ID, "6f1c2e0a-93d4-4b55-8c1e-2a7d5e9f0b31\n")
         datei(m.UPTIME, "3700.12 14000.00\n")
@@ -711,18 +714,20 @@ X''')
         self.assertEqual(self.b()["ergebnis"], "ok")
 
     def test_stand_nennt_backupdrive(self):
-        um = time.strftime("%d.%m. %H:%M", time.localtime(self.jetzt - 3600))
         merk = os.path.join(self.m.GEDAECHTNIS, "backupdrive.json")
-        for lauf, soll in (({"ende": 3600, "beginn": 3613, "haupt": 3604}, f"BackupDrive {um} in Ordnung (3 Stände)"),
+        for lauf, soll in (({"ende": 3600, "beginn": 3613, "haupt": 3604}, "BackupDrive {um} in Ordnung (3 Stände)"),
                            ({"ende": 60, "beginn": 75, "ergebnis": "exit-code", "haupt": 70},
                             "BackupDrive GESCHEITERT (beim Hochladen, Näheres: bash ~/Claude/30-backupdrive.sh stand)"),
                            ({"ende": 60, "beginn": 20, "zustand": "activating"}, "BackupDrive läuft"),
                            ({"ende": 3600, "beginn": 3613, "haupt": 3604, "uhr": ("inactive", "disabled")},
-                            f"BackupDrive {um} in Ordnung (3 Stände) · Zeitschaltung BackupDrive AUS")):
+                            "BackupDrive {um} in Ordnung (3 Stände) · Zeitschaltung BackupDrive AUS")):
             if os.path.exists(merk):
                 os.unlink(merk)                                                                    # jeder Fall für sich
             self.lauf(**lauf)
-            self.assertEqual(self.m.sicherungen_text({"backupdrive": self.b()}, time.time()), soll, lauf)
+            b, zeit = self.b(), time.time()
+            # Die Minute aus dem, was der Melder meldet: Lag „vor einer Stunde“ am Ende einer Minute, wäre sie sonst Glückssache.
+            um = time.strftime("%d.%m. %H:%M", time.localtime(zeit - b.get("gut_alter", 0)))
+            self.assertEqual(self.m.sicherungen_text({"backupdrive": b}, zeit), soll.format(um=um), lauf)
         os.unlink(self.m.BACKUPDRIVE_ANMELDUNG)
         self.assertTrue(self.m.sicherungen_text({"backupdrive": self.b()}, time.time()).endswith("BackupDrive NICHT ANGEMELDET"))
 
@@ -751,6 +756,10 @@ class Websites(BackupDrive):
     def name(self, tage, unvollstaendig=False):
         return f"websites-{self.heute - datetime.timedelta(tage)}{'-unvollstaendig' if unvollstaendig else ''}.zip"
 
+    def vor(self, sekunden):
+        """So alt meldet der Melder einen Zeitpunkt vor `sekunden` Sekunden: ab der Mitte seiner Minute (ab 1.7)."""
+        return max(0, self.jetzt - ((self.jetzt - sekunden) // 60 * 60 + 30))
+
     def archiv(self, tage, groesse=1000, unvollstaendig=False, vor=None):
         """Ein Archiv vom Tag vor `tage` Tagen, so groß wie `groesse` (ohne Inhalt), geschrieben vor `vor` Sekunden."""
         pfad = os.path.join(self.ordner, self.name(tage, unvollstaendig))
@@ -776,8 +785,8 @@ class Websites(BackupDrive):
         w = self.ws()
         self.assertEqual({k: w[k] for k in ("staende", "tage", "bytes", "datenbanken", "dateien", "ergebnis")},
                          {"staende": 1, "tage": 0, "bytes": 31397384, "datenbanken": 3, "dateien": 2913, "ergebnis": "vollstaendig"})
-        self.assertAlmostEqual(w["alter"], 600, delta=3)
-        self.assertAlmostEqual(w["versuch_alter"], 0, delta=3)
+        self.assertAlmostEqual(w["alter"], self.vor(600), delta=3)
+        self.assertAlmostEqual(w["versuch_alter"], self.vor(0), delta=3)
         self.assertNotIn("luecken", w)
 
     def test_nur_vollstaendige_zaehlen(self):
@@ -804,7 +813,7 @@ class Websites(BackupDrive):
         self.vermerk(60, ergebnis="gescheitert", meldung="ssh: connect to host ssh.example.org port 22: DB000000001")
         w = self.ws()
         self.assertEqual((w["staende"], w["tage"], w["ergebnis"]), (1, 0, "gescheitert"))
-        self.assertAlmostEqual(w["versuch_alter"], 60, delta=3)
+        self.assertAlmostEqual(w["versuch_alter"], self.vor(60), delta=3)
         for name in ("datenbanken", "dateien", "luecken"):
             self.assertNotIn(name, w)
 
@@ -824,12 +833,23 @@ class Websites(BackupDrive):
         self.assertNotIn("websites", w["sicherungen"])
         self.assertIn("backupdrive", w["sicherungen"])
 
+    def test_die_uhrzeit_springt_nicht(self):
+        # Das erste Archiv am 24.12.2026 entstand in der letzten Sekunde von 13:43 Uhr; gezeigt wurde mal 13:43, mal 13:44 Uhr.
+        zeit = (self.jetzt - 3600) // 60 * 60 + 59.9
+        os.utime(os.path.join(self.ordner, self.name(0)), (zeit, zeit))
+        self.vermerk(self.jetzt - int(zeit), ergebnis="gescheitert", meldung="x")
+        w = self.ws()
+        for name in ("alter", "versuch_alter"):
+            for unterwegs in (-20, 0, 2, 20):
+                self.assertEqual(time.strftime("%H:%M", time.localtime(time.time() + unterwegs - w[name])), time.strftime("%H:%M", time.localtime(zeit)),
+                                 (name, unterwegs))
+
     def test_tage_nach_dem_namen(self):
         os.unlink(os.path.join(self.ordner, self.name(0)))
         self.archiv(2, vor=30 * 3600)                                               # vorgestern gebaut, vor 30 Stunden geschrieben
         w = self.ws()
         self.assertEqual(w["tage"], 2)
-        self.assertAlmostEqual(w["alter"], 30 * 3600, delta=3)
+        self.assertAlmostEqual(w["alter"], self.vor(30 * 3600), delta=3)
         self.archiv(-1)                                                             # eins von morgen (Uhr verstellt): nicht in der Zukunft
         self.assertEqual(self.ws()["tage"], 0)
 
@@ -898,6 +918,251 @@ class Websites(BackupDrive):
         self.lauf(ende=60, beginn=675, ergebnis="exit-code", haupt=86404, hochgeladen=0)
         self.assertEqual(self.m.sicherungen_text({"backupdrive": self.b()}, self.jetzt),
                          "BackupDrive GESCHEITERT (beim Bauen der Websites, Näheres: backupdrive-websites stand)")
+
+
+class Kalender(BackupDrive):
+    """Die Google-Kalender aus BackupDrive (ab 1.7): die Ordner der Stände in BackupDrive mit Namen und Größen ihrer Dateien, der Vermerk
+    von kalender-sicherung und dessen Zeitschaltung. Die Kalenderdateien öffnet der Melder nie; von den Namen und Texten im Vermerk geht
+    nichts weiter. Alle Kalender hier sind erfunden, das Repo ist öffentlich."""
+    KALENDER = [("Verein", "Verein.ics", 4600000, 9000), ("Garten & Co", "Garten & Co.ics", 2100000, 3800),
+                ("Schule (alt)", "Schule (alt).ics", 661054, 740)]
+    GEHEIM = ("Verein", "Garten", "Schule (alt)", ".ics", "LIESMICH", "0123456789abcdef", "Aufgaben", "gilt nicht mehr", "HTTP 500", "2026-12-24_2011")
+
+    def setUp(self):
+        super().setUp()
+        self.heute = datetime.date.fromtimestamp(self.jetzt)
+        self.stand(0)                                                             # der erste, heute (wie am 24.12.2026)
+        self.vermerk(600)
+        self.uhr()
+        quelle = os.path.dirname(self.m.KALENDER_ZUSTAND)
+        bisher = self.m.open
+
+        def bewacht(pfad, *a, **k):
+            pfad = str(pfad)
+            if pfad.startswith(self.m.KALENDER_ORDNER) or pfad.startswith(quelle + os.sep) and pfad != self.m.KALENDER_ZUSTAND:
+                raise AssertionError(f"geöffnet: {pfad}")
+            return bisher(pfad, *a, **k)
+        self.m.open = bewacht
+
+    def stand(self, tage, kalender=None, unvollstaendig=False):
+        """Ein Stand vom Tag vor `tage` Tagen im Ordner von BackupDrive, wie backupdrive-kalender ihn anlegt: je Kalender eine Datei (so
+        groß wie im Vermerk, ohne Inhalt) und LIESMICH.txt."""
+        ordner = os.path.join(self.m.KALENDER_ORDNER, f"{self.heute - datetime.timedelta(tage)}{'-unvollstaendig' if unvollstaendig else ''}")
+        os.makedirs(ordner, exist_ok=True)
+        for _, name, groesse, _ in self.KALENDER if kalender is None else kalender:
+            pfad = os.path.join(ordner, name)
+            datei(pfad, "")
+            os.truncate(pfad, groesse)
+        datei(os.path.join(ordner, "LIESMICH.txt"), "Google-Kalender, geholt am …\r\n")
+        return ordner
+
+    def vermerk(self, vor, stand=0, dateien=None, geholt_vor=None, **felder):
+        """stand.json, wie kalender-sicherung es nach einem vollständigen Stand schreibt; Zeiten in Ortszeit, `vor` und `geholt_vor` in Sekunden
+        vor jetzt, der Stand vom Tag vor `stand` Tagen, je Kalender (Name, Datei, Größe, Einträge) aus `dateien`. `felder` ändern und
+        ergänzen."""
+        zeit = lambda s: datetime.datetime.fromtimestamp(self.jetzt - s).isoformat(timespec="seconds")       # noqa: E731
+        k = [{"name": n, "eintraege": e, "von": "03/2015", "bis": "12/2027", "bytes": b, "sha256": "ab" * 32, "datei": d}
+             for n, d, b, e in (self.KALENDER if dateien is None else dateien)]
+        z = {"versuch": zeit(vor), "ergebnis": "vollstaendig", "stand": str(self.heute - datetime.timedelta(stand)),
+             "geholt": zeit(vor if geholt_vor is None else geholt_vor), "ordner": "2026-12-24_201147123456", "vollstaendig": True, "kalender": k,
+             "ausgelassen": ["Aufgaben"], "luecken": [], "hinweise": [], "adressen": {"0123456789abcdef": "Verein"}, "fassung": "1.0", **felder}
+        datei(self.m.KALENDER_ZUSTAND, json.dumps(z, ensure_ascii=False, indent=1) + "\n", 0o640)
+        return z
+
+    def uhr(self, zustand=("active", "enabled")):
+        self.einheit("kalender-sicherung.timer", ActiveState=zustand[0], UnitFileState=zustand[1], NextElapseUSecRealtime=f"@{self.jetzt + 7200}")
+
+    def vor(self, sekunden):
+        return max(0, self.jetzt - ((self.jetzt - sekunden) // 60 * 60 + 30))
+
+    def k(self):
+        w = self.m.Sammler().werte(True)
+        text = json.dumps(w, ensure_ascii=False)
+        for geheim in self.GEHEIM:
+            self.assertNotIn(geheim, text)                                         # keine Namen, keine Texte aus dem Vermerk
+        return (w.get("sicherungen") or {}).get("kalender")
+
+    def test_der_erste_stand(self):
+        k = self.k()
+        self.assertEqual({n: k[n] for n in ("uhr", "staende", "tage", "kalender", "eintraege", "ergebnis")},
+                         {"uhr": "an", "staende": 1, "tage": 0, "kalender": 3, "eintraege": 13540, "ergebnis": "vollstaendig"})
+        self.assertAlmostEqual(k["alter"], self.vor(600), delta=3)
+        self.assertAlmostEqual(k["versuch_alter"], self.vor(600), delta=3)
+        self.assertNotIn("luecken", k)
+
+    def test_nur_vollstaendige_zaehlen(self):
+        for tage in (31, 62):
+            self.stand(tage)
+        self.stand(1, unvollstaendig=True)                                        # einer, dem etwas fehlt: zählt nicht
+        for name in ("2026-13-45", "2026-12-24.teil", "kalender.teil"):
+            os.makedirs(os.path.join(self.m.KALENDER_ORDNER, name))
+        datei(os.path.join(self.m.KALENDER_ORDNER, str(self.heute + datetime.timedelta(1))), "eine Datei, kein Ordner")
+        os.symlink(self.stand(400), os.path.join(self.m.KALENDER_ORDNER, str(self.heute + datetime.timedelta(2))))   # ein Verweis: auch nicht
+        datei(os.path.join(self.m.KALENDER_ORDNER, "notiz.txt"), "zählt nicht")
+        k = self.k()
+        self.assertEqual((k["staende"], k["tage"], k["eintraege"]), (4, 0, 13540))
+
+    def test_zahlen_nur_fuer_genau_diesen_stand(self):
+        anders = [self.KALENDER[0][:2] + (4600001, 9001)] + self.KALENDER[1:]
+        for fall in ({"dateien": anders}, {"stand": 1}, {"vollstaendig": False}, {"dateien": self.KALENDER[:2]}):
+            self.vermerk(600, **fall)
+            k = self.k()
+            self.assertEqual((k["staende"], k["tage"], k["ergebnis"]), (1, 0, "vollstaendig"), fall)
+            for name in ("kalender", "eintraege", "alter"):
+                self.assertNotIn(name, k, fall)
+        self.vermerk(600)
+        datei(os.path.join(self.m.KALENDER_ORDNER, str(self.heute), "Neu.ics"), "")   # eine Datei mehr im Ordner: auch nicht derselbe
+        self.assertNotIn("eintraege", self.k())
+
+    def test_unvollstaendig_im_neuen_monat(self):
+        os.rename(os.path.join(self.m.KALENDER_ORDNER, str(self.heute)), os.path.join(self.m.KALENDER_ORDNER, str(self.heute - datetime.timedelta(30))))
+        self.stand(0, kalender=self.KALENDER[:2], unvollstaendig=True)
+        self.vermerk(60, ergebnis="unvollstaendig", vollstaendig=False, dateien=self.KALENDER[:2],
+                     luecken=["„Schule (alt)“: der Server antwortet mit HTTP 500"])
+        k = self.k()
+        self.assertEqual((k["staende"], k["tage"], k["ergebnis"], k["luecken"]), (1, 30, "unvollstaendig", 1))
+        self.assertAlmostEqual(k["versuch_alter"], self.vor(60), delta=3)
+        for name in ("kalender", "eintraege", "alter"):                           # die gehören zum unvollständigen
+            self.assertNotIn(name, k)
+        z = json.loads(self.m.lesen(self.m.KALENDER_ZUSTAND))                     # am Tag darauf scheitert der nächste Versuch
+        datei(self.m.KALENDER_ZUSTAND, json.dumps({**z, "versuch": datetime.datetime.fromtimestamp(self.jetzt - 30).isoformat(timespec="seconds"),
+                                                    "ergebnis": "gescheitert", "meldung": "der Server ist nicht erreichbar"}))
+        k = self.k()
+        self.assertEqual((k["ergebnis"], "luecken" in k), ("gescheitert", False))   # die Lücken gehören zum Versuch davor
+
+    def test_unvollstaendig_neben_einem_vollstaendigen(self):
+        # „sudo kalender-sicherung jetzt“, und ein Kalender fehlt: Der vollständige Stand aus diesem Monat bleibt, der Vermerk auch.
+        self.vermerk(60, geholt_vor=600, ergebnis="unvollstaendig",
+                     meldung="Der vollständige Stand aus diesem Monat bleibt. Diesmal fehlte: „Verein“: die Adresse gilt nicht mehr (HTTP 404)")
+        k = self.k()
+        self.assertEqual((k["kalender"], k["eintraege"], k["ergebnis"]), (3, 13540, "unvollstaendig"))
+        self.assertAlmostEqual(k["alter"], self.vor(600), delta=3)
+        self.assertNotIn("luecken", k)                                            # wie viele fehlten, steht nur im Text
+
+    def test_gescheitert(self):
+        self.vermerk(60, geholt_vor=86400, ergebnis="gescheitert", meldung="kein Kalender ließ sich holen: die Adresse gilt nicht mehr (HTTP 404)")
+        k = self.k()
+        self.assertEqual((k["staende"], k["tage"], k["kalender"], k["ergebnis"]), (1, 0, 3, "gescheitert"))
+        self.assertAlmostEqual(k["versuch_alter"], self.vor(60), delta=3)
+        self.assertAlmostEqual(k["alter"], self.vor(86400), delta=3)
+        self.assertNotIn("luecken", k)
+
+    def test_noch_kein_stand(self):
+        for name in os.listdir(self.m.KALENDER_ORDNER):
+            subprocess.run(["rm", "-r", os.path.join(self.m.KALENDER_ORDNER, name)], check=True)
+        datei(self.m.KALENDER_ZUSTAND, json.dumps({"versuch": datetime.datetime.fromtimestamp(self.jetzt - 60).isoformat(timespec="seconds"),
+                                                    "ergebnis": "gescheitert", "meldung": "in HeyPi ist kein Kalender eingetragen (sudo heypi kalender)"}))
+        k = self.k()
+        self.assertEqual({n: v for n, v in k.items() if n != "versuch_alter"}, {"uhr": "an", "staende": 0, "ergebnis": "gescheitert"})
+        os.rmdir(self.m.KALENDER_ORDNER)                                          # nur noch der Vermerk
+        self.assertEqual(self.k()["staende"], 0)
+
+    def test_nicht_eingerichtet(self):
+        subprocess.run(["rm", "-r", self.m.KALENDER_ORDNER], check=True)
+        os.unlink(self.m.KALENDER_ZUSTAND)
+        os.unlink(os.path.join(self.w, "show-kalender-sicherung.timer"))
+        self.lauf(ende=3600, beginn=3613, haupt=3604)
+        w = self.m.Sammler().werte(True)
+        self.assertNotIn("kalender", w["sicherungen"])
+        self.assertIn("backupdrive", w["sicherungen"])
+        self.uhr()                                                                # eingerichtet, aber noch nie gelaufen
+        self.assertEqual(self.k(), {"uhr": "an", "staende": 0})
+
+    def test_zeitschaltung(self):
+        self.uhr(("inactive", "disabled"))
+        self.assertEqual(self.k()["uhr"], "aus")
+        os.unlink(os.path.join(self.w, "show-kalender-sicherung.timer"))         # zurückgenommen: die Stände bleiben, die Zeitschaltung nicht
+        self.assertEqual(self.k()["uhr"], "aus")
+
+    def test_tage_nach_dem_namen(self):
+        os.rename(os.path.join(self.m.KALENDER_ORDNER, str(self.heute)), os.path.join(self.m.KALENDER_ORDNER, str(self.heute - datetime.timedelta(2))))
+        self.vermerk(2 * 86400 - 3600, stand=2)                                   # vorgestern geholt, kurz vor Mitternacht
+        k = self.k()
+        self.assertEqual((k["tage"], k["kalender"]), (2, 3))
+        self.assertAlmostEqual(k["alter"], self.vor(2 * 86400 - 3600), delta=3)
+        self.stand(-1)                                                            # einer von morgen (Uhr verstellt): nicht in der Zukunft
+        self.assertEqual(self.k()["tage"], 0)
+
+    def test_unsinn_im_vermerk(self):
+        for unsinn in ('["a"]', "{halb", "", json.dumps({"versuch": 5, "ergebnis": "toll", "stand": "heute", "geholt": None, "kalender": "Verein",
+                                                         "vollstaendig": "ja", "luecken": "Verein"})):
+            datei(self.m.KALENDER_ZUSTAND, unsinn)
+            self.assertEqual(self.k(), {"uhr": "an", "staende": 1, "tage": 0}, unsinn)
+        gut = [{"name": n, "eintraege": e, "bytes": b, "datei": d} for n, d, b, e in self.KALENDER]
+        for feld, wert in (("datei", 5), ("datei", ["Verein.ics"]), ("bytes", -1), ("bytes", [4600000]), ("eintraege", True), ("eintraege", "9000"),
+                           ("eintraege", -1)):
+            self.vermerk(600, kalender=[{**gut[0], feld: wert}] + gut[1:])            # ein Kalender mit Unsinn: keine Zahlen, kein Absturz
+            self.assertNotIn("eintraege", self.k(), (feld, wert))
+        self.vermerk(600, kalender=["Verein.ics"] + gut[1:])
+        self.assertNotIn("eintraege", self.k())
+        self.vermerk(600, geholt="gestern")                     # ohne lesbare Zeit: Zahlen ja, Uhrzeit nein
+        k = self.k()
+        self.assertEqual((k["eintraege"], "alter" in k), (13540, False))
+        self.vermerk(600, ergebnis="Verein")                                        # ein Ergebnis, das es nicht gibt, geht nicht weiter
+        self.assertEqual(set(self.k()), {"uhr", "staende", "tage", "kalender", "eintraege", "alter"})
+        self.vermerk(600, vollstaendig="ja")                                         # vollständig heißt true, nichts anderes
+        self.assertNotIn("eintraege", self.k())
+
+    def test_tausender(self):
+        self.assertEqual([self.m.tausender(n) for n in (740, 9999, 10000, 13540, 1234567)], ["740", "9999", "10.000", "13.540", "1.234.567"])
+
+    def test_die_uhrzeit_springt_nicht(self):
+        # Geholt in der letzten Sekunde einer Minute: Die Statusseite zeigt diese Minute, auch wenn die Meldung unterwegs ist.
+        geholt = (self.jetzt - 3600) // 60 * 60 + 59
+        self.vermerk(self.jetzt - geholt)
+        k = self.k()
+        for name in ("alter", "versuch_alter"):
+            for unterwegs in (-20, 0, 2, 20):
+                self.assertEqual(time.strftime("%H:%M", time.localtime(time.time() + unterwegs - k[name])), time.strftime("%H:%M", time.localtime(geholt)),
+                                 (name, unterwegs))
+
+    def test_vermerk_nicht_lesbar(self):
+        os.unlink(self.m.KALENDER_ZUSTAND)
+        os.makedirs(self.m.KALENDER_ZUSTAND)                                        # lesen geht nicht: wie ohne Vermerk
+        self.assertEqual(self.k(), {"uhr": "an", "staende": 1, "tage": 0})
+
+    def test_ein_gescheiterter_versuch_ist_kein_ausgefallener_dienst(self):
+        # Nach einem gescheiterten oder unvollständigen Versuch steht kalender-sicherung bis zum nächsten auf „failed“; kein Alarm.
+        datei(os.path.join(self.w, "ausgefallen-system"), "kalender-sicherung.service loaded failed failed Google-Kalender einmal im Monat\n")
+        self.assertEqual(self.m.Sammler().werte(True)["ausgefallen"], 0)
+        datei(os.path.join(self.w, "ausgefallen-system"), "kalender-sicherung.service loaded failed failed x\nfremd.service loaded failed failed y\n")
+        self.assertEqual(self.m.Sammler().werte(True)["ausgefallen"], 1)
+
+    def test_stand_nennt_die_kalender(self):
+        um = time.strftime("%d.%m. %H:%M", time.localtime(self.jetzt - 600))
+        text = lambda: self.m.sicherungen_text({"kalender": self.k()}, self.jetzt)          # noqa: E731
+        self.assertEqual(text(), f"Kalender vom {um} (3 Kalender, 13.540 Einträge, 1 Stand)")
+        self.vermerk(60, geholt_vor=600, ergebnis="gescheitert", meldung="x")
+        self.assertEqual(text(), f"Kalender vom {um} (3 Kalender, 13.540 Einträge, 1 Stand, letzter Versuch gescheitert)")
+        self.stand(31)
+        self.vermerk(60, stand=5)
+        tag = (self.heute - datetime.timedelta(0)).strftime("%d.%m.")
+        self.assertEqual(text(), f"Kalender vom {tag} (2 Stände)")                          # der Vermerk passt nicht: nur das Datum
+        self.uhr(("inactive", "disabled"))
+        self.assertEqual(text(), f"Kalender vom {tag} (2 Stände) · Zeitschaltung Kalender AUS")
+        self.uhr()
+        os.rename(os.path.join(self.m.KALENDER_ORDNER, str(self.heute)), os.path.join(self.m.KALENDER_ORDNER, f"{self.heute}-unvollstaendig"))
+        os.rename(os.path.join(self.m.KALENDER_ORDNER, str(self.heute - datetime.timedelta(31))),
+                  os.path.join(self.m.KALENDER_ORDNER, str(self.heute - datetime.timedelta(40))))
+        self.vermerk(60, ergebnis="unvollstaendig", vollstaendig=False, luecken=["a"])
+        self.assertEqual(text(), "Kalender SEIT 40 TAGEN OHNE NEUEN STAND (Näheres: kalender-sicherung stand)")
+        subprocess.run(["rm", "-r", os.path.join(self.m.KALENDER_ORDNER, str(self.heute - datetime.timedelta(40)))], check=True)
+        self.assertEqual(text(), "Kalender: KEIN VOLLSTÄNDIGER STAND (Näheres: kalender-sicherung stand)")
+
+
+class Uhrzeit(Grundlage):
+    """Zeitpunkte, die die Statusseite mit Uhrzeit zeigt, meldet der Melder ab der Mitte ihrer Minute (ab 1.7): Die gezeigte Minute bleibt
+    dieselbe, auch wenn die Meldung unterwegs ist oder die Uhr der Statusseite etwas anders geht. Gesehen am 24.12.2026: Das Website-Archiv
+    entstand in der letzten Sekunde von 13:43 Uhr, gezeigt wurde mal 13:43, mal 13:44 Uhr."""
+    def test_die_minute_bleibt(self):
+        archiv = time.mktime((2026, 12, 24, 13, 43, 59, 0, 0, -1)) + 0.9
+        for nach in (0.2, 5, 120, 86400 + 0.7):
+            jetzt = archiv + nach
+            alter = self.m.vor(archiv, jetzt)
+            for unterwegs in (-25, -1, 0, 0.6, 2, 25):                             # Laufzeit der Meldung, Gang der Uhr
+                self.assertEqual(time.strftime("%H:%M", time.localtime(jetzt + unterwegs - alter)), "13:43", (nach, unterwegs))
+            self.assertLessEqual(abs(alter - nach), 60)
+        self.assertEqual(self.m.vor(archiv, archiv - 50), 0)                        # eine Uhr, die nachgeht: nie in der Zukunft
 
 
 class Stoerungen(Grundlage):

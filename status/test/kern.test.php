@@ -41,6 +41,15 @@ $mit_ws = function (array $anders = [], array $bd_anders = []) use ($mit_bd, $ws
 $alt_ws = function (int $tage, array $anders = []) use ($ws): array {
     return $anders + ['alter' => $tage * 86400 + 13320, 'tage' => $tage, 'datenbanken' => null, 'dateien' => null, 'versuch_alter' => 17400] + $ws;
 };
+// Die Google-Kalender (ab Melder 1.7), wenn alles gut ist: der erste Stand heute um 12:31 Uhr, 9 Kalender wie am 24.12.2026 am Pi.
+$kal = ['uhr' => 'an', 'staende' => 1, 'tage' => 0, 'alter' => 17610, 'kalender' => 9, 'eintraege' => 13540, 'ergebnis' => 'vollstaendig', 'versuch_alter' => 17610];
+$mit_kal = function (array $anders = [], array $bd_anders = [], array $ws_anders = []) use ($mit_ws, $kal): array {
+    return array_replace_recursive($mit_ws($ws_anders, $bd_anders), ['sicherungen' => ['kalender' => $anders + $kal]]);
+};
+// Ein Stand vor `$tage` Tagen um 12:31 Uhr; versucht hat es kalender-sicherung zuletzt heute um 12:31 Uhr.
+$alt_kal = function (int $tage, array $anders = []) use ($kal): array {
+    return $anders + ['alter' => $tage * 86400 + 17610, 'tage' => $tage] + $kal;
+};
 $zeile = function (array $anders) use ($mit, $jetzt): string { return zeile(deuten($mit($anders), $jetzt)); };
 
 // --- Deuten -----------------------------------------------------------------------------------------------------
@@ -154,8 +163,26 @@ $faelle = array_merge($faelle, [
     [$mit_ws($alt_ws(8, ['ergebnis' => 'gescheitert']), ['ergebnis' => 'fehler', 'schritt' => 'websites', 'lauf_alter' => 600]), 'BackupDrive gescheitert'],
     [$mit_ws($alt_ws(11), ['ergebnis' => 'fehler', 'schritt' => 'websites', 'lauf_alter' => 600]), 'BackupDrive gescheitert (+1)'],
 ]);
+// Die Google-Kalender (ab Melder 1.7): Orange erst, wenn der neueste vollständige Stand 40 Tage alt ist oder es keinen gibt. Ein
+// gescheiterter oder unvollständiger Versuch davor ist kein Alarm, die Zeitschaltung steht nur in der Karte (Florian, 24.12.2026).
+$faelle = array_merge($faelle, [
+    [$mit_kal(), 'Alles in Ordnung'],
+    [$mit_kal($alt_kal(39)), 'Alles in Ordnung'],
+    [$mit_kal($alt_kal(40)), 'Kalender seit 40 Tagen ohne neuen Stand'],
+    [$mit_kal($alt_kal(35, ['ergebnis' => 'gescheitert'])), 'Alles in Ordnung'],
+    [$mit_kal($alt_kal(35, ['ergebnis' => 'unvollstaendig', 'luecken' => 2])), 'Alles in Ordnung'],
+    [$mit_kal(['uhr' => 'aus']), 'Alles in Ordnung'],
+    [$mit_kal(['staende' => 0, 'tage' => null, 'alter' => null, 'kalender' => null, 'eintraege' => null, 'ergebnis' => 'gescheitert']),
+        'Kalender: noch kein vollständiger Stand'],
+    [$mit_kal(['staende' => 0, 'tage' => null, 'ergebnis' => null, 'versuch_alter' => null]), 'Kalender: noch kein vollständiger Stand'],
+    [$mit_kal($alt_kal(41), [], $alt_ws(10)), 'Websites seit 10 Tagen ohne neues Archiv (+1)'],
+    [$mit_kal($alt_kal(41), ['ergebnis' => 'fehler', 'lauf_alter' => 600]), 'BackupDrive gescheitert (+1)'],
+]);
 foreach ($faelle as $i => [$anders, $soll]) gleich($zeile($anders), $soll, "Fall $i " . json_encode($anders));
 gleich(array_column(deuten($mit($mit_ws($alt_ws(12))), $jetzt), 'id'), ['websites-alt'], 'eigener Hinweis, auch wenn die Zahl wächst');
+gleich(array_column(deuten($mit($mit_kal($alt_kal(45))), $jetzt), 'id'), ['kalender-alt'], 'die Kalender: eigener Hinweis, auch wenn die Zahl wächst');
+gleich(array_column(deuten($mit(['sicherungen' => ['kalender' => ['staende' => 2]]]), $jetzt), 'id'), ['kalender-keins'],
+    'nur unvollständige Stände: keiner');
 gleich(zeile(deuten($mit(['sauber' => false, 'laeuft' => 7200]), strtotime('2026-12-20 01:00'))), 'Unerwarteter Neustart: gestern, 23:00 Uhr', 'Neustart gestern');
 
 // Fehlt ein Wert (z. B. vcgencmd antwortet nicht), ist das kein Alarm; Unsinn fällt weg.
@@ -386,6 +413,87 @@ gleich(werte_saeubern(['sicherungen' => ['websites' => ['staende' => 0, 'alter' 
     ['staende' => 0], 'ohne vollständiges Archiv keine Angaben dazu');
 gleich($sortiert(werte_saeubern(['sicherungen' => ['websites' => $ws]])['sicherungen']['websites']), $sortiert($ws), 'was der Melder von den Websites schickt, kommt durch');
 gleich(werte_saeubern(['sicherungen' => ['backupdrive' => ['schritt' => 'websites']]])['sicherungen']['backupdrive']['schritt'], 'websites', 'der neue Schritt kommt durch');
+
+// Die Google-Kalender: ein eigener Eintrag direkt unter den Websites (Florian, 24.12.2026), mit Datum, Kalendern und Einträgen, Ständen
+// und wann der nächste kommt. Ein gescheiterter oder unvollständiger Versuch steht mit „Näheres“ da, orange erst nach 40 Tagen.
+$karte_kal = function (array $anders = [], array $bd_anders = [], array $ws_anders = []) use ($stand, $jetzt, $lesen, $mit_kal): array {
+    return $lesen(einblicke($stand($mit_kal($anders, $bd_anders, $ws_anders)), $jetzt)['sicherungen']);
+};
+gleich($karte_kal(), ['Pi-Abbild: gestern, 17:25 Uhr (Dauer 40 Min. · nächste am 25.12.)', 'Kontakte: 12:25 Uhr (870 Karten · auch auf der Platte)',
+    'BackupDrive: 12:35 Uhr (870 Karten in OneDrive · 2 Stände)', 'Websites: 13:43 Uhr (31,4 MB · 3 Datenbanken, 2913 Dateien · 1 Stand · nächstes am 26.12.)',
+    'Kalender: 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · nächster ab 01.01.)', 'USB-Platte: angeschlossen'], 'Kalender unter den Websites');
+gleich($karte_kal($alt_kal(18, ['staende' => 3]))[4], 'Kalender: 01.12.2026, 12:31 Uhr (9 Kalender, 13.540 Einträge · 3 Stände · nächster ab 01.01.)',
+    'drei Stände, der nächste im neuen Monat');
+gleich($karte_kal($alt_kal(19, ['staende' => 3]))[4], $nb('Kalender: 30.11.2026, 12:31 Uhr (9 Kalender, 13.540 Einträge · 3 Stände · nächster morgen, 12:40⍽Uhr)'),
+    'aus dem Vormonat: fällig, beim nächsten Lauf von BackupDrive');
+gleich($karte_kal($alt_kal(19), ['uhr_in' => 600])[4], $nb('Kalender: 30.11.2026, 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · nächster heute, 17:35⍽Uhr)'),
+    'fällig, der Lauf kommt heute noch');
+gleich($karte_kal($alt_kal(25, ['ergebnis' => 'gescheitert']))[4],
+    $nb('Kalender: 24.11.2026, 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · letzter Versuch gescheitert (12:31⍽Uhr) · nächster morgen, 12:40⍽Uhr · Näheres: kalender-sicherung stand)'),
+    'ein gescheiterter Versuch: nicht markiert, aber wo man nachsieht');
+gleich($karte_kal($alt_kal(25, ['ergebnis' => 'unvollstaendig', 'luecken' => 1, 'kalender' => null, 'eintraege' => null]))[4],
+    $nb('Kalender: 24.11.2026, 12:31 Uhr (1 Stand · letzter Versuch unvollständig (12:31⍽Uhr, 1⍽Kalender⍽fehlt) · nächster morgen, 12:40⍽Uhr · Näheres: kalender-sicherung stand)'),
+    'unvollständig, ein Kalender fehlt');
+gleich($karte_kal($alt_kal(25, ['ergebnis' => 'unvollstaendig', 'luecken' => 2, 'versuch_alter' => 86400 + 17610]))[4],
+    $nb('Kalender: 24.11.2026, 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · letzter Versuch unvollständig (gestern, 12:31⍽Uhr, 2⍽Kalender⍽fehlen) · nächster morgen, 12:40⍽Uhr · Näheres: kalender-sicherung stand)'),
+    'unvollständig, gestern, zwei fehlen');
+gleich($karte_kal($alt_kal(3, ['ergebnis' => 'unvollstaendig', 'luecken' => 0]))[4],
+    $nb('Kalender: 16.12.2026, 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · letzter Versuch unvollständig (12:31⍽Uhr) · nächster ab 01.01. · Näheres: kalender-sicherung stand)'),
+    'unvollständig neben einem vollständigen aus diesem Monat: wie viele fehlten, weiß der Melder nicht');
+gleich($karte_kal($alt_kal(40, ['staende' => 2, 'ergebnis' => 'gescheitert']))[4],
+    $nb('!Kalender: 09.11.2026, 12:31 Uhr (9 Kalender, 13.540 Einträge · 2 Stände · letzter Versuch gescheitert (12:31⍽Uhr) · nächster morgen, 12:40⍽Uhr · Näheres: kalender-sicherung stand)'),
+    'zu alt: markiert');
+gleich($karte_kal($alt_kal(40, ['versuch_alter' => 40 * 86400 + 17610]))[4],
+    $nb('!Kalender: 09.11.2026, 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · nächster morgen, 12:40⍽Uhr · Näheres: kalender-sicherung stand)'), 'zu alt, ohne Versuch seitdem');
+gleich($karte_kal(['staende' => 0, 'tage' => null, 'ergebnis' => 'gescheitert'])[4],
+    $nb('!Kalender: noch kein Stand (letzter Versuch gescheitert (12:31⍽Uhr) · nächster morgen, 12:40⍽Uhr · Näheres: kalender-sicherung stand)'), 'noch keiner');
+gleich($karte_kal(['tage' => 2, 'alter' => null, 'kalender' => null, 'eintraege' => null])[4], 'Kalender: 17.12.2026 (1 Stand · nächster ab 01.01.)',
+    'nur der Name des Ordners ist bekannt');
+gleich($karte_kal(['kalender' => 1, 'eintraege' => 1])[4], 'Kalender: 12:31 Uhr (1 Kalender, 1 Eintrag · 1 Stand · nächster ab 01.01.)', 'Einzahl');
+gleich(array_map(function (int $n) use ($karte_kal): string { return $karte_kal(['eintraege' => $n])[4]; }, [9999, 10000, 1234567]),
+    ['Kalender: 12:31 Uhr (9 Kalender, 9999 Einträge · 1 Stand · nächster ab 01.01.)', 'Kalender: 12:31 Uhr (9 Kalender, 10.000 Einträge · 1 Stand · nächster ab 01.01.)',
+        'Kalender: 12:31 Uhr (9 Kalender, 1.234.567 Einträge · 1 Stand · nächster ab 01.01.)'], 'Punkte erst ab fünf Stellen');
+gleich($karte_kal(['uhr' => 'aus'])[4], 'Kalender: 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · Zeitschaltung ist aus)',
+    'Zeitschaltung von kalender-sicherung aus: kein „nächster“, nicht markiert');
+gleich($karte_kal(['uhr' => null])[4], 'Kalender: 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · nächster ab 01.01.)', 'ohne Angabe zur Zeitschaltung');
+gleich($karte_kal([], ['uhr' => 'aus'])[4], 'Kalender: 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand)', 'ohne Zeitschaltung von BackupDrive kein „nächster“');
+gleich(strpos(einblicke_html($stand($mit_kal($alt_kal(25, ['ergebnis' => 'gescheitert']))), $jetzt), "<span>letzter Versuch gescheitert (12:31\u{a0}Uhr) ·</span>") !== false,
+    true, 'die Uhrzeit bricht nicht um');
+gleich(strpos(einblicke_html($stand($mit_kal($alt_kal(40))), $jetzt),
+    '<small class="naeheres"><span>Näheres:</span> <span>kalender-sicherung</span> <span>stand</span></small>') !== false, true, 'Näheres für die Kalender');
+gleich($lesen(einblicke($stand(['sicherungen' => ['kalender' => $kal]]), $jetzt)['sicherungen']),
+    ['Kalender: 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · nächster ab 01.01.)'], 'Kalender allein');
+gleich($lesen(einblicke($stand(['sicherungen' => ['kalender' => $alt_kal(19)]]), $jetzt)['sicherungen']),
+    ['Kalender: 30.11.2026, 12:31 Uhr (9 Kalender, 13.540 Einträge · 1 Stand)'], 'allein und fällig: wann der nächste Lauf ist, weiß nur BackupDrive');
+// Rund um den Monatswechsel: am letzten Tag kommt er morgen, im Januar ist der Februar dran.
+$um = function (string $wann, array $kalender, array $bd_anders = []) use ($mit, $sich, $bd, $lesen): string {
+    $t = (int) strtotime($wann);
+    $werte = $mit($sich(['backupdrive' => $bd_anders + $bd, 'kalender' => $kalender]));
+    return $lesen(einblicke(aufnehmen(null, $werte, $t), $t)['sicherungen'])[3];
+};
+gleich($um('2026-12-31 18:00', ['tage' => 7, 'alter' => 7 * 86400 + 20670] + $kal, ['uhr_in' => 66900]),
+    $nb('Kalender: 24.12.2026, 12:15 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · nächster morgen, 12:35⍽Uhr)'), 'Silvester: morgen');
+gleich($um('2027-01-01 12:00', ['tage' => 8, 'alter' => 8 * 86400 - 900] + $kal, ['uhr_in' => 2100]),
+    $nb('Kalender: 24.12.2026, 12:15 Uhr (9 Kalender, 13.540 Einträge · 1 Stand · nächster heute, 12:35⍽Uhr)'), 'Neujahr vor dem Lauf: heute');
+gleich($um('2027-01-01 13:00', ['staende' => 2, 'tage' => 0, 'alter' => 1740] + $kal, ['uhr_in' => 84900]),
+    'Kalender: 12:31 Uhr (9 Kalender, 13.540 Einträge · 2 Stände · nächster ab 01.02.)', 'Neujahr danach: im Februar');
+gleich($um('2027-01-30 13:00', ['staende' => 2, 'tage' => 29, 'alter' => 29 * 86400 + 1740] + $kal, ['uhr_in' => 84900]),
+    'Kalender: 01.01.2027, 12:31 Uhr (9 Kalender, 13.540 Einträge · 2 Stände · nächster ab 01.02.)', 'am 30. Januar: noch im Januar');
+gleich($um('2027-01-31 13:00', ['staende' => 2, 'tage' => 30, 'alter' => 30 * 86400 + 1740] + $kal, ['uhr_in' => 84900]),
+    $nb('Kalender: 01.01.2027, 12:31 Uhr (9 Kalender, 13.540 Einträge · 2 Stände · nächster morgen, 12:35⍽Uhr)'), 'am 31. Januar: morgen');
+gleich(werte_saeubern(['sicherungen' => ['kalender' => ['uhr' => 'vielleicht', 'staende' => -1, 'tage' => '3', 'alter' => 1.5, 'kalender' => 9, 'eintraege' => 13540,
+    'ergebnis' => 'toll', 'versuch_alter' => 5, 'luecken' => 2, 'namen' => ['Vereinskalender'], 'meldung' => '„Vereinskalender“: die Adresse gilt nicht mehr',
+    'adressen' => ['0123456789abcdef' => 'Vereinskalender'], 'datei' => 'Vereinskalender.ics', 'fremd' => 'x']]])['sicherungen'],
+    ['kalender' => ['staende' => 0]], 'Unsinn bei den Kalendern fällt weg, Namen und Texte kommen nie durch');
+gleich(werte_saeubern(['sicherungen' => ['kalender' => ['staende' => 2, 'tage' => 1, 'ergebnis' => 'unvollstaendig', 'luecken' => 2]]])['sicherungen']['kalender'],
+    ['staende' => 2, 'tage' => 1], 'ein Ergebnis ohne Zeit zählt nicht, Lücken nur mit ihm');
+gleich(werte_saeubern(['sicherungen' => ['kalender' => ['staende' => 2, 'tage' => 1, 'ergebnis' => 'vollstaendig', 'versuch_alter' => 5, 'luecken' => 2]]])['sicherungen']['kalender'],
+    ['staende' => 2, 'tage' => 1, 'ergebnis' => 'vollstaendig', 'versuch_alter' => 5], 'Lücken nur bei „unvollständig“');
+gleich(werte_saeubern(['sicherungen' => ['kalender' => ['staende' => 0, 'alter' => 500, 'kalender' => 3, 'eintraege' => 4]]])['sicherungen']['kalender'],
+    ['staende' => 0], 'ohne vollständigen Stand keine Angaben dazu');
+gleich(werte_saeubern(['sicherungen' => ['kalender' => ['tage' => 1, 'kalender' => 1001, 'eintraege' => 100000001]]])['sicherungen']['kalender'],
+    ['staende' => 0, 'tage' => 1], 'zu große Zahlen fallen weg');
+gleich($sortiert(werte_saeubern(['sicherungen' => ['kalender' => $kal]])['sicherungen']['kalender']), $sortiert($kal), 'was der Melder von den Kalendern schickt, kommt durch');
 
 // Das Dateifach unter „Dienste“: ein Eintrag aus zwei Diensten am Pi.
 gleich(array_column(dienste_liste($stand()), 'name'), ['HeyPi', 'Music Assistant', 'Lautsprecher', 'Druckserver', 'Webserver', 'Kontakte-Server', 'Mail-Abgleich', 'Dateifach'], 'acht Einträge');

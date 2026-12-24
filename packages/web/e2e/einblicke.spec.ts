@@ -24,12 +24,13 @@ const GOOD = {
   ram_gesamt: 7818, ram_frei: 6409, sd_gesamt: 29_000, sd_frei: 12_200, sd_schreibbar: true, fehler_sd: 0, fehler_platte: 0, fehler_speicher: 0,
   netz: "kabel", netz_alter: 8, netz_dauer: 30_000, stoerungen: 0, stoerung_alter: 31_000, stoerungen_tag: [[31_000, 31_000]],
   dienste: Object.fromEntries(services.map((name) => [name, "active"])), ausgefallen: 0, start: "6f1c2e0a", platte_gesamt: 500_107, platte_frei: 266_776,
-  // Pi-Abbild vor drei Tagen, Kontakte heute früh, die Websites vorgestern
+  // Pi-Abbild vor drei Tagen, Kontakte heute früh, die Websites und die Kalender vorgestern
   sicherungen: {
     abbild: { uhr: "an", aktiv: false, ergebnis: "ok", abbilder: 2, gut_alter: 3 * 86_400, lauf_alter: 3 * 86_400 - 1500, dauer: 1500, abstand: 7, uhr_in: 50_000 },
     kontakte: { uhr: "an", aktiv: false, ergebnis: "ok", kopie: "ok", alter: 30_000, karten: 870, uhr_in: 56_000 },
     backupdrive: { uhr: "an", aktiv: false, ergebnis: "ok", lauf_alter: 29_400, gut_alter: 29_400, karten: 870, staende: 2, angemeldet: true, uhr_in: 57_000 },
     websites: { staende: 1, tage: 2, alter: 2 * 86_400 + 3000, bytes: 31_397_384, datenbanken: 3, dateien: 2913, ergebnis: "vollstaendig", versuch_alter: 2 * 86_400 + 2998 },
+    kalender: { uhr: "an", staende: 1, tage: 2, alter: 2 * 86_400 + 6000, kalender: 9, eintraege: 13_540, ergebnis: "vollstaendig", versuch_alter: 2 * 86_400 + 6000 },
     platte: "da",
   },
 };
@@ -42,6 +43,7 @@ const BAD = {
     kontakte: { uhr: "aus", aktiv: false, ergebnis: "ok", kopie: "uebersprungen", alter: 30_000, karten: 870 },
     backupdrive: { uhr: "aus", aktiv: false, ergebnis: "fehler", schritt: "hochladen", lauf_alter: 4000, gut_alter: 3 * 86_400, karten: 870, staende: 30, angemeldet: false },
     websites: { staende: 4, tage: 12, alter: 12 * 86_400 + 3000, bytes: 99_999_999, ergebnis: "unvollstaendig", versuch_alter: 4000, luecken: 12 },
+    kalender: { uhr: "aus", staende: 12, tage: 45, alter: 45 * 86_400 + 3000, kalender: 999, eintraege: 99_999_999, ergebnis: "unvollstaendig", versuch_alter: 4000, luecken: 999 },
     platte: "steckt",
   },
 };
@@ -165,11 +167,16 @@ test("zeigt die Werte, wenn man aus HeyPi kommt, sonst nur die Zeile", async ({ 
   await expect(insights(statusPage).locator(".dienste li").last()).toHaveText("Dateifach läuft");
   const backups = insights(statusPage).locator(".karte", { hasText: "Sicherungen" });
   await expect(backups).toContainText(/Pi-Abbild \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr Dauer 25 Min\./);
-  // BackupDrive steht direkt unter den Kontakten (Florian, 23.12.2026), die Websites darunter (Florian, 24.12.2026).
-  await expect(backups.locator("li .name")).toHaveText(["Pi-Abbild", "Kontakte", "BackupDrive", "Websites", "USB-Platte"]);
+  // BackupDrive steht direkt unter den Kontakten (Florian, 23.12.2026), die Websites darunter, darunter die Kalender (Florian, 24.12.2026).
+  await expect(backups.locator("li .name")).toHaveText(["Pi-Abbild", "Kontakte", "BackupDrive", "Websites", "Kalender", "USB-Platte"]);
   await expect(backups.locator("li").nth(2)).toHaveText(/^BackupDrive (gestern, )?\d\d:\d\d Uhr 870 Karten in OneDrive · 2 Stände$/);
   await expect(backups.locator("li").nth(3)).toHaveText(/^Websites \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr 31,4 MB · 3 Datenbanken, 2913 Dateien · 1 Stand · nächstes am \d\d\.\d\d\.$/);
   await expect(backups.locator("li").nth(3)).not.toHaveClass(/auffaellig/);
+  // Der nächste Stand kommt ab dem Ersten des nächsten Monats; am Monatsanfang ist er schon fällig, dann beim nächsten Lauf.
+  await expect(backups.locator("li").nth(4)).toHaveText(
+    /^Kalender \d\d\.\d\d\.\d{4}, \d\d:\d\d Uhr 9 Kalender, 13\.540 Einträge · 1 Stand · nächster (ab \d\d\.\d\d\.|(heute|morgen), \d\d:\d\d\sUhr)$/,
+  );
+  await expect(backups.locator("li").nth(4)).not.toHaveClass(/auffaellig/);
   // Der Schlüssel verschwindet aus der Adresszeile; dieser Browser merkt ihn sich.
   expect(statusPage.url()).toBe(STATUS_PAGE);
   await statusPage.reload();

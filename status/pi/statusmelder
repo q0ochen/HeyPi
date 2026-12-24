@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""statusmelder 1.6 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
+"""statusmelder 1.7 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
 
 Läuft als Benutzerdienst, ohne sudo. Liest nur: Auslastung, Temperatur, Speicher, Dienste (auch das Dateifach), Kernelmeldungen, den
-Zustand des Wächters „internetstabilitaet“ und den der Sicherungen (pi-abbild, kontakte-sicherung, BackupDrive). Gedeutet wird auf der
-Statusseite (status/web/kern.php), der Pi schickt nur Werte: keine Namen, keine Adressen, keine Meldungstexte, nichts aus Musik,
-Kalender oder Kontakten. Die USB-Platte fasst er nie an (sie soll nachts ruhen): Was die Sicherungen tun, steht auf der SD-Karte und in
-systemd, und ihren freien Platz kennt der Kernel, ohne sie zu fragen. Die Stände von BackupDrive, seine Website-Archive und dessen
-Anmeldung öffnet er nie, er zählt nur ihre Namen und sieht nach, ob es die Anmeldung gibt. Vom Zustand der Website-Sicherung gehen nur
-Zahlen und das Ergebnis weiter. Nach einem Neustart sagt er, wie lange der Pi aus war.
+Zustand des Wächters „internetstabilitaet“ und den der Sicherungen (pi-abbild, kontakte-sicherung, BackupDrive mit den Websites und den
+Google-Kalendern). Gedeutet wird auf der Statusseite (status/web/kern.php), der Pi schickt nur Werte: keine Namen, keine Adressen,
+keine Meldungstexte, nichts aus Musik, Kalender oder Kontakten. Die USB-Platte fasst er nie an (sie soll nachts ruhen): Was die
+Sicherungen tun, steht auf der SD-Karte und in systemd, und ihren freien Platz kennt der Kernel, ohne sie zu fragen. Die Stände von
+BackupDrive (Kontakte, Website-Archive, Kalenderdateien) und dessen Anmeldung öffnet er nie, er zählt nur ihre Namen, vergleicht Größen
+und sieht nach, ob es die Anmeldung gibt. Von den Vermerken der Website- und der Kalender-Sicherung gehen nur Zahlen, Zeiten und das
+Ergebnis weiter. Nach einem Neustart sagt er, wie lange der Pi aus war.
 Dazu kommt von HeyPi der Fingerabdruck des Schlüssels, mit dem die Statusseite ihre Einblicke öffnet; der Schlüssel bleibt in HeyPi.
 
 Aufruf:  statusmelder stand     Werte und letzte Antwort der Statusseite zeigen
@@ -28,7 +29,7 @@ import subprocess
 import sys
 import time
 
-FASSUNG = "1.6"
+FASSUNG = "1.7"
 TAKT = 120              # Sekunden zwischen zwei Meldungen
 NOCHMAL = 20            # nach einer gescheiterten Meldung; nach drei Minuten ohne Erfolg im Minutentakt
 KERNEL_TAKT = 600       # so oft die Kernelmeldungen durchsehen (das Journal zu lesen kostet am meisten)
@@ -82,10 +83,20 @@ BACKUPDRIVE_KARTEN = re.compile(r"^kontakte-\d{4}-\d{2}-\d{2}\.vcf: (\d{1,7}) Ka
 WEBSITES_ORDNER = os.path.join(HEIM, ".local/share/backupdrive/Backup/Websites")       # = ~/Claude/BackupDrive/Websites
 WEBSITES_ZUSTAND = os.path.join(HEIM, ".local/state/backupdrive/websites.json")        # schreibt backupdrive-websites nach jedem Versuch
 WEBSITES_NAME = re.compile(r"^websites-(\d{4}-\d{2}-\d{2})(-unvollstaendig)?\.zip$")
-WEBSITES_ERGEBNIS = ("vollstaendig", "unvollstaendig", "gescheitert")
+ERGEBNISSE = ("vollstaendig", "unvollstaendig", "gescheitert")       # so vermerken backupdrive-websites und kalender-sicherung einen Versuch
 WEBSITES_ALT_TAGE = 10      # so alt darf das neueste vollständige Archiv werden, dann ist es zu alt (wie „backupdrive-websites pruefen“)
-# Scheitert eine Sicherung, sagt das ihr eigener Abschnitt; als „weiterer Dienst ausgefallen“ zählt sie nicht.
-SICHERUNGSDIENST = re.compile(r"^(pi-abbild@[\w-]*|kontakte-sicherung|backupdrive)\.service$")
+# Die Google-Kalender (seit 24.12.2026, aus dem BackupDrive-Chat): einmal im Monat je Kalender eine ICS-Datei nach OneDrive /Backup/Kalender.
+# Geholt werden sie von kalender-sicherung (Systemdienst als root, täglich um 12:31 Uhr: nur, wenn es aus diesem Monat noch keinen vollständigen
+# Stand gibt), in den Ordner von BackupDrive übernimmt sie backupdrive-kalender (im Lauf von BackupDrive, wie die Websites). Ein Stand ist ein
+# Ordner; vollständig sind nur die ohne „-unvollstaendig“ im Namen. Der Vermerk von kalender-sicherung ist für root und q0ochen lesbar.
+KALENDER_ORDNER = os.path.join(HEIM, ".local/share/backupdrive/Backup/Kalender")      # = ~/Claude/BackupDrive/Kalender
+KALENDER_ZUSTAND = "/var/backups/kalender/stand.json"
+KALENDER_UHR = "kalender-sicherung.timer"
+KALENDER_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})(-unvollstaendig)?$")
+KALENDER_ALT_TAGE = 40      # so alt darf der neueste vollständige Stand werden (wie „backupdrive-kalender pruefen“)
+# Scheitert eine Sicherung, sagt das ihr eigener Abschnitt; als „weiterer Dienst ausgefallen“ zählt sie nicht. kalender-sicherung steht
+# nach einem gescheiterten oder unvollständigen Versuch bis zum nächsten auf „failed“; das ist noch kein Alarm.
+SICHERUNGSDIENST = re.compile(r"^(pi-abbild@[\w-]*|kontakte-sicherung|kalender-sicherung|backupdrive)\.service$")
 # Was pi-abbild gerade tut, genau so, wie es das schreibt; anderes schickt der Melder nicht weiter.
 SCHRITT = re.compile(r"Schritt [1-5] von 5: [A-Za-zÄÖÜäöüß ]{3,40}?(?: \(\d{1,4},\d GB\)|: \d{1,4},\d GB von etwa \d{1,4},\d GB)?")
 # Warum ein Lauf von pi-abbild gescheitert ist, als Stichwort: Die Meldung selbst kann Pfade enthalten und bleibt auf dem Pi.
@@ -512,18 +523,29 @@ def angemeldet(pfad):
         return None
 
 
+def ortszeit(text):
+    """Unixzeit aus einer Zeit, wie backupdrive-websites und kalender-sicherung sie vermerken (Ortszeit, auf die Sekunde); sonst None."""
+    try:
+        return int(datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%S").timestamp())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def vor(zeit, jetzt):
+    """Wie lange ein Zeitpunkt her ist, den die Statusseite mit Uhrzeit zeigt. Sie zeigt nur Minuten, darum zählt die Mitte seiner Minute:
+    Lag er in deren letzter Sekunde, sprang die Uhrzeit sonst je nach Bruchteil der Sekunde und Laufzeit der Meldung zwischen zwei Minuten
+    (das Website-Archiv vom 24.12.2026: mal 13:43, mal 13:44 Uhr). So darf auch die Uhr der Statusseite etwas vor- oder nachgehen."""
+    return max(0, int(jetzt - (int(zeit) // 60 * 60 + 30)))
+
+
 def websites_zustand():
     """Was backupdrive-websites nach seinem letzten Versuch vermerkt hat, nur die Teile, die weitergehen dürfen: das Ergebnis, wann
     (Unixzeit), welches Archiv, wie viele Datenbanken, Dateien und Lücken. Die Texte der Lücken, Hinweise und Meldungen nennen Ordner und
     Datenbanken und bleiben auf dem Pi."""
     z = json_lesen(WEBSITES_ZUSTAND)
-    try:
-        versuch = int(datetime.datetime.strptime(z["versuch"], "%Y-%m-%dT%H:%M:%S").timestamp())     # Ortszeit, wie das Programm sie schreibt
-    except (KeyError, TypeError, ValueError, OverflowError):
-        versuch = None
     zahl = lambda wert: wert if type(wert) is int and 0 <= wert < 10**9 else None       # noqa: E731
     luecken = z.get("luecken")
-    return {"da": bool(z), "ergebnis": z.get("ergebnis") if z.get("ergebnis") in WEBSITES_ERGEBNIS else None, "versuch": versuch,
+    return {"da": bool(z), "ergebnis": z.get("ergebnis") if z.get("ergebnis") in ERGEBNISSE else None, "versuch": ortszeit(z.get("versuch")),
             "datei": z.get("datei") if type(z.get("datei")) is str else None, "datenbanken": zahl(z.get("datenbanken")),
             "dateien": zahl(z.get("dateien")), "luecken": len(luecken) if type(luecken) is list else None}
 
@@ -554,14 +576,84 @@ def websites(jetzt):
         werte["tage"] = max(0, (datetime.date.fromtimestamp(jetzt) - tag).days)
         try:
             info = os.stat(os.path.join(WEBSITES_ORDNER, name))
-            werte.update(alter=max(0, int(jetzt - info.st_mtime)), bytes=info.st_size)
+            werte.update(alter=vor(info.st_mtime, jetzt), bytes=info.st_size)
         except OSError:
             pass
         if z["datei"] == name:
             werte.update({k: z[k] for k in ("datenbanken", "dateien") if z[k] is not None})
     if z["ergebnis"] and z["versuch"]:
-        werte.update(ergebnis=z["ergebnis"], versuch_alter=max(0, int(jetzt - z["versuch"])))
+        werte.update(ergebnis=z["ergebnis"], versuch_alter=vor(z["versuch"], jetzt))
         if z["ergebnis"] == "unvollstaendig" and z["luecken"] is not None:
+            werte["luecken"] = z["luecken"]
+    return werte
+
+
+def kalender_zustand():
+    """Was kalender-sicherung nach seinem letzten Versuch vermerkt hat, in fester Form: das Ergebnis und wann (Unixzeit), von welchem Tag
+    der Stand ist, ob er vollständig ist und wann er geholt wurde, je Kalender Dateiname, Größe und Zahl der Einträge, wie viele Kalender
+    fehlten. Weiter gehen davon nur Zahlen und Zeiten. Die Dateinamen tragen die Namen der Kalender und dienen nur dem Abgleich mit dem
+    Ordner von BackupDrive. Die Namen selbst, die Texte der Lücken, Hinweise und Meldungen und die Fingerabdrücke der Adressen bleiben auf
+    dem Pi."""
+    z = json_lesen(KALENDER_ZUSTAND)
+    zahl = lambda wert: wert if type(wert) is int and 0 <= wert < 10**9 else None       # noqa: E731
+    kalender = []
+    for k in z.get("kalender") if type(z.get("kalender")) is list else []:
+        teile = (k.get("datei"), zahl(k.get("bytes")), zahl(k.get("eintraege"))) if isinstance(k, dict) else (None,)
+        if type(teile[0]) is not str or None in teile:
+            kalender = None                                              # nicht zu lesen: Dann passt der Vermerk zu keinem Stand
+            break
+        kalender.append(teile)
+    luecken = z.get("luecken")
+    return {"da": bool(z), "ergebnis": z.get("ergebnis") if z.get("ergebnis") in ERGEBNISSE else None, "versuch": ortszeit(z.get("versuch")),
+            "stand": z.get("stand"), "vollstaendig": z.get("vollstaendig") is True, "geholt": ortszeit(z.get("geholt")), "kalender": kalender,
+            "luecken": len(luecken) if type(luecken) is list else None}
+
+
+def kalender_dateien(ordner):
+    """Name und Größe der Kalenderdateien eines Stands; geöffnet wird keine. None: nicht zu lesen."""
+    try:
+        with os.scandir(ordner) as eintraege:
+            return {(x.name, x.stat(follow_symlinks=False).st_size) for x in eintraege if x.name.endswith(".ics") and x.is_file(follow_symlinks=False)}
+    except OSError:
+        return None
+
+
+def kalender(e, jetzt):
+    """Die Google-Kalender aus BackupDrive (einmal im Monat): der neueste vollständige Stand im Ordner von BackupDrive, also in OneDrive
+    (wie viele Tage alt; beschreibt der Vermerk von kalender-sicherung genau diesen Stand, auch wann er geholt wurde und wie viele Kalender
+    und Einträge er hat), wie viele Stände es gibt, wie der letzte Versuch ausging und ob die Zeitschaltung von kalender-sicherung an ist.
+    None: nicht eingerichtet. Die Tage zählt der Melder wie backupdrive-kalender, nach dem Datum im Namen. Die Kalenderdateien öffnet er
+    nie, er vergleicht nur Namen und Größen."""
+    try:
+        with os.scandir(KALENDER_ORDNER) as eintraege:
+            ordner = [(x.name, x.path) for x in eintraege if x.is_dir(follow_symlinks=False)]
+    except OSError:
+        ordner = None
+    z = kalender_zustand()
+    uhr = zeitschaltung(e.get(KALENDER_UHR))
+    if ordner is None and not z["da"] and uhr is None:
+        return None
+    voll = []
+    for name, pfad in ordner or []:
+        treffer = KALENDER_NAME.match(name)
+        if treffer and not treffer[2]:
+            try:
+                voll.append((datetime.date.fromisoformat(treffer[1]), pfad))
+            except ValueError:
+                continue                                                 # kein Tag: zählt nicht
+    werte = {"uhr": uhr or "aus", "staende": len(voll)}
+    if voll:
+        tag, pfad = max(voll)
+        werte["tage"] = max(0, (datetime.date.fromtimestamp(jetzt) - tag).days)
+        # Gleich sind sie fast immer. Nach „sudo kalender-sicherung jetzt“ beschreibt der Vermerk bis zum nächsten Lauf von BackupDrive
+        # einen neueren Stand vom selben Tag; dessen Zahlen gehören nicht zu dem in OneDrive.
+        if z["vollstaendig"] and z["stand"] == tag.isoformat() and z["kalender"] and kalender_dateien(pfad) == {(d, b) for d, b, _ in z["kalender"]}:
+            werte.update(kalender=len(z["kalender"]), eintraege=sum(n for _, _, n in z["kalender"]))
+            if z["geholt"]:
+                werte["alter"] = vor(z["geholt"], jetzt)
+    if z["ergebnis"] and z["versuch"]:
+        werte.update(ergebnis=z["ergebnis"], versuch_alter=vor(z["versuch"], jetzt))
+        if z["ergebnis"] == "unvollstaendig" and z["luecken"]:
             werte["luecken"] = z["luecken"]
     return werte
 
@@ -609,9 +701,9 @@ def platte(punkt, kennung):
 
 def sicherungen(jetzt):
     """Die Sicherungen (None: keine eingerichtet) und, solange ihre Platte eingehängt ist, deren Größe und freier Platz."""
-    e = einheiten([n for uhr, dienste in SICHERUNGEN.values() for n in (uhr, *dienste)])
+    e = einheiten([n for uhr, dienste in SICHERUNGEN.values() for n in (uhr, *dienste)] + [KALENDER_UHR])
     werte = {"abbild": abbild(e, konf_lesen(ABBILD_KONF), jetzt), "kontakte": kontakte(e, jetzt), "backupdrive": backupdrive(jetzt),
-             "websites": websites(jetzt)}
+             "websites": websites(jetzt), "kalender": kalender(e, jetzt)}
     werte = {name: wert for name, wert in werte.items() if wert}
     platz = {}
     if werte:
@@ -837,6 +929,20 @@ def sicherungen_text(s, zeit):
         else:
             stand = "1 Stand" if w["staende"] == 1 else f"{w['staende']} Stände"
             teile.append(f"Websites vom {um(w['alter']) if 'alter' in w else '?'} ({stand}{versuch})")
+    k = s.get("kalender")
+    if k:
+        versuch = {"gescheitert": ", letzter Versuch gescheitert", "unvollstaendig": ", letzter Versuch unvollständig"}.get(k.get("ergebnis"), "")
+        if "tage" not in k:
+            teile.append("Kalender: KEIN VOLLSTÄNDIGER STAND (Näheres: kalender-sicherung stand)")
+        elif k["tage"] >= KALENDER_ALT_TAGE:
+            teile.append(f"Kalender SEIT {k['tage']} TAGEN OHNE NEUEN STAND (Näheres: kalender-sicherung stand)")
+        else:
+            stand = "1 Stand" if k["staende"] == 1 else f"{k['staende']} Stände"
+            inhalt = f"{k['kalender']} Kalender, {tausender(k['eintraege'])} Einträge, " if "eintraege" in k else ""
+            vom = um(k["alter"]) if "alter" in k else f"{datetime.date.fromtimestamp(zeit) - datetime.timedelta(k['tage']):%d.%m.}"
+            teile.append(f"Kalender vom {vom} ({inhalt}{stand}{versuch})")
+        if k.get("uhr") != "an":
+            teile.append("Zeitschaltung Kalender AUS")
     if s.get("platte"):
         teile.append({"da": "Platte da", "steckt": "Platte NICHT EINGEHÄNGT", "fehlt": "Platte FEHLT"}[s["platte"]])
     return " · ".join(teile)
@@ -844,6 +950,11 @@ def sicherungen_text(s, zeit):
 
 def komma(zahl, stellen=1):
     return "?" if zahl is None else f"{zahl:.{stellen}f}".replace(".", ",")
+
+
+def tausender(zahl):
+    """Ab fünf Stellen mit Punkten wie in „kalender-sicherung stand“: 13.540; kürzere wie bisher: 2913."""
+    return f"{zahl:,}".replace(",", ".") if zahl >= 10000 else str(zahl)
 
 
 def stand():

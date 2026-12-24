@@ -191,10 +191,39 @@ function naechstes_websites(array $x, ?array $b, int $gemeldet, int $jetzt): str
     return $lauf === null ? '' : 'nächstes ' . demnaechst($lauf, $jetzt);
 }
 
+/**
+ * Wann der nächste Stand der Google-Kalender kommt: kalender-sicherung holt ihn ab dem Ersten des Monats nach dem neuesten vollständigen,
+ * in OneDrive ist er nach dem nächsten Lauf von BackupDrive. Ist er schon fällig, sagt dessen Zeitschaltung, wann.
+ *
+ * @param array<string, mixed> $x
+ * @param array<string, mixed>|null $b
+ */
+function naechster_kalender(array $x, ?array $b, int $gemeldet, int $jetzt): string
+{
+    if (($x['uhr'] ?? 'an') !== 'an' || ($b !== null && $b['uhr'] !== 'an')) {
+        return '';                                       // ohne Zeitschaltung kommt keiner; das sagt der Eintrag selbst bzw. „BackupDrive“
+    }
+    $lauf = isset($b['uhr_in']) ? $gemeldet + (int) $b['uhr_in'] : null;
+    if (isset($x['tage'])) {
+        $neuester = (int) strtotime(date('Y-m-d', $gemeldet) . ' 12:00 -' . (int) $x['tage'] . ' days');
+        $faellig = (int) strtotime(date('Y-m-01', $neuester) . ' 12:00 +1 month');
+        if (date('Y-m-d', $faellig) > date('Y-m-d', $jetzt) && ($lauf === null || date('Y-m-d', $faellig) > date('Y-m-d', $lauf))) {
+            return 'nächster ab ' . date('d.m.', $faellig);
+        }
+    }
+    return $lauf === null ? '' : 'nächster ' . demnaechst($lauf, $jetzt);
+}
+
 /** Byte wie bei backupdrive-websites: „31,4 MB“. */
 function megabyte(int $bytes): string
 {
     return komma($bytes / 1e6, 1) . ' MB';
+}
+
+/** Ab fünf Stellen mit Punkten wie in „kalender-sicherung stand“: „13.540“; kürzere wie bisher: „2913“. */
+function tausender(int $zahl): string
+{
+    return $zahl >= 10000 ? number_format($zahl, 0, ',', '.') : (string) $zahl;
 }
 
 /**
@@ -327,6 +356,41 @@ function sicherungen_angaben(array $s, int $gemeldet, int $jetzt, int $laeuft, c
                 $x['staende'] === 1 ? '1 Stand' : $x['staende'] . ' Stände',
                 $versuch,
                 $naechstes,
+            ]), $markiert, null, $naeheres);
+        }
+    }
+    if (isset($s['kalender'])) {
+        // Florian (24.12.2026): die Google-Kalender aus BackupDrive, einmal im Monat, direkt unter den Websites. Orange erst, wenn der
+        // neueste vollständige Stand 40 Tage alt ist oder es keinen gibt; ein gescheiterter Versuch steht nur da.
+        $x = $s['kalender'];
+        $lage = kalender_lage($x);
+        $markiert = $hinweis('kalender-keins', 'kalender-alt');
+        $ergebnis = $x['ergebnis'] ?? 'vollstaendig';
+        $versuch = '';
+        if ($ergebnis !== 'vollstaendig') {
+            $fehlt = isset($x['luecken']) && $x['luecken'] > 0
+                ? ', ' . ($x['luecken'] === 1 ? "1\u{a0}Kalender\u{a0}fehlt" : $x['luecken'] . "\u{a0}Kalender\u{a0}fehlen") : '';
+            $versuch = 'letzter Versuch ' . ($ergebnis === 'gescheitert' ? 'gescheitert' : 'unvollständig')
+                . ' (' . $zusammen($wann((int) $x['versuch_alter'])) . $fehlt . ')';
+        }
+        $inhalt = implode(', ', array_filter([
+            isset($x['kalender']) ? $x['kalender'] . ' Kalender' : '',
+            isset($x['eintraege']) ? ($x['eintraege'] === 1 ? '1 Eintrag' : tausender((int) $x['eintraege']) . ' Einträge') : '',
+        ], 'strlen'));
+        $uhr = ($x['uhr'] ?? 'an') === 'an' ? '' : 'Zeitschaltung ist aus';
+        $naechster = $zusammen(naechster_kalender($x, $s['backupdrive'] ?? null, $gemeldet, $jetzt));
+        $naeheres = $markiert || $versuch !== '' ? 'Näheres: kalender-sicherung stand' : '';
+        if ($lage === 'keins') {
+            $angaben[] = angabe('Kalender', 'noch kein Stand', $dazu([$versuch, $uhr, $naechster]), $markiert, null, $naeheres);
+        } else {
+            $wert = isset($x['alter']) ? $wann((int) $x['alter'])
+                : date('d.m.Y', (int) strtotime(date('Y-m-d', $gemeldet) . ' 12:00 -' . (int) $x['tage'] . ' days'));
+            $angaben[] = angabe('Kalender', $wert, $dazu([
+                $inhalt,
+                $x['staende'] === 1 ? '1 Stand' : $x['staende'] . ' Stände',
+                $versuch,
+                $uhr,
+                $naechster,
             ]), $markiert, null, $naeheres);
         }
     }

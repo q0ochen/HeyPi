@@ -1,8 +1,8 @@
 #!/bin/bash
-# statusmonitor-einrichten.sh, Fassung 1.7 (24.12.2026): der Statusmonitor für den 1337-Pi
+# statusmonitor-einrichten.sh, Fassung 1.8 (24.12.2026): der Statusmonitor für den 1337-Pi
 #   Statusseite bei lima-city (Ordner /status): eine Zeile in Grün, Orange oder Rot, dazu RSS; über HeyPi auch die Werte dahinter
 #   Melder am Pi (Benutzerdienst statusmelder): schickt ihr alle 2 Minuten Auslastung, Internet, Dienste (mit dem Dateifach),
-#   Stabilität und Sicherungen (mit BackupDrive und den Websites)
+#   Stabilität und Sicherungen (mit BackupDrive, den Websites und den Google-Kalendern)
 # Aufruf ohne sudo:
 #   bash ~/Claude/statusmonitor-einrichten.sh           einrichten oder erneuern (ein zweiter Lauf schadet nicht)
 #   bash ~/Claude/statusmonitor-einrichten.sh stand     was der Pi meldet und was die Seite zeigt
@@ -54,7 +54,7 @@ auspacken() {
   cp -r "$hier/web" "$hier/pi" "$T/"
 }
 
-sag "== Statusmonitor einrichten (Skript 1.7), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
+sag "== Statusmonitor einrichten (Skript 1.8), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
 for p in python3 rsync ssh ssh-keygen curl systemctl journalctl; do command -v $p >/dev/null || aus "$p fehlt"; done
 auspacken && [ -f "$T/web/kern.php" ] && [ -f "$T/web/einblicke.js" ] && [ -f "$T/web/daten/.htaccess" ] && python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$T/pi/statusmelder" || aus "Das Skript ist beschädigt"
 FASSUNG="$(sed -n "s/^const FASSUNG = '\(.*\)';/\1/p" "$T/web/kern.php")"
@@ -121,24 +121,28 @@ gut "Dienst läuft und startet mit dem Pi"
 # Die Sicherungen liest der Melder nur (Zustandsdateien und systemd); ist eine eingerichtet, muss er sie sehen.
 BD="$HOME/.config/systemd/user/backupdrive.timer"
 WS="$HOME/.local/state/backupdrive/websites.json"; WO="$HOME/.local/share/backupdrive/Backup/Websites"
-if [ -x /usr/local/bin/pi-abbild ] || [ -s /var/log/kontakte-sicherung.status ] || [ -e "$BD" ] || [ -e "$WS" ] || [ -d "$WO" ]; then
+KS=/var/backups/kalender/stand.json; KO="$HOME/.local/share/backupdrive/Backup/Kalender"
+HINWEIS=""
+if [ -x /usr/local/bin/pi-abbild ] || [ -s /var/log/kontakte-sicherung.status ] || [ -e "$BD" ] || [ -e "$WS" ] || [ -d "$WO" ] || [ -e "$KS" ] || [ -d "$KO" ]; then
   SICH="$("$P" stand | sed -n 's/^  Sicherungen  //p')"
   [ -n "$SICH" ] || aus "Der Melder sieht die Sicherungen nicht"
   [ ! -e "$BD" ] || grep -q "BackupDrive" <<<"$SICH" || aus "Der Melder sieht BackupDrive nicht"
   { [ ! -e "$WS" ] && [ ! -d "$WO" ]; } || grep -q "Websites" <<<"$SICH" || aus "Der Melder sieht die Websites nicht"
+  { [ ! -e "$KS" ] && [ ! -d "$KO" ]; } || grep -q "Kalender" <<<"$SICH" || aus "Der Melder sieht die Kalender nicht"
   gut "Sicherungen: $SICH"
+  # Den Vermerk von kalender-sicherung dürfen root und dieser Benutzer lesen; ohne ihn fehlen Uhrzeit, Kalender und Einträge.
+  [ ! -e "$KS" ] || [ -r "$KS" ] || HINWEIS="den Vermerk von kalender-sicherung darf der Melder nicht lesen, Claude Bescheid geben"
 fi
 # Die Platte soll schlafen dürfen. Ihren freien Platz fragt der Melder nur beim Dateisystem ab; ob sie dabei wirklich in Ruhe bleibt,
 # zeigt ihr Zähler im Kernel. Spricht die Abfrage sie an, lässt der Melder sie ab sofort weg; ungeprüft auch: Sonst weckte er sie
 # womöglich alle 2 Minuten, auch nachts.
-HINWEIS=""
 PP="$("$P" platte-pruefen)"
 case $? in
   0) rm -f "$E/ohne-platte"; gut "$PP";;
-  1) touch "$E/ohne-platte"; HINWEIS="den freien Platz der Platte zeigt die Seite nicht, Claude Bescheid geben"
+  1) touch "$E/ohne-platte"; HINWEIS="${HINWEIS:+$HINWEIS; }den freien Platz der Platte zeigt die Seite nicht, Claude Bescheid geben"
      sag "  FEHLER  $PP; ab jetzt fragt der Melder ihn nicht mehr";;
   3) sag "  –       Platte: $PP";;
-  *) touch "$E/ohne-platte"; HINWEIS="den freien Platz der Platte zeigt die Seite erst nach einer Prüfung, das Skript später noch einmal starten"
+  *) touch "$E/ohne-platte"; HINWEIS="${HINWEIS:+$HINWEIS; }den freien Platz der Platte zeigt die Seite erst nach einer Prüfung, das Skript später noch einmal starten"
      sag "  –       Platte: $PP; ungeprüft fragt der Melder den Platz nicht";;
 esac
 "$P" stand | tail -n +2 | tee -a "$B"
