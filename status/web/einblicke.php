@@ -170,6 +170,34 @@ function naechstes_abbild(array $a, int $gemeldet, int $jetzt): string
 }
 
 /**
+ * Wann das nächste Archiv der Websites kommt. Gebaut wird es im Lauf von BackupDrive, sobald das neueste vollständige sieben Tage alt
+ * ist; vorher sagt die Zeitschaltung von BackupDrive, wann der Lauf ist, der es baut.
+ *
+ * @param array<string, mixed> $x
+ * @param array<string, mixed>|null $b
+ */
+function naechstes_websites(array $x, ?array $b, int $gemeldet, int $jetzt): string
+{
+    if ($b !== null && $b['uhr'] !== 'an') {
+        return '';                                       // ohne Zeitschaltung kommt keins; das sagt der Eintrag „BackupDrive“
+    }
+    $lauf = isset($b['uhr_in']) ? $gemeldet + (int) $b['uhr_in'] : null;
+    if (isset($x['tage'])) {
+        $faellig = (int) strtotime(date('Y-m-d', $gemeldet) . ' 12:00 +' . max(0, WEBSITES_ABSTAND - (int) $x['tage']) . ' days');
+        if (date('Y-m-d', $faellig) > date('Y-m-d', $jetzt) && ($lauf === null || date('Y-m-d', $faellig) > date('Y-m-d', $lauf))) {
+            return 'nächstes am ' . date('d.m.', $faellig);
+        }
+    }
+    return $lauf === null ? '' : 'nächstes ' . demnaechst($lauf, $jetzt);
+}
+
+/** Byte wie bei backupdrive-websites: „31,4 MB“. */
+function megabyte(int $bytes): string
+{
+    return komma($bytes / 1e6, 1) . ' MB';
+}
+
+/**
  * Die Sicherungen: wann zuletzt, was als Nächstes kommt, was gerade läuft. Markiert ist, was auch die Zeile sagt.
  *
  * @param array<string, mixed> $s
@@ -184,6 +212,10 @@ function sicherungen_angaben(array $s, int $gemeldet, int $jetzt, int $laeuft, c
     };
     $dazu = function (array $teile): string {
         return implode(' · ', array_filter($teile, 'strlen'));
+    };
+    // Am Handy bricht „12:35 Uhr“ sonst mitten in der Uhrzeit um („gestern, 12:35“ / „Uhr“).
+    $zusammen = function (string $text): string {
+        return str_replace(' Uhr', "\u{a0}Uhr", $text);
     };
     if (isset($s['abbild'])) {
         $a = $s['abbild'];
@@ -252,17 +284,50 @@ function sicherungen_angaben(array $s, int $gemeldet, int $jetzt, int $laeuft, c
         if ($lage === 'aktiv') {
             $angaben[] = angabe('BackupDrive', 'läuft gerade', $dazu($hinten), $markiert);
         } elseif ($lage === 'fehler') {
-            $wo = ['bauen' => 'beim Bauen der Datei', 'hochladen' => 'beim Hochladen'][$b['schritt'] ?? ''] ?? '';
-            $angaben[] = angabe('BackupDrive', 'gescheitert', $dazu(array_merge([
+            $wo = ['bauen' => 'beim Bauen der Datei', 'websites' => 'beim Bauen der Websites', 'hochladen' => 'beim Hochladen'][$b['schritt'] ?? ''] ?? '';
+            $angaben[] = angabe('BackupDrive', 'gescheitert', $zusammen($dazu(array_merge([
                 trim((isset($b['lauf_alter']) ? $wann((int) $b['lauf_alter']) : '') . ' ' . $wo),
                 isset($b['gut_alter']) ? 'letzte gute ' . $wann((int) $b['gut_alter']) : '',
-            ], $hinten)), $markiert, null, 'Näheres: bash ~/Claude/30-backupdrive.sh stand');
+            ], $hinten))), $markiert, null,
+                'Näheres: ' . (($b['schritt'] ?? '') === 'websites' ? 'backupdrive-websites stand' : 'bash ~/Claude/30-backupdrive.sh stand'));
         } elseif ($lage === 'keins') {
             $angaben[] = angabe('BackupDrive', 'noch kein Stand', $dazu($hinten), $markiert);
         } else {
             $was = isset($b['karten']) ? ($b['karten'] === 1 ? '1 Karte' : $b['karten'] . ' Karten') . ' in OneDrive' : 'Kontakte in OneDrive';
             $staende = isset($b['staende']) ? ($b['staende'] === 1 ? '1 Stand' : $b['staende'] . ' Stände') : '';
             $angaben[] = angabe('BackupDrive', $wann((int) $b['gut_alter']), $dazu(array_merge([$was, $staende], $hinten)), $markiert);
+        }
+    }
+    if (isset($s['websites'])) {
+        // Florian (24.12.2026): die Websites aus BackupDrive, einmal pro Woche, im Kasten „Sicherungen“.
+        $x = $s['websites'];
+        $lage = websites_lage($x);
+        $markiert = $hinweis('websites-keins', 'websites-alt');
+        $ergebnis = $x['ergebnis'] ?? 'vollstaendig';
+        $versuch = '';
+        if ($ergebnis !== 'vollstaendig') {
+            $fehlt = isset($x['luecken']) && $x['luecken'] > 0 ? ', ' . ($x['luecken'] === 1 ? "1\u{a0}Teil\u{a0}fehlt" : $x['luecken'] . "\u{a0}Teile\u{a0}fehlen") : '';
+            $versuch = 'letzter Versuch ' . ($ergebnis === 'gescheitert' ? 'gescheitert' : 'unvollständig')
+                . ' (' . $zusammen($wann((int) $x['versuch_alter'])) . $fehlt . ')';
+        }
+        $inhalt = implode(', ', array_filter([
+            isset($x['datenbanken']) ? ($x['datenbanken'] === 1 ? '1 Datenbank' : $x['datenbanken'] . ' Datenbanken') : '',
+            isset($x['dateien']) ? ($x['dateien'] === 1 ? '1 Datei' : $x['dateien'] . ' Dateien') : '',
+        ], 'strlen'));
+        $naechstes = $zusammen(naechstes_websites($x, $s['backupdrive'] ?? null, $gemeldet, $jetzt));
+        $naeheres = $markiert || $versuch !== '' ? 'Näheres: backupdrive-websites stand' : '';
+        if ($lage === 'keins') {
+            $angaben[] = angabe('Websites', 'noch keins', $dazu([$versuch, $naechstes]), $markiert, null, $naeheres);
+        } else {
+            $wert = isset($x['alter']) ? $wann((int) $x['alter'])
+                : date('d.m.Y', (int) strtotime(date('Y-m-d', $gemeldet) . ' 12:00 -' . (int) $x['tage'] . ' days'));
+            $angaben[] = angabe('Websites', $wert, $dazu([
+                isset($x['bytes']) ? megabyte((int) $x['bytes']) : '',
+                $inhalt,
+                $x['staende'] === 1 ? '1 Stand' : $x['staende'] . ' Stände',
+                $versuch,
+                $naechstes,
+            ]), $markiert, null, $naeheres);
         }
     }
     if (isset($s['platte'])) {

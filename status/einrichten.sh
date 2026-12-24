@@ -1,8 +1,8 @@
 #!/bin/bash
-# statusmonitor-einrichten.sh, Fassung 1.6 (23.12.2026): der Statusmonitor für den 1337-Pi
+# statusmonitor-einrichten.sh, Fassung 1.7 (24.12.2026): der Statusmonitor für den 1337-Pi
 #   Statusseite bei lima-city (Ordner /status): eine Zeile in Grün, Orange oder Rot, dazu RSS; über HeyPi auch die Werte dahinter
 #   Melder am Pi (Benutzerdienst statusmelder): schickt ihr alle 2 Minuten Auslastung, Internet, Dienste (mit dem Dateifach),
-#   Stabilität und Sicherungen (mit BackupDrive)
+#   Stabilität und Sicherungen (mit BackupDrive und den Websites)
 # Aufruf ohne sudo:
 #   bash ~/Claude/statusmonitor-einrichten.sh           einrichten oder erneuern (ein zweiter Lauf schadet nicht)
 #   bash ~/Claude/statusmonitor-einrichten.sh stand     was der Pi meldet und was die Seite zeigt
@@ -54,7 +54,7 @@ auspacken() {
   cp -r "$hier/web" "$hier/pi" "$T/"
 }
 
-sag "== Statusmonitor einrichten (Skript 1.6), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
+sag "== Statusmonitor einrichten (Skript 1.7), $(date '+%d.%m.%Y %H:%M') auf $(hostname)"
 for p in python3 rsync ssh ssh-keygen curl systemctl journalctl; do command -v $p >/dev/null || aus "$p fehlt"; done
 auspacken && [ -f "$T/web/kern.php" ] && [ -f "$T/web/einblicke.js" ] && [ -f "$T/web/daten/.htaccess" ] && python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$T/pi/statusmelder" || aus "Das Skript ist beschädigt"
 FASSUNG="$(sed -n "s/^const FASSUNG = '\(.*\)';/\1/p" "$T/web/kern.php")"
@@ -120,10 +120,12 @@ warten 60 laeuft || aus "Der Dienst meldet nicht: $(journalctl --user -u statusm
 gut "Dienst läuft und startet mit dem Pi"
 # Die Sicherungen liest der Melder nur (Zustandsdateien und systemd); ist eine eingerichtet, muss er sie sehen.
 BD="$HOME/.config/systemd/user/backupdrive.timer"
-if [ -x /usr/local/bin/pi-abbild ] || [ -s /var/log/kontakte-sicherung.status ] || [ -e "$BD" ]; then
+WS="$HOME/.local/state/backupdrive/websites.json"; WO="$HOME/.local/share/backupdrive/Backup/Websites"
+if [ -x /usr/local/bin/pi-abbild ] || [ -s /var/log/kontakte-sicherung.status ] || [ -e "$BD" ] || [ -e "$WS" ] || [ -d "$WO" ]; then
   SICH="$("$P" stand | sed -n 's/^  Sicherungen  //p')"
   [ -n "$SICH" ] || aus "Der Melder sieht die Sicherungen nicht"
   [ ! -e "$BD" ] || grep -q "BackupDrive" <<<"$SICH" || aus "Der Melder sieht BackupDrive nicht"
+  { [ ! -e "$WS" ] && [ ! -d "$WO" ]; } || grep -q "Websites" <<<"$SICH" || aus "Der Melder sieht die Websites nicht"
   gut "Sicherungen: $SICH"
 fi
 # Die Platte soll schlafen dürfen. Ihren freien Platz fragt der Melder nur beim Dateisystem ab; ob sie dabei wirklich in Ruhe bleibt,

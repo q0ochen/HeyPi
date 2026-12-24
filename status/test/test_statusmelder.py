@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Prüft den Melder des Pi mit Attrappen: python3 status/test/test_statusmelder.py"""
+import datetime
 import http.server
 import importlib.machinery
 import importlib.util
@@ -74,6 +75,9 @@ class Grundlage(unittest.TestCase):
         # BackupDrive: Ordner der Stände und Anmeldung im Probeordner (angelegt nur in den Tests, die sie brauchen)
         m.BACKUPDRIVE_STAENDE = os.path.join(self.w, "home/.local/share/backupdrive/Backup/Kontakte")
         m.BACKUPDRIVE_ANMELDUNG = os.path.join(self.w, "home/.config/backupdrive/refresh_token")
+        # Die Websites (ab 1.6): Archive und der Vermerk von backupdrive-websites, auch im Probeordner
+        m.WEBSITES_ORDNER = os.path.join(self.w, "home/.local/share/backupdrive/Backup/Websites")
+        m.WEBSITES_ZUSTAND = os.path.join(self.w, "home/.local/state/backupdrive/websites.json")
         datei(m.EINHAENGUNGEN, "29 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw\n")
         datei(m.BOOT_ID, "6f1c2e0a-93d4-4b55-8c1e-2a7d5e9f0b31\n")
         datei(m.UPTIME, "3700.12 14000.00\n")
@@ -563,12 +567,15 @@ Sync with Microsoft OneDrive is complete
 Finished backupdrive.service - Backup Drive: Sicherungen nach OneDrive /Backup hochladen.
 X''')
 
-    def lauf(self, ende=None, beginn=None, ergebnis="success", zustand=None, haupt=None, uhr=("active", "enabled")):
-        """Was systemd über den letzten Lauf weiß, in Sekunden vor jetzt: Beginn, Ende und wann das Hochladen begann (ExecStart)."""
+    def lauf(self, ende=None, beginn=None, ergebnis="success", zustand=None, haupt=None, uhr=("active", "enabled"), hochgeladen=None):
+        """Was systemd über den letzten Lauf weiß, in Sekunden vor jetzt: Beginn, Ende und wann das Hochladen begann (ExecStart).
+        `hochgeladen`: wie das Hochladen endete (ExecMainCode 1 = beendet, ExecMainStatus = Rückgabewert)."""
         vor = lambda s: "" if s is None else f"@{self.jetzt - s}"                    # noqa: E731
+        ende_haupt = {} if hochgeladen is None else {"ExecMainCode": "1", "ExecMainStatus": str(hochgeladen)}
         self.einheit("backupdrive.timer", ActiveState=uhr[0], UnitFileState=uhr[1], NextElapseUSecRealtime=f"@{self.jetzt + 7200}")
         self.einheit("backupdrive.service", ActiveState=zustand or ("inactive" if ergebnis == "success" else "failed"), UnitFileState="static",
-                     Result=ergebnis, InactiveExitTimestamp=vor(beginn), InactiveEnterTimestamp=vor(ende), ExecMainStartTimestamp=vor(haupt))
+                     Result=ergebnis, InactiveExitTimestamp=vor(beginn), InactiveEnterTimestamp=vor(ende), ExecMainStartTimestamp=vor(haupt),
+                     **ende_haupt)
 
     def b(self):
         w = self.m.Sammler().werte(True)
@@ -718,6 +725,179 @@ X''')
             self.assertEqual(self.m.sicherungen_text({"backupdrive": self.b()}, time.time()), soll, lauf)
         os.unlink(self.m.BACKUPDRIVE_ANMELDUNG)
         self.assertTrue(self.m.sicherungen_text({"backupdrive": self.b()}, time.time()).endswith("BackupDrive NICHT ANGEMELDET"))
+
+
+class Websites(BackupDrive):
+    """Die Websites aus BackupDrive (ab 1.6): Namen und Größen der Archive und was backupdrive-websites über seinen letzten Versuch
+    vermerkt. Die Archive öffnet der Melder nie; von den Texten im Vermerk (Lücken, Hinweise, Meldung) geht nichts weiter."""
+    GEHEIM = ("websites-20", "DB000000001", "xy_statistik", "geheimer-ordner", "connect to host")
+
+    def setUp(self):
+        super().setUp()
+        self.ordner = self.m.WEBSITES_ORDNER
+        os.makedirs(self.ordner)
+        self.heute = datetime.date.fromtimestamp(self.jetzt)
+        self.archiv(0, 31397384)                                                  # das erste: heute, wie am 24.12.2026
+        self.vermerk(0, ergebnis="vollstaendig", datei=self.name(0), bytes=31397384, dateien=2913, datenbanken=3, luecken=[],
+                     hinweise=["DB000000001: Tabelle xy_statistik hat 50000 Zeilen"])
+        bisher = self.m.open
+
+        def bewacht(pfad, *a, **k):
+            if str(pfad).startswith(self.ordner):
+                raise AssertionError(f"geöffnet: {pfad}")
+            return bisher(pfad, *a, **k)
+        self.m.open = bewacht
+
+    def name(self, tage, unvollstaendig=False):
+        return f"websites-{self.heute - datetime.timedelta(tage)}{'-unvollstaendig' if unvollstaendig else ''}.zip"
+
+    def archiv(self, tage, groesse=1000, unvollstaendig=False, vor=None):
+        """Ein Archiv vom Tag vor `tage` Tagen, so groß wie `groesse` (ohne Inhalt), geschrieben vor `vor` Sekunden."""
+        pfad = os.path.join(self.ordner, self.name(tage, unvollstaendig))
+        datei(pfad, "")
+        os.truncate(pfad, groesse)
+        zeit = self.jetzt - (tage * 86400 + 600 if vor is None else vor)
+        os.utime(pfad, (zeit, zeit))
+        return pfad
+
+    def vermerk(self, vor, **felder):
+        """websites.json, wie backupdrive-websites es nach einem Versuch schreibt; `versuch` in Ortszeit, vor `vor` Sekunden."""
+        versuch = datetime.datetime.fromtimestamp(self.jetzt - vor).isoformat(timespec="seconds")
+        datei(self.m.WEBSITES_ZUSTAND, json.dumps({"versuch": versuch, **felder}, indent=1) + "\n", 0o600)
+
+    def ws(self):
+        w = self.m.Sammler().werte(True)
+        text = json.dumps(w)
+        for geheim in self.GEHEIM:
+            self.assertNotIn(geheim, text)                                         # keine Namen, keine Texte aus dem Vermerk
+        return (w.get("sicherungen") or {}).get("websites")
+
+    def test_das_erste_archiv(self):
+        w = self.ws()
+        self.assertEqual({k: w[k] for k in ("staende", "tage", "bytes", "datenbanken", "dateien", "ergebnis")},
+                         {"staende": 1, "tage": 0, "bytes": 31397384, "datenbanken": 3, "dateien": 2913, "ergebnis": "vollstaendig"})
+        self.assertAlmostEqual(w["alter"], 600, delta=3)
+        self.assertAlmostEqual(w["versuch_alter"], 0, delta=3)
+        self.assertNotIn("luecken", w)
+
+    def test_nur_vollstaendige_zaehlen(self):
+        for tage in (7, 14, 21):
+            self.archiv(tage)
+        self.archiv(1, unvollstaendig=True)                                         # eins, dem etwas fehlt: zählt nicht
+        for name in ("websites-2026-13-45.zip", "websites-2026-12-24.zip.teil", "notiz.txt", "websites-2026-12-24-alt.zip"):
+            datei(os.path.join(self.ordner, name), "")
+        w = self.ws()
+        self.assertEqual((w["staende"], w["tage"], w["bytes"]), (4, 0, 31397384))
+
+    def test_unvollstaendig_nach_einer_woche(self):
+        os.unlink(os.path.join(self.ordner, self.name(0)))
+        self.archiv(8, 30000000)
+        self.archiv(0, 20000000, unvollstaendig=True)
+        self.vermerk(0, ergebnis="unvollstaendig", datei=self.name(0, True), bytes=20000000, dateien=1500, datenbanken=2,
+                     luecken=["DB000000001: connect to host failed", "geheimer-ordner/data: mit 900 MB zu groß"], hinweise=[])
+        w = self.ws()
+        self.assertEqual((w["staende"], w["tage"], w["bytes"], w["ergebnis"], w["luecken"]), (1, 8, 30000000, "unvollstaendig", 2))
+        for name in ("datenbanken", "dateien"):                                     # die gehören zum unvollständigen
+            self.assertNotIn(name, w)
+
+    def test_gescheitert(self):
+        self.vermerk(60, ergebnis="gescheitert", meldung="ssh: connect to host ssh.example.org port 22: DB000000001")
+        w = self.ws()
+        self.assertEqual((w["staende"], w["tage"], w["ergebnis"]), (1, 0, "gescheitert"))
+        self.assertAlmostEqual(w["versuch_alter"], 60, delta=3)
+        for name in ("datenbanken", "dateien", "luecken"):
+            self.assertNotIn(name, w)
+
+    def test_kein_archiv(self):
+        os.unlink(os.path.join(self.ordner, self.name(0)))
+        self.vermerk(60, ergebnis="gescheitert", meldung="nach 10 Minuten nicht fertig")
+        self.assertEqual({k: v for k, v in self.ws().items() if k != "versuch_alter"}, {"staende": 0, "ergebnis": "gescheitert"})
+        os.rmdir(self.ordner)                                                       # nur noch der Vermerk
+        self.assertEqual(self.ws()["staende"], 0)
+
+    def test_nicht_eingerichtet(self):
+        os.unlink(os.path.join(self.ordner, self.name(0)))
+        os.rmdir(self.ordner)
+        os.unlink(self.m.WEBSITES_ZUSTAND)
+        self.lauf(ende=3600, beginn=3613, haupt=3604)
+        w = self.m.Sammler().werte(True)
+        self.assertNotIn("websites", w["sicherungen"])
+        self.assertIn("backupdrive", w["sicherungen"])
+
+    def test_tage_nach_dem_namen(self):
+        os.unlink(os.path.join(self.ordner, self.name(0)))
+        self.archiv(2, vor=30 * 3600)                                               # vorgestern gebaut, vor 30 Stunden geschrieben
+        w = self.ws()
+        self.assertEqual(w["tage"], 2)
+        self.assertAlmostEqual(w["alter"], 30 * 3600, delta=3)
+        self.archiv(-1)                                                             # eins von morgen (Uhr verstellt): nicht in der Zukunft
+        self.assertEqual(self.ws()["tage"], 0)
+
+    def test_unsinn_im_vermerk(self):
+        datei(self.m.WEBSITES_ZUSTAND, json.dumps({"versuch": "gestern", "ergebnis": "toll", "datei": 5, "datenbanken": "3", "dateien": -1,
+                                                     "luecken": "DB000000001"}))
+        w = self.ws()
+        self.assertEqual(set(w), {"staende", "tage", "alter", "bytes"})
+        for unsinn in ('["a"]', "{halb", ""):
+            datei(self.m.WEBSITES_ZUSTAND, unsinn)
+            self.assertEqual(self.ws()["staende"], 1)
+        self.vermerk(60, ergebnis="vollstaendig", datei=self.name(0), datenbanken=True, dateien=10**12)
+        self.assertEqual(set(self.ws()), {"staende", "tage", "alter", "bytes", "ergebnis", "versuch_alter"})
+        self.vermerk(60, ergebnis="DB000000001", datei=self.name(0), datenbanken=3)      # ein Ergebnis, das es nicht gibt, geht nicht weiter
+        self.assertEqual(set(self.ws()), {"staende", "tage", "alter", "bytes", "datenbanken"})
+
+    def test_backupdrive_scheitert_an_den_websites(self):
+        # Scheitert der Bau der Websites, startet das Hochladen nicht; der Vermerk entstand in diesem Lauf.
+        self.lauf(ende=86400, beginn=86413, haupt=86404, hochgeladen=0)
+        self.b()
+        self.vermerk(61, ergebnis="gescheitert", meldung="nach 10 Minuten nicht fertig")
+        self.lauf(ende=60, beginn=675, ergebnis="exit-code", haupt=86404, hochgeladen=0)
+        b = self.b()
+        self.assertEqual((b["ergebnis"], b["schritt"]), ("fehler", "websites"))
+        self.assertEqual(self.m.json_lesen(os.path.join(self.m.GEDAECHTNIS, "backupdrive.json"))["schritt"], "websites")
+        self.lauf(zustand="inactive")                                               # gemerkt auch über einen Neustart
+        self.assertEqual(self.b()["schritt"], "websites")
+
+    def test_ein_alter_vermerk_ist_es_nicht(self):
+        self.vermerk(3 * 86400, ergebnis="gescheitert", meldung="x")              # die Websites waren es vor drei Tagen
+        self.lauf(ende=60, beginn=75, ergebnis="exit-code", haupt=86404, hochgeladen=0)
+        self.assertEqual(self.b()["schritt"], "bauen")
+        self.vermerk(70, ergebnis="vollstaendig", datei=self.name(0))              # gebaut, dann scheiterten die Kontakte? Dann nicht sie
+        self.lauf(ende=50, beginn=80, ergebnis="exit-code", haupt=86404, hochgeladen=0)
+        self.assertEqual(self.b()["schritt"], "bauen")
+
+    def test_pruefung_nach_dem_hochladen(self):
+        # Das Hochladen klappte, erst „backupdrive-websites pruefen“ meldete einen Fehler: Die Kontakte sind oben, BackupDrive ist gut.
+        self.lauf(ende=60, beginn=75, ergebnis="exit-code", haupt=70, hochgeladen=0)
+        b = self.b()
+        self.assertEqual((b["ergebnis"], b["karten"]), ("ok", 870))
+        self.assertNotIn("schritt", b)
+        self.assertAlmostEqual(b["gut_alter"], 60, delta=3)
+        self.lauf(ende=30, beginn=45, ergebnis="exit-code", haupt=40, hochgeladen=3)  # das Hochladen selbst scheiterte
+        b = self.b()
+        self.assertEqual((b["ergebnis"], b["schritt"]), ("fehler", "hochladen"))
+        self.lauf(ende=20, beginn=25, ergebnis="timeout", haupt=23)               # abgebrochen: kein Rückgabewert, gescheitert
+        self.assertEqual(self.b()["ergebnis"], "fehler")
+
+    def test_stand_nennt_die_websites(self):
+        um = time.strftime("%d.%m. %H:%M", time.localtime(self.jetzt - 600))
+        text = lambda: self.m.sicherungen_text({"websites": self.ws()}, self.jetzt)          # noqa: E731
+        self.assertEqual(text(), f"Websites vom {um} (1 Stand)")
+        self.vermerk(60, ergebnis="gescheitert", meldung="x")
+        self.assertEqual(text(), f"Websites vom {um} (1 Stand, letzter Versuch gescheitert)")
+        self.archiv(7)
+        self.vermerk(60, ergebnis="unvollstaendig", datei=self.name(0, True), luecken=["a", "b"])
+        self.assertEqual(text(), f"Websites vom {um} (2 Stände, letzter Versuch unvollständig)")
+        os.unlink(os.path.join(self.ordner, self.name(0)))
+        os.unlink(os.path.join(self.ordner, self.name(7)))
+        self.archiv(10)
+        self.assertEqual(text(), "Websites SEIT 10 TAGEN OHNE NEUES ARCHIV (Näheres: backupdrive-websites stand)")
+        os.unlink(os.path.join(self.ordner, self.name(10)))
+        self.assertEqual(text(), "Websites: KEIN VOLLSTÄNDIGES ARCHIV (Näheres: backupdrive-websites stand)")
+        self.vermerk(61, ergebnis="gescheitert", meldung="x")
+        self.lauf(ende=60, beginn=675, ergebnis="exit-code", haupt=86404, hochgeladen=0)
+        self.assertEqual(self.m.sicherungen_text({"backupdrive": self.b()}, self.jetzt),
+                         "BackupDrive GESCHEITERT (beim Bauen der Websites, Näheres: backupdrive-websites stand)")
 
 
 class Stoerungen(Grundlage):

@@ -130,6 +130,8 @@ for (const width of [320, 360]) {
     const shown = end - ((13 * 24 + 23) * HOUR + 59 * 60_000 + 59_000);
     await page.clock.install({ time: shown - 10_000 });
     await page.goto(`/#token=${E2E_TOKEN}`);
+    // Erst anhalten, wenn der Countdown da ist (wie oben mit „.version“): Sprang die Uhr vorher, kam der Stand vom Pi manchmal nie an.
+    await expect(page.locator(".countdown-line")).toBeVisible();
     await page.clock.pauseAt(shown);
     // Breite Schrift wie auf den GitHub-Rechnern (DejaVu Sans), damit auch hier auffällt, was dort umbricht.
     await page.evaluate(() => document.documentElement.style.setProperty("font-family", '"DejaVu Sans", sans-serif'));

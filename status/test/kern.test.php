@@ -32,6 +32,15 @@ $sich = function (array $anders) use ($sg): array { return ['sicherungen' => arr
 // BackupDrive, wenn alles gut ist: heute um 12:35 Uhr, 870 Karten, 2 Stände in OneDrive (ab Melder 1.5).
 $bd = ['uhr' => 'an', 'aktiv' => false, 'ergebnis' => 'ok', 'lauf_alter' => 17400, 'gut_alter' => 17400, 'karten' => 870, 'staende' => 2, 'angemeldet' => true, 'uhr_in' => 69300];
 $mit_bd = function (array $anders = []) use ($sich, $bd): array { return $sich(['backupdrive' => $anders + $bd]); };
+// Die Websites (ab Melder 1.6), wenn alles gut ist: das erste Archiv heute um 13:43 Uhr, wie am 24.12.2026 am Pi.
+$ws = ['staende' => 1, 'tage' => 0, 'alter' => 13320, 'bytes' => 31397384, 'datenbanken' => 3, 'dateien' => 2913, 'ergebnis' => 'vollstaendig', 'versuch_alter' => 13318];
+$mit_ws = function (array $anders = [], array $bd_anders = []) use ($mit_bd, $ws): array {
+    return array_replace_recursive($mit_bd($bd_anders), ['sicherungen' => ['websites' => $anders + $ws]]);
+};
+// Ein Archiv vor `$tage` Tagen um 13:43 Uhr; der letzte Versuch war heute um 12:35 Uhr und hat es nicht gebaut.
+$alt_ws = function (int $tage, array $anders = []) use ($ws): array {
+    return $anders + ['alter' => $tage * 86400 + 13320, 'tage' => $tage, 'datenbanken' => null, 'dateien' => null, 'versuch_alter' => 17400] + $ws;
+};
 $zeile = function (array $anders) use ($mit, $jetzt): string { return zeile(deuten($mit($anders), $jetzt)); };
 
 // --- Deuten -----------------------------------------------------------------------------------------------------
@@ -131,7 +140,22 @@ $faelle = array_merge($faelle, [
     [$mit_bd(['ergebnis' => 'fehler', 'schritt' => 'hochladen', 'lauf_alter' => 600, 'angemeldet' => false]), 'BackupDrive gescheitert (+1)'],
     [$mit_bd(['ergebnis' => 'fehler', 'lauf_alter' => 600]) + ['laeuft' => 120], 'BackupDrive gescheitert'],     // gleich nach dem Start: bleibt
 ]);
+// Die Websites (ab Melder 1.6): Orange erst, wenn das neueste vollständige Archiv zehn Tage alt ist. Ein einzelner gescheiterter Versuch
+// davor ist kein Alarm (backup-drive.md, Abschnitt „Für den Statusmonitor“).
+$faelle = array_merge($faelle, [
+    [$mit_ws(), 'Alles in Ordnung'],
+    [$mit_ws($alt_ws(9)), 'Alles in Ordnung'],
+    [$mit_ws($alt_ws(10)), 'Websites seit 10 Tagen ohne neues Archiv'],
+    [$mit_ws($alt_ws(8, ['ergebnis' => 'gescheitert'])), 'Alles in Ordnung'],
+    [$mit_ws($alt_ws(8, ['ergebnis' => 'unvollstaendig', 'luecken' => 2])), 'Alles in Ordnung'],
+    [$mit_ws(['staende' => 0, 'tage' => null, 'alter' => null, 'bytes' => null, 'datenbanken' => null, 'dateien' => null, 'ergebnis' => 'gescheitert', 'versuch_alter' => 600]),
+        'Websites: noch kein vollständiges Archiv'],
+    [$mit_ws(['staende' => 0, 'tage' => null, 'ergebnis' => null, 'versuch_alter' => null]), 'Websites: noch kein vollständiges Archiv'],
+    [$mit_ws($alt_ws(8, ['ergebnis' => 'gescheitert']), ['ergebnis' => 'fehler', 'schritt' => 'websites', 'lauf_alter' => 600]), 'BackupDrive gescheitert'],
+    [$mit_ws($alt_ws(11), ['ergebnis' => 'fehler', 'schritt' => 'websites', 'lauf_alter' => 600]), 'BackupDrive gescheitert (+1)'],
+]);
 foreach ($faelle as $i => [$anders, $soll]) gleich($zeile($anders), $soll, "Fall $i " . json_encode($anders));
+gleich(array_column(deuten($mit($mit_ws($alt_ws(12))), $jetzt), 'id'), ['websites-alt'], 'eigener Hinweis, auch wenn die Zahl wächst');
 gleich(zeile(deuten($mit(['sauber' => false, 'laeuft' => 7200]), strtotime('2026-12-20 01:00'))), 'Unerwarteter Neustart: gestern, 23:00 Uhr', 'Neustart gestern');
 
 // Fehlt ein Wert (z. B. vcgencmd antwortet nicht), ist das kein Alarm; Unsinn fällt weg.
@@ -279,16 +303,19 @@ gleich(einblicke($stand(), $jetzt)['sicherungen'], [], 'ohne Sicherungen kein Ab
 gleich(strpos(einblicke_html($stand(), $jetzt), 'Sicherungen'), false, 'ohne Sicherungen keine Karte');
 gleich(strpos(einblicke_html($stand($sich([])), $jetzt), '<h2>Sicherungen</h2>') !== false, true, 'mit Sicherungen eine Karte');
 
+// „⍽“: ein geschütztes Leerzeichen, damit „12:35 Uhr“ am Handy nicht mitten in der Uhrzeit umbricht.
+$nb = function (string $text): string { return str_replace('⍽', "\u{a0}", $text); };
+
 // BackupDrive: ein eigener Eintrag direkt unter den Kontakten (Florian, 23.12.2026), zusammengeschrieben.
 $karte_bd = function (array $anders = []) use ($stand, $jetzt, $lesen, $mit_bd): array { return $lesen(einblicke($stand($mit_bd($anders)), $jetzt)['sicherungen']); };
 gleich($karte_bd(), ['Pi-Abbild: gestern, 17:25 Uhr (Dauer 40 Min. · nächste am 25.12.)', 'Kontakte: 12:25 Uhr (870 Karten · auch auf der Platte)',
     'BackupDrive: 12:35 Uhr (870 Karten in OneDrive · 2 Stände)', 'USB-Platte: angeschlossen'], 'BackupDrive unter den Kontakten');
 gleich($karte_bd(['ergebnis' => 'fehler', 'schritt' => 'hochladen', 'lauf_alter' => 600, 'gut_alter' => 17400 + 86400])[2],
-    '!BackupDrive: gescheitert (17:15 Uhr beim Hochladen · letzte gute gestern, 12:35 Uhr · Näheres: bash ~/Claude/30-backupdrive.sh stand)', 'gescheitert beim Hochladen');
+    $nb('!BackupDrive: gescheitert (17:15⍽Uhr beim Hochladen · letzte gute gestern, 12:35⍽Uhr · Näheres: bash ~/Claude/30-backupdrive.sh stand)'), 'gescheitert beim Hochladen');
 gleich($karte_bd(['ergebnis' => 'fehler', 'schritt' => 'bauen', 'lauf_alter' => 600, 'gut_alter' => null])[2],
-    '!BackupDrive: gescheitert (17:15 Uhr beim Bauen der Datei · Näheres: bash ~/Claude/30-backupdrive.sh stand)', 'gescheitert beim Bauen, noch nie gut');
+    $nb('!BackupDrive: gescheitert (17:15⍽Uhr beim Bauen der Datei · Näheres: bash ~/Claude/30-backupdrive.sh stand)'), 'gescheitert beim Bauen, noch nie gut');
 gleich($karte_bd(['ergebnis' => 'fehler', 'schritt' => null, 'lauf_alter' => null])[2],
-    '!BackupDrive: gescheitert (letzte gute 12:35 Uhr · Näheres: bash ~/Claude/30-backupdrive.sh stand)', 'gescheitert, mehr weiß der Melder nicht');
+    $nb('!BackupDrive: gescheitert (letzte gute 12:35⍽Uhr · Näheres: bash ~/Claude/30-backupdrive.sh stand)'), 'gescheitert, mehr weiß der Melder nicht');
 gleich($karte_bd(['aktiv' => true])[2], 'BackupDrive: läuft gerade', 'läuft gerade');
 gleich(strpos(einblicke_html($stand($mit_bd(['ergebnis' => 'fehler', 'schritt' => 'hochladen', 'lauf_alter' => 600])), $jetzt),
     '<small class="naeheres"><span>Näheres:</span> <span>bash</span> <span>~/Claude/30-backupdrive.sh</span> <span>stand</span></small>') !== false, true,
@@ -304,6 +331,61 @@ gleich(werte_saeubern(['sicherungen' => ['backupdrive' => ['uhr' => 'nie', 'akti
     ['backupdrive' => ['uhr' => 'aus', 'aktiv' => false, 'ergebnis' => 'keins']], 'Unsinn bei BackupDrive fällt weg');
 gleich($sortiert(werte_saeubern(['sicherungen' => ['backupdrive' => $bd]])['sicherungen']['backupdrive']), $sortiert($bd), 'was der Melder von BackupDrive schickt, kommt durch');
 gleich(werte_saeubern(['sicherungen' => ['backupdrive' => ['angemeldet' => false]]])['sicherungen']['backupdrive']['angemeldet'], false, '„nicht angemeldet“ geht nicht verloren');
+
+// Die Websites: ein eigener Eintrag unter BackupDrive (Florian, 24.12.2026), mit dem, was ein Archiv enthält, und wann das nächste kommt.
+$karte_ws = function (array $anders = [], array $bd_anders = []) use ($stand, $jetzt, $lesen, $mit_ws): array {
+    return $lesen(einblicke($stand($mit_ws($anders, $bd_anders)), $jetzt)['sicherungen']);
+};
+gleich($karte_ws(), ['Pi-Abbild: gestern, 17:25 Uhr (Dauer 40 Min. · nächste am 25.12.)', 'Kontakte: 12:25 Uhr (870 Karten · auch auf der Platte)',
+    'BackupDrive: 12:35 Uhr (870 Karten in OneDrive · 2 Stände)', 'Websites: 13:43 Uhr (31,4 MB · 3 Datenbanken, 2913 Dateien · 1 Stand · nächstes am 26.12.)',
+    'USB-Platte: angeschlossen'], 'Websites unter BackupDrive');
+gleich($karte_ws(['staende' => 4, 'tage' => 3, 'alter' => 3 * 86400 + 13320])[3],
+    'Websites: 16.12.2026, 13:43 Uhr (31,4 MB · 3 Datenbanken, 2913 Dateien · 4 Stände · nächstes am 23.12.)', 'vier Stände, das nächste in vier Tagen');
+gleich($karte_ws(['tage' => 6, 'alter' => 6 * 86400 + 13320], ['uhr_in' => 600])[3],
+    'Websites: 13.12.2026, 13:43 Uhr (31,4 MB · 3 Datenbanken, 2913 Dateien · 1 Stand · nächstes am 20.12.)', 'morgen fällig');
+gleich($karte_ws($alt_ws(7, ['staende' => 4]), ['uhr_in' => 600])[3],
+    $nb('Websites: 12.12.2026, 13:43 Uhr (31,4 MB · 4 Stände · nächstes heute, 17:35⍽Uhr)'), 'heute fällig, der Lauf kommt noch');
+gleich($karte_ws($alt_ws(7, ['staende' => 4, 'ergebnis' => 'gescheitert']))[3],
+    $nb('Websites: 12.12.2026, 13:43 Uhr (31,4 MB · 4 Stände · letzter Versuch gescheitert (12:35⍽Uhr) · nächstes morgen, 12:40⍽Uhr · Näheres: backupdrive-websites stand)'),
+    'ein gescheiterter Versuch: nicht markiert, aber wo man nachsieht');
+gleich($karte_ws($alt_ws(8, ['staende' => 4, 'ergebnis' => 'unvollstaendig', 'luecken' => 1]))[3],
+    $nb('Websites: 11.12.2026, 13:43 Uhr (31,4 MB · 4 Stände · letzter Versuch unvollständig (12:35⍽Uhr, 1⍽Teil⍽fehlt) · nächstes morgen, 12:40⍽Uhr · Näheres: backupdrive-websites stand)'),
+    'unvollständig, ein Teil fehlt');
+gleich($karte_ws($alt_ws(8, ['ergebnis' => 'unvollstaendig', 'luecken' => 3, 'versuch_alter' => 86400 + 17400]))[3],
+    $nb('Websites: 11.12.2026, 13:43 Uhr (31,4 MB · 1 Stand · letzter Versuch unvollständig (gestern, 12:35⍽Uhr, 3⍽Teile⍽fehlen) · nächstes morgen, 12:40⍽Uhr · Näheres: backupdrive-websites stand)'),
+    'unvollständig, gestern');
+gleich($karte_ws($alt_ws(12, ['staende' => 4, 'ergebnis' => 'gescheitert']))[3],
+    $nb('!Websites: 07.12.2026, 13:43 Uhr (31,4 MB · 4 Stände · letzter Versuch gescheitert (12:35⍽Uhr) · nächstes morgen, 12:40⍽Uhr · Näheres: backupdrive-websites stand)'),
+    'zu alt: markiert');
+gleich($karte_ws($alt_ws(12, ['ergebnis' => 'vollstaendig', 'versuch_alter' => 12 * 86400 + 13318]))[3],
+    $nb('!Websites: 07.12.2026, 13:43 Uhr (31,4 MB · 1 Stand · nächstes morgen, 12:40⍽Uhr · Näheres: backupdrive-websites stand)'), 'zu alt, ohne Versuch seitdem');
+gleich($karte_ws(['staende' => 0, 'tage' => null, 'ergebnis' => 'gescheitert', 'versuch_alter' => 17400])[3],
+    $nb('!Websites: noch keins (letzter Versuch gescheitert (12:35⍽Uhr) · nächstes morgen, 12:40⍽Uhr · Näheres: backupdrive-websites stand)'), 'noch keins');
+gleich($karte_ws(['tage' => 2, 'alter' => null, 'bytes' => null, 'datenbanken' => null, 'dateien' => null])[3],
+    'Websites: 17.12.2026 (1 Stand · nächstes am 24.12.)', 'nur der Name ist bekannt');
+gleich($karte_ws(['datenbanken' => 1, 'dateien' => 1, 'bytes' => 50000])[3], 'Websites: 13:43 Uhr (0,1 MB · 1 Datenbank, 1 Datei · 1 Stand · nächstes am 26.12.)', 'Einzahl');
+gleich($karte_ws([], ['uhr' => 'aus'])[3], 'Websites: 13:43 Uhr (31,4 MB · 3 Datenbanken, 2913 Dateien · 1 Stand)', 'ohne Zeitschaltung kein „nächstes“');
+gleich($karte_ws([], ['ergebnis' => 'fehler', 'schritt' => 'websites', 'lauf_alter' => 600, 'gut_alter' => 17400 + 86400])[2],
+    $nb('!BackupDrive: gescheitert (17:15⍽Uhr beim Bauen der Websites · letzte gute gestern, 12:35⍽Uhr · Näheres: backupdrive-websites stand)'),
+    'BackupDrive gescheitert an den Websites');
+gleich(strpos(einblicke_html($stand($mit_ws($alt_ws(8, ['ergebnis' => 'gescheitert']))), $jetzt), "<span>letzter Versuch gescheitert (12:35\u{a0}Uhr) ·</span>") !== false, true,
+    'die Uhrzeit bricht nicht um');
+gleich(strpos(einblicke_html($stand($mit_ws($alt_ws(12))), $jetzt),
+    '<small class="naeheres"><span>Näheres:</span> <span>backupdrive-websites</span> <span>stand</span></small>') !== false, true, 'Näheres für die Websites');
+gleich($lesen(einblicke($stand(['sicherungen' => ['websites' => $ws]]), $jetzt)['sicherungen']),
+    ['Websites: 13:43 Uhr (31,4 MB · 3 Datenbanken, 2913 Dateien · 1 Stand · nächstes am 26.12.)'], 'Websites allein');
+gleich($lesen(einblicke($stand(['sicherungen' => ['websites' => $alt_ws(8, ['ergebnis' => 'gescheitert'])]]), $jetzt)['sicherungen']),
+    [$nb('Websites: 11.12.2026, 13:43 Uhr (31,4 MB · 1 Stand · letzter Versuch gescheitert (12:35⍽Uhr) · Näheres: backupdrive-websites stand)')],
+    'allein und fällig: wann der nächste Lauf ist, weiß nur BackupDrive');
+gleich(werte_saeubern(['sicherungen' => ['websites' => ['staende' => -1, 'tage' => '3', 'alter' => 1.5, 'bytes' => 3000000000, 'datenbanken' => 3,
+    'ergebnis' => 'toll', 'versuch_alter' => 5, 'luecken' => 2, 'meldung' => 'DB000000001: keine Verbindung', 'datei' => 'websites-2026-12-24.zip', 'fremd' => 'x']]])['sicherungen'],
+    ['websites' => ['staende' => 0]], 'Unsinn bei den Websites fällt weg, Texte und Namen kommen nie durch');
+gleich(werte_saeubern(['sicherungen' => ['websites' => ['staende' => 2, 'tage' => 1, 'ergebnis' => 'vollstaendig', 'luecken' => 2]]])['sicherungen']['websites'],
+    ['staende' => 2, 'tage' => 1], 'ein Ergebnis ohne Zeit zählt nicht, Lücken nur bei „unvollständig“');
+gleich(werte_saeubern(['sicherungen' => ['websites' => ['staende' => 0, 'alter' => 500, 'bytes' => 5, 'datenbanken' => 3, 'dateien' => 4]]])['sicherungen']['websites'],
+    ['staende' => 0], 'ohne vollständiges Archiv keine Angaben dazu');
+gleich($sortiert(werte_saeubern(['sicherungen' => ['websites' => $ws]])['sicherungen']['websites']), $sortiert($ws), 'was der Melder von den Websites schickt, kommt durch');
+gleich(werte_saeubern(['sicherungen' => ['backupdrive' => ['schritt' => 'websites']]])['sicherungen']['backupdrive']['schritt'], 'websites', 'der neue Schritt kommt durch');
 
 // Das Dateifach unter „Dienste“: ein Eintrag aus zwei Diensten am Pi.
 gleich(array_column(dienste_liste($stand()), 'name'), ['HeyPi', 'Music Assistant', 'Lautsprecher', 'Druckserver', 'Webserver', 'Kontakte-Server', 'Mail-Abgleich', 'Dateifach'], 'acht Einträge');

@@ -18,7 +18,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && realpath((string) $_SERVER['SCRIPT_FIL
     exit;
 }
 
-const FASSUNG = '1.5';
+const FASSUNG = '1.6';
 const PI_NAME = '1337-Pi';
 /** So alt darf die letzte Meldung sein (Sekunden). Der Pi meldet sich alle 120 s; ein Neustart oder der Wechsel ins WLAN passt hinein. */
 const GRENZE = 360;
@@ -41,6 +41,8 @@ const ANLAUF = 600;              // so lange nach dem Start dürfen Dienste noch
 const ABBILD_SPIELRAUM = 172800; // so lange darf das Pi-Abbild über seinen Abstand (meist 7 Tage) hinaus sein: 2 Tage
 const KONTAKTE_ALT = 176400;     // die Kontakte werden täglich gesichert; ein Lauf darf ausfallen, zwei nicht (2 Tage und 1 Stunde)
 const BACKUPDRIVE_ALT = 176400;  // BackupDrive lädt sie täglich nach OneDrive: dasselbe
+const WEBSITES_ABSTAND = 7;      // Tage: so oft kommt ein neues Archiv der Websites (backupdrive-websites, Fassung 1.0)
+const WEBSITES_ALT = 10;         // Tage: ab so alt ist das neueste vollständige Archiv zu alt; ein einzelner gescheiterter Versuch davor nicht
 const LAUF_STILL = 600;          // so lange darf eine Sicherung in ihrem Zustand „laufen“, ohne dass sie zu sehen ist (sie startet gerade)
 const FEHLSCHLAG_ABSTAND = 300;  // ein Fehlschlag in systemd bis so lange nach dem letzten Eintrag des Programms gehört zu diesem
 const JAHR = 31536000;
@@ -245,7 +247,8 @@ function werte_saeubern(array $roh): array
 
 /**
  * Die Sicherungen in fester Form: das Pi-Abbild (`abbild`), die Kontakte (`kontakte`), BackupDrive (`backupdrive`, die Kontakte in
- * OneDrive) und die USB-Platte, auf die die ersten beiden schreiben.
+ * OneDrive), die Websites (`websites`, einmal pro Woche als Archiv in BackupDrive) und die USB-Platte, auf die die ersten beiden
+ * schreiben.
  * Zeiten kommen als Alter in Sekunden, wie alles vom Pi: Seine Uhr und die des Webspace müssen nicht übereinstimmen.
  *
  * @param mixed $roh
@@ -306,13 +309,31 @@ function sicherungen_saeubern($roh): array
             'uhr' => $wahl($b['uhr'] ?? null, ['an', 'aus']) ?? 'aus',
             'aktiv' => ($b['aktiv'] ?? false) === true,
             'ergebnis' => $wahl($b['ergebnis'] ?? null, ['ok', 'fehler']) ?? 'keins',
-            'schritt' => $wahl($b['schritt'] ?? null, ['bauen', 'hochladen']),
+            'schritt' => $wahl($b['schritt'] ?? null, ['bauen', 'websites', 'hochladen']),
             'lauf_alter' => $zahl($b['lauf_alter'] ?? null),
             'gut_alter' => $zahl($b['gut_alter'] ?? null),
             'karten' => $zahl($b['karten'] ?? null, 1000000),
             'staende' => $zahl($b['staende'] ?? null, 100000),
             'angemeldet' => is_bool($b['angemeldet'] ?? null) ? $b['angemeldet'] : null,
             'uhr_in' => $zahl($b['uhr_in'] ?? null),
+        ]);
+    }
+    // Seit Fassung 1.6: die Websites bei lima-city. Vom Pi kommen nur Zahlen und das Ergebnis des letzten Versuchs, keine Namen.
+    if (is_array($roh['websites'] ?? null)) {
+        $x = $roh['websites'];
+        $tage = $zahl($x['tage'] ?? null, 36500);
+        $ergebnis = $wahl($x['ergebnis'] ?? null, ['vollstaendig', 'unvollstaendig', 'gescheitert']);
+        $versuch = $zahl($x['versuch_alter'] ?? null);
+        $s['websites'] = $vorhanden([
+            'staende' => $zahl($x['staende'] ?? null, 1000) ?? 0,
+            'tage' => $tage,
+            'alter' => $tage === null ? null : $zahl($x['alter'] ?? null),
+            'bytes' => $tage === null ? null : $zahl($x['bytes'] ?? null, 2000000000),
+            'datenbanken' => $tage === null ? null : $zahl($x['datenbanken'] ?? null, 10000),
+            'dateien' => $tage === null ? null : $zahl($x['dateien'] ?? null, 100000000),
+            'ergebnis' => $versuch === null ? null : $ergebnis,
+            'versuch_alter' => $ergebnis === null ? null : $versuch,
+            'luecken' => $ergebnis === 'unvollstaendig' && $versuch !== null ? $zahl($x['luecken'] ?? null, 100000) : null,
         ]);
     }
     $platte = $wahl($roh['platte'] ?? null, ['da', 'steckt', 'fehlt']);
@@ -390,6 +411,20 @@ function backupdrive_lage(array $b): string
         return 'keins';
     }
     return $b['gut_alter'] > BACKUPDRIVE_ALT ? 'alt' : 'gut';
+}
+
+/**
+ * Wie es um die Websites steht: „keins“ (kein vollständiges Archiv), „alt“ (das neueste ist zehn Tage alt oder älter) oder „gut“. Ein
+ * gescheiterter oder unvollständiger Versuch ändert daran nichts: Am nächsten Tag kommt der nächste.
+ *
+ * @param array<string, mixed> $x
+ */
+function websites_lage(array $x): string
+{
+    if (!isset($x['tage'])) {
+        return 'keins';
+    }
+    return $x['tage'] >= WEBSITES_ALT ? 'alt' : 'gut';
 }
 
 /**
@@ -529,6 +564,15 @@ function deuten(array $w, int $jetzt): array
         }
         if (($b['angemeldet'] ?? true) === false) {
             $neu('backupdrive-anmeldung', 'BackupDrive: nicht mehr angemeldet');
+        }
+    }
+    if (isset($s['websites'])) {
+        $x = $s['websites'];
+        $lage = websites_lage($x);
+        if ($lage === 'keins') {
+            $neu('websites-keins', 'Websites: noch kein vollständiges Archiv');
+        } elseif ($lage === 'alt') {
+            $neu('websites-alt', 'Websites seit ' . $x['tage'] . ' Tagen ohne neues Archiv');
         }
     }
     return $hinweise;

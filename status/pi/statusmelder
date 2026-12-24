@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""statusmelder 1.5 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
+"""statusmelder 1.6 – sagt der Statusseite alle 2 Minuten, wie es dem 1337-Pi geht.
 
 Läuft als Benutzerdienst, ohne sudo. Liest nur: Auslastung, Temperatur, Speicher, Dienste (auch das Dateifach), Kernelmeldungen, den
 Zustand des Wächters „internetstabilitaet“ und den der Sicherungen (pi-abbild, kontakte-sicherung, BackupDrive). Gedeutet wird auf der
 Statusseite (status/web/kern.php), der Pi schickt nur Werte: keine Namen, keine Adressen, keine Meldungstexte, nichts aus Musik,
 Kalender oder Kontakten. Die USB-Platte fasst er nie an (sie soll nachts ruhen): Was die Sicherungen tun, steht auf der SD-Karte und in
-systemd, und ihren freien Platz kennt der Kernel, ohne sie zu fragen. Die Stände von BackupDrive und dessen Anmeldung öffnet er nie, er
-zählt nur ihre Namen und sieht nach, ob es die Anmeldung gibt. Nach einem Neustart sagt er, wie lange der Pi aus war.
+systemd, und ihren freien Platz kennt der Kernel, ohne sie zu fragen. Die Stände von BackupDrive, seine Website-Archive und dessen
+Anmeldung öffnet er nie, er zählt nur ihre Namen und sieht nach, ob es die Anmeldung gibt. Vom Zustand der Website-Sicherung gehen nur
+Zahlen und das Ergebnis weiter. Nach einem Neustart sagt er, wie lange der Pi aus war.
 Dazu kommt von HeyPi der Fingerabdruck des Schlüssels, mit dem die Statusseite ihre Einblicke öffnet; der Schlüssel bleibt in HeyPi.
 
 Aufruf:  statusmelder stand     Werte und letzte Antwort der Statusseite zeigen
@@ -18,6 +19,7 @@ Einstellungen in ~/.config/statusmelder/: „adresse“ (Statusseite), „kopf�
 die Platte doch weckt, „ohne-platte“ (dann fragt er ihren freien Platz nicht).
 Nur Standardbibliothek. Quelle: https://github.com/q0ochen/HeyPi, Ordner status/ (CC0).
 """
+import datetime
 import json
 import os
 import re
@@ -26,7 +28,7 @@ import subprocess
 import sys
 import time
 
-FASSUNG = "1.5"
+FASSUNG = "1.6"
 TAKT = 120              # Sekunden zwischen zwei Meldungen
 NOCHMAL = 20            # nach einer gescheiterten Meldung; nach drei Minuten ohne Erfolg im Minutentakt
 KERNEL_TAKT = 600       # so oft die Kernelmeldungen durchsehen (das Journal zu lesen kostet am meisten)
@@ -74,6 +76,14 @@ BACKUPDRIVE_ANMELDUNG = os.path.join(HEIM, ".config/backupdrive/refresh_token") 
 BACKUPDRIVE_STAND = re.compile(r"^kontakte-\d{4}-\d{2}-\d{2}\.vcf$")
 # So schreibt das Bauprogramm jeden Stand ins Journal; nur die Zahl geht weiter.
 BACKUPDRIVE_KARTEN = re.compile(r"^kontakte-\d{4}-\d{2}-\d{2}\.vcf: (\d{1,7}) Karten, ")
+# Die Websites bei lima-city (seit 24.12.2026, aus dem BackupDrive-Chat): einmal pro Woche ein ZIP nach OneDrive /Backup/Websites. Gebaut
+# wird es im selben Dienst (backupdrive-websites als weitere ExecStartPre-Zeile), nach dem Hochladen prüft „backupdrive-websites pruefen“
+# (ExecStartPost), ob in zehn Tagen ein vollständiges Archiv dazukam. Vollständig sind nur Archive ohne „-unvollstaendig“ im Namen.
+WEBSITES_ORDNER = os.path.join(HEIM, ".local/share/backupdrive/Backup/Websites")       # = ~/Claude/BackupDrive/Websites
+WEBSITES_ZUSTAND = os.path.join(HEIM, ".local/state/backupdrive/websites.json")        # schreibt backupdrive-websites nach jedem Versuch
+WEBSITES_NAME = re.compile(r"^websites-(\d{4}-\d{2}-\d{2})(-unvollstaendig)?\.zip$")
+WEBSITES_ERGEBNIS = ("vollstaendig", "unvollstaendig", "gescheitert")
+WEBSITES_ALT_TAGE = 10      # so alt darf das neueste vollständige Archiv werden, dann ist es zu alt (wie „backupdrive-websites pruefen“)
 # Scheitert eine Sicherung, sagt das ihr eigener Abschnitt; als „weiterer Dienst ausgefallen“ zählt sie nicht.
 SICHERUNGSDIENST = re.compile(r"^(pi-abbild@[\w-]*|kontakte-sicherung|backupdrive)\.service$")
 # Was pi-abbild gerade tut, genau so, wie es das schreibt; anderes schickt der Melder nicht weiter.
@@ -305,7 +315,7 @@ def einheiten(namen, benutzer=False):
     """Zustand von systemd-Einheiten in einem Aufruf: Name → Eigenschaften. `benutzer`: die Einheiten des Benutzers."""
     ebene = ["--user"] if benutzer else []
     eigenschaften = ("Id,LoadState,ActiveState,UnitFileState,NextElapseUSecRealtime,StateChangeTimestamp,"
-                     "Result,InactiveExitTimestamp,InactiveEnterTimestamp,ExecMainStartTimestamp")
+                     "Result,InactiveExitTimestamp,InactiveEnterTimestamp,ExecMainStartTimestamp,ExecMainCode,ExecMainStatus")
     aus = befehl("systemctl", *ebene, "show", "--timestamp=unix", "-p", eigenschaften, *namen) or ""
     if "Id=" not in aus:
         aus = befehl("systemctl", *ebene, "show", "-p", eigenschaften, *namen) or ""
@@ -421,8 +431,11 @@ def backupdrive(jetzt):
 
     Wann ein Lauf endete, steht in InactiveEnterTimestamp, ob er gelang, in Result. ExecMainExitTimestamp taugt dafür nicht: Scheitert
     schon das Bauen (ExecStartPre), startet das Hochladen nicht, und dort bliebe die Zeit des Laufs davor stehen. Ob das Hochladen dran
-    war, zeigt ExecMainStartTimestamp. Beim Neustart des Pi vergisst systemd das alles; darum merkt sich der Melder den letzten Lauf, den
-    letzten guten und dessen Kartenzahl (je Lauf einmal aus dem Journal gelesen). Weiß er gar nichts, gilt der neueste Stand im Ordner."""
+    war, zeigt ExecMainStartTimestamp. Endete das Hochladen gut (ExecMainStatus 0) und scheiterte erst die Prüfung der Websites danach,
+    ist alles oben: Der Lauf zählt als gut, das zu alte Archiv zeigt der Eintrag „Websites“. Scheiterte das Bauen und hat die Sicherung
+    der Websites in dieser Zeit „gescheitert“ vermerkt, lag es an ihr (Schritt „websites“), sonst an den Kontakten („bauen“).
+    Beim Neustart des Pi vergisst systemd das alles; darum merkt sich der Melder den letzten Lauf, den letzten guten und dessen
+    Kartenzahl (je Lauf einmal aus dem Journal gelesen). Weiß er gar nichts, gilt der neueste Stand im Ordner."""
     e = einheiten(list(BACKUPDRIVE), benutzer=True)
     uhr = zeitschaltung(e.get(BACKUPDRIVE[0]))
     try:
@@ -437,9 +450,13 @@ def backupdrive(jetzt):
     d = e.get(BACKUPDRIVE[1], {})
     beginn, ende = unix(d.get("InactiveExitTimestamp")), unix(d.get("InactiveEnterTimestamp"))
     if ende and d.get("ActiveState") in ("inactive", "failed") and (beginn is None or ende >= beginn) and ende != g["ende"]:
-        gut = d.get("Result") == "success"                                  # „failed“ heißt immer: Result ist etwas anderes
         hochladen = beginn is not None and (unix(d.get("ExecMainStartTimestamp")) or 0) >= beginn
-        g.update(ende=ende, ergebnis="ok" if gut else "fehler", schritt=None if gut else "hochladen" if hochladen else "bauen")
+        oben = hochladen and d.get("ExecMainCode") == "1" and d.get("ExecMainStatus") == "0"
+        gut = d.get("Result") == "success" or oben                          # „failed“ heißt immer: Result ist etwas anderes
+        w = websites_zustand()
+        websites = w["ergebnis"] == "gescheitert" and w["versuch"] is not None and (beginn or ende) - 5 <= w["versuch"] <= ende + 5
+        g.update(ende=ende, ergebnis="ok" if gut else "fehler",
+                 schritt=None if gut else "hochladen" if hochladen else "websites" if websites else "bauen")
         if gut:
             g.update(gut=ende, karten=karten_im_journal(beginn or ende - 3600, ende))
     if g != alt:
@@ -468,7 +485,7 @@ def backupdrive_gedaechtnis(alt):
         return wert if type(wert) is int and wert > 0 else None
     karten = alt.get("karten")
     return {"ende": zeit(alt.get("ende")), "ergebnis": alt.get("ergebnis") if alt.get("ergebnis") in ("ok", "fehler") else None,
-            "schritt": alt.get("schritt") if alt.get("schritt") in ("bauen", "hochladen") else None, "gut": zeit(alt.get("gut")),
+            "schritt": alt.get("schritt") if alt.get("schritt") in ("bauen", "websites", "hochladen") else None, "gut": zeit(alt.get("gut")),
             "karten": karten if type(karten) is int and karten >= 0 else None}
 
 
@@ -493,6 +510,60 @@ def angemeldet(pfad):
         return False
     except OSError:
         return None
+
+
+def websites_zustand():
+    """Was backupdrive-websites nach seinem letzten Versuch vermerkt hat, nur die Teile, die weitergehen dürfen: das Ergebnis, wann
+    (Unixzeit), welches Archiv, wie viele Datenbanken, Dateien und Lücken. Die Texte der Lücken, Hinweise und Meldungen nennen Ordner und
+    Datenbanken und bleiben auf dem Pi."""
+    z = json_lesen(WEBSITES_ZUSTAND)
+    try:
+        versuch = int(datetime.datetime.strptime(z["versuch"], "%Y-%m-%dT%H:%M:%S").timestamp())     # Ortszeit, wie das Programm sie schreibt
+    except (KeyError, TypeError, ValueError, OverflowError):
+        versuch = None
+    zahl = lambda wert: wert if type(wert) is int and 0 <= wert < 10**9 else None       # noqa: E731
+    luecken = z.get("luecken")
+    return {"da": bool(z), "ergebnis": z.get("ergebnis") if z.get("ergebnis") in WEBSITES_ERGEBNIS else None, "versuch": versuch,
+            "datei": z.get("datei") if type(z.get("datei")) is str else None, "datenbanken": zahl(z.get("datenbanken")),
+            "dateien": zahl(z.get("dateien")), "luecken": len(luecken) if type(luecken) is list else None}
+
+
+def websites(jetzt):
+    """Die Websites aus BackupDrive (einmal pro Woche): das neueste vollständige Archiv (wie alt, wie viele Tage, wie groß, und wenn der
+    letzte Versuch es gebaut hat, wie viele Datenbanken und Dateien darin sind), wie viele es gibt und wie der letzte Versuch ausging.
+    None: nicht eingerichtet. Die Archive selbst öffnet der Melder nie, er liest nur ihre Namen und Größen. Die Tage zählt er wie
+    backupdrive-websites: nach dem Datum im Namen."""
+    try:
+        namen = os.listdir(WEBSITES_ORDNER)
+    except OSError:
+        namen = None
+    z = websites_zustand()
+    if namen is None and not z["da"]:
+        return None
+    voll = []
+    for name in namen or []:
+        treffer = WEBSITES_NAME.match(name)
+        if treffer and not treffer[2]:
+            try:
+                voll.append((datetime.date.fromisoformat(treffer[1]), name))
+            except ValueError:
+                continue                                                 # kein Tag: zählt nicht
+    werte = {"staende": len(voll)}
+    if voll:
+        tag, name = max(voll)
+        werte["tage"] = max(0, (datetime.date.fromtimestamp(jetzt) - tag).days)
+        try:
+            info = os.stat(os.path.join(WEBSITES_ORDNER, name))
+            werte.update(alter=max(0, int(jetzt - info.st_mtime)), bytes=info.st_size)
+        except OSError:
+            pass
+        if z["datei"] == name:
+            werte.update({k: z[k] for k in ("datenbanken", "dateien") if z[k] is not None})
+    if z["ergebnis"] and z["versuch"]:
+        werte.update(ergebnis=z["ergebnis"], versuch_alter=max(0, int(jetzt - z["versuch"])))
+        if z["ergebnis"] == "unvollstaendig" and z["luecken"] is not None:
+            werte["luecken"] = z["luecken"]
+    return werte
 
 
 def eingehaengt(punkt):
@@ -539,7 +610,8 @@ def platte(punkt, kennung):
 def sicherungen(jetzt):
     """Die Sicherungen (None: keine eingerichtet) und, solange ihre Platte eingehängt ist, deren Größe und freier Platz."""
     e = einheiten([n for uhr, dienste in SICHERUNGEN.values() for n in (uhr, *dienste)])
-    werte = {"abbild": abbild(e, konf_lesen(ABBILD_KONF), jetzt), "kontakte": kontakte(e, jetzt), "backupdrive": backupdrive(jetzt)}
+    werte = {"abbild": abbild(e, konf_lesen(ABBILD_KONF), jetzt), "kontakte": kontakte(e, jetzt), "backupdrive": backupdrive(jetzt),
+             "websites": websites(jetzt)}
     werte = {name: wert for name, wert in werte.items() if wert}
     platz = {}
     if werte:
@@ -743,8 +815,10 @@ def sicherungen_text(s, zeit):
         if b.get("aktiv"):
             teile.append("BackupDrive läuft")
         elif b.get("ergebnis") == "fehler":
-            wo = "beim Hochladen" if b.get("schritt") == "hochladen" else "beim Bauen"
-            teile.append(f"BackupDrive GESCHEITERT ({wo}, Näheres: bash ~/Claude/30-backupdrive.sh stand)")
+            wo, wer = {"hochladen": ("beim Hochladen", "bash ~/Claude/30-backupdrive.sh stand"),
+                       "websites": ("beim Bauen der Websites", "backupdrive-websites stand")}.get(b.get("schritt"),
+                                                                                              ("beim Bauen", "bash ~/Claude/30-backupdrive.sh stand"))
+            teile.append(f"BackupDrive GESCHEITERT ({wo}, Näheres: {wer})")
         elif "gut_alter" in b:
             teile.append(f"BackupDrive {um(b['gut_alter'])} in Ordnung ({b.get('staende', '?')} Stände)")
         else:
@@ -753,6 +827,16 @@ def sicherungen_text(s, zeit):
             teile.append("Zeitschaltung BackupDrive AUS")
         if b.get("angemeldet") is False:
             teile.append("BackupDrive NICHT ANGEMELDET")
+    w = s.get("websites")
+    if w:
+        versuch = {"gescheitert": ", letzter Versuch gescheitert", "unvollstaendig": ", letzter Versuch unvollständig"}.get(w.get("ergebnis"), "")
+        if "tage" not in w:
+            teile.append("Websites: KEIN VOLLSTÄNDIGES ARCHIV (Näheres: backupdrive-websites stand)")
+        elif w["tage"] >= WEBSITES_ALT_TAGE:
+            teile.append(f"Websites SEIT {w['tage']} TAGEN OHNE NEUES ARCHIV (Näheres: backupdrive-websites stand)")
+        else:
+            stand = "1 Stand" if w["staende"] == 1 else f"{w['staende']} Stände"
+            teile.append(f"Websites vom {um(w['alter']) if 'alter' in w else '?'} ({stand}{versuch})")
     if s.get("platte"):
         teile.append({"da": "Platte da", "steckt": "Platte NICHT EINGEHÄNGT", "fehlt": "Platte FEHLT"}[s["platte"]])
     return " · ".join(teile)
