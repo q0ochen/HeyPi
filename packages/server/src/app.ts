@@ -47,9 +47,9 @@ export interface AppOptions {
   readonly volume?: VolumePort;
   /** Ohne Angabe: kein Kalender eingetragen. */
   readonly calendar?: CalendarPort;
-  /** „Pi neu starten“; ohne Angabe gibt es den Knopf nicht. */
+  /** „Powerline und Pi“ bzw. ohne Adapter „Pi neu starten“; ohne Angabe gibt es den Knopf nicht. */
   readonly reboot?: RebootPort;
-  /** „Powerline neu starten“ (Adapter am Pi); ohne Angabe gibt es den Knopf nicht. */
+  /** „Nur Powerline“ (Adapter am Pi); ohne Angabe gibt es den Knopf nicht, und der Neustart startet nur den Pi. */
   readonly powerline?: PowerlinePort;
   /** Kalender (Namen), die langes OK an der Konsole am Fernseher aus- und einblendet. */
   readonly consoleHide?: readonly string[];

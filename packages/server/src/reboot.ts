@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 
-/** Startet den Pi neu (Knopf „Pi neu starten“ in der Web-App). */
+/** Startet den Pi neu (Knopf „Powerline und Pi“, ohne Adapter „Pi neu starten“ in der Web-App). */
 export interface RebootPort {
   request(): Promise<void>;
 }

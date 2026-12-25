@@ -39,7 +39,7 @@ export interface Config {
   /** Vermerk-Datei für „Pi neu starten“ (heypi-neustart.path wacht darüber); `null`: kein Knopf. */
   readonly rebootFile: string | null;
   /**
-   * „Powerline neu starten“: Vermerk (HEYPI_POWERLINE_DATEI, heypi-powerline.path wacht darüber) und die Datei, in die
+   * „Nur Powerline“: Vermerk (HEYPI_POWERLINE_DATEI, heypi-powerline.path wacht darüber) und die Datei, in die
    * heypi-powerline.service schreibt, wie es läuft (HEYPI_POWERLINE_STAND). Nur mit gültiger Adresse des Adapters in
    * HEYPI_POWERLINE; die steht nur auf dem Pi (das Repo ist öffentlich). `null`: kein Knopf.
    */

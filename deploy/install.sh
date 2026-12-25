@@ -14,8 +14,9 @@
 #   - squeezelite als Benutzerdienst des Desktop-Benutzers (spielt über PipeWire), der Systemdienst wird maskiert
 #   - Helfer heypi-lautstaerke (läuft als Desktop-Benutzer): HeyPi regelt die Lautstärke des ganzen Pi
 #   - nginx-Seite für https://hey.pi.e-ip.eu mit dem vorhandenen Zertifikat
-#   - Knöpfe „Pi neu starten“ und „Powerline neu starten“: je eine Pfad-Einheit und ein kleiner Dienst als root, HeyPi legt
-#     nur einen Vermerk an. Die Adresse des Powerline-Adapters am Kabel sucht die Einrichtung selbst (nur in heypi.env)
+#   - Knöpfe „Nur Powerline“ und „Powerline und Pi“ (ohne Adapter „Pi neu starten“): je eine Pfad-Einheit und ein kleiner
+#     Dienst als root, HeyPi legt nur einen Vermerk an. Die Adresse des Powerline-Adapters am Kabel sucht die Einrichtung
+#     selbst (nur in heypi.env)
 #   - Befehl `heypi` (status, schluessel, ma-schluessel, update …)
 #
 # Protokoll: /var/log/heypi/einrichtung.log
@@ -455,11 +456,12 @@ update_monitor_start() {
 
 install_service() {
   install -m 0644 "$HERE/heypi.service" "$UNIT"
-  # Knopf „Pi neu starten“: HeyPi legt einen Vermerk an, diese beiden Einheiten starten dann den Pi neu.
+  # Knopf „Powerline und Pi“ (ohne Adapter „Pi neu starten“): HeyPi legt einen Vermerk an, diese beiden Einheiten starten
+  # dann den Pi neu.
   install -m 0644 "$HERE/heypi-neustart.service" "$REBOOT_SERVICE"
   install -m 0644 "$HERE/heypi-neustart.path" "$REBOOT_PATH"
   rm -f "$REBOOT_FILE"
-  # Knopf „Powerline neu starten“ genauso; der Dienst darf als einziges Recht rohe Netzwerk-Rahmen schicken.
+  # Knopf „Nur Powerline“ genauso; der Dienst darf als einziges Recht rohe Netzwerk-Rahmen schicken.
   install -m 0644 "$HERE/heypi-powerline.service" "$POWERLINE_SERVICE"
   install -m 0644 "$HERE/heypi-powerline.path" "$POWERLINE_PATH"
   rm -f "$POWERLINE_FILE"
@@ -744,13 +746,13 @@ uninstall_all() {
   if [[ -f $REBOOT_PATH || -f $REBOOT_SERVICE ]]; then
     systemctl disable --now heypi-neustart.path > /dev/null 2>&1 || true
     rm -f "$REBOOT_PATH" "$REBOOT_SERVICE"
-    ok "Knopf „Pi neu starten“ entfernt"
+    ok "Knopf „Powerline und Pi“ bzw. „Pi neu starten“ entfernt"
   fi
   if [[ -f $POWERLINE_PATH || -f $POWERLINE_SERVICE ]]; then
     systemctl disable --now heypi-powerline.path > /dev/null 2>&1 || true
     systemctl stop heypi-powerline.service > /dev/null 2>&1 || true
     rm -f "$POWERLINE_PATH" "$POWERLINE_SERVICE"
-    ok "Knopf „Powerline neu starten“ entfernt"
+    ok "Knopf „Nur Powerline“ entfernt"
   fi
   rm -f "$ADMIN_CMD" "$MONITOR_CMD"
   local home

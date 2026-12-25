@@ -13,7 +13,7 @@ export const E2E_STATUS_LINK = `http://127.0.0.1:${E2E_STATUS_PORT}/#einblicke=$
 /** Vermerk für „Pi neu starten“: Der Test sieht nach, ob der Server ihn anlegt (auf dem Pi startet dann systemd neu). */
 // Fester Name: Die Tests laufen in einem anderen Prozess als der Server, der diese Datei auch liest.
 export const E2E_REBOOT_FILE = join(tmpdir(), `heypi-e2e-neustart-${E2E_PORT}`);
-/** „Powerline neu starten“: der Vermerk des Servers und die Datei, in die auf dem Pi heypi-powerline.service schreibt (hier der Test). */
+/** „Nur Powerline“: der Vermerk des Servers und die Datei, in die auf dem Pi heypi-powerline.service schreibt (hier der Test). */
 export const E2E_POWERLINE_FILE = join(tmpdir(), `heypi-e2e-powerline-${E2E_PORT}`);
 export const E2E_POWERLINE_STATE = join(tmpdir(), `heypi-e2e-powerline-${E2E_PORT}.json`);
 

@@ -70,7 +70,7 @@ export function whenLabel(time: number, now: number, zone: string): string {
   return `${date}, ${then.clock} Uhr`;
 }
 
-/** Die Zeile unter „Powerline neu starten“: wie der letzte Lauf ausging; `null`, wenn keiner bekannt ist. */
+/** Die Zeile unter „Nur Powerline“: wie der letzte Lauf ausging; `null`, wenn keiner bekannt ist. */
 export function lastPowerlineLine(state: PowerlineState | null, now: number, zone: string): string | null {
   if (state === null || isPowerlineBusy(state)) return null;
   if (!isPowerlineFinal(state)) return null;

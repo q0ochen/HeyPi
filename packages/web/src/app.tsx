@@ -604,7 +604,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   }
 
   const [latest, ...earlier] = entries;
-  /** Unter „Powerline neu starten“: wie es letztes Mal ausging. */
+  /** Unter „Nur Powerline“: wie es letztes Mal ausging. */
   const powerlineLast = lastPowerlineLine(restarts.powerline, Date.now(), ZONE);
   const pi = statusPage === null ? null : describePi(piReport, reachable);
   // Ist der Pi weg, wäre die Frage nach Heimnetz und VPN eine falsche Fährte.

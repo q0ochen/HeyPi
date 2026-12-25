@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { readPowerlineState, type PowerlineState } from "@heypi/core";
 
-/** Startet den Powerline-Adapter am Pi neu (Knopf „Neustart“ → „Powerline neu starten“) und sagt, wie es läuft. */
+/** Startet den Powerline-Adapter am Pi neu (Knopf „Neustart“ → „Nur Powerline“) und sagt, wie es läuft. */
 export interface PowerlinePort {
   /** Wie der letzte Neustart steht; `bereit`, wenn keiner bekannt ist. */
   state(): PowerlineState;

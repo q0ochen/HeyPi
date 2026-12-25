@@ -1,5 +1,5 @@
 /**
- * Neustart des Powerline-Adapters am Pi („Neustart“ → „Powerline neu starten“ in der Web-App).
+ * Neustart des Powerline-Adapters am Pi („Neustart“ → „Nur Powerline“ in der Web-App).
  *
  * HeyPi legt nur einen Vermerk an. Der Dienst heypi-powerline (root, nur mit CAP_NET_RAW) schickt dem Adapter „neu starten“
  * und schreibt in eine Datei, wie es läuft und ausgeht. Hier stehen die Zustände dieser Datei und die Sätze dazu,

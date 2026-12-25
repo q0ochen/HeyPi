@@ -67,7 +67,7 @@ describe("Einstellungen", () => {
     expect(() => loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_NEUSTART_DATEI: "neustart" })).toThrow("HEYPI_NEUSTART_DATEI");
   });
 
-  describe("„Powerline neu starten“", () => {
+  describe("„Nur Powerline“", () => {
     // Erfundene Adresse: Die echte steht nur auf dem Pi, das Repo ist öffentlich.
     const ADAPTER = "02:00:5e:10:00:01";
     const FILES = { HEYPI_POWERLINE_DATEI: "/run/heypi/powerline", HEYPI_POWERLINE_STAND: "/var/lib/heypi-powerline/stand.json" };

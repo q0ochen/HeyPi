@@ -10,11 +10,12 @@ Type=simple
 User=heypi
 Group=heypi
 EnvironmentFile=/etc/heypi/heypi.env
-# Knopf „Pi neu starten“: HeyPi legt nur diesen Vermerk an, heypi-neustart.path startet dann den Pi neu.
+# Knopf „Powerline und Pi“ (ohne Adapter „Pi neu starten“): HeyPi legt nur diesen Vermerk an, heypi-neustart.path startet
+# dann den Pi neu (und stößt vorher den Adapter an).
 RuntimeDirectory=heypi
 RuntimeDirectoryMode=0700
 Environment=HEYPI_NEUSTART_DATEI=/run/heypi/neustart
-# „Powerline neu starten“ genauso: Vermerk für heypi-powerline.path, das Ergebnis schreibt heypi-powerline.service.
+# „Nur Powerline“ genauso: Vermerk für heypi-powerline.path, das Ergebnis schreibt heypi-powerline.service.
 # Der Knopf erscheint nur, wenn HEYPI_POWERLINE in heypi.env die Adresse des Adapters trägt (sudo heypi powerline suchen).
 Environment=HEYPI_POWERLINE_DATEI=/run/heypi/powerline
 Environment=HEYPI_POWERLINE_STAND=/var/lib/heypi-powerline/stand.json

@@ -124,7 +124,7 @@ async function main(): Promise<void> {
     "HeyPi läuft",
   );
   if (!config.fakeMusic && config.musicAssistantToken === null) app.log.warn("MA_TOKEN fehlt: Music Assistant verlangt einen Zugangsschlüssel.");
-  if (config.powerlineInvalid) app.log.warn("HEYPI_POWERLINE ist keine Adresse wie 02:00:5E:10:00:01 – „Powerline neu starten“ gibt es so nicht.");
+  if (config.powerlineInvalid) app.log.warn("HEYPI_POWERLINE ist keine Adresse wie 02:00:5E:10:00:01 – „Nur Powerline“ gibt es so nicht, der Neustart startet nur den Pi.");
   if (config.calendarColors.invalid.length > 0) {
     app.log.warn({ eintraege: config.calendarColors.invalid }, "HEYPI_KALENDER_FARBEN: Einträge ohne „Name=#RRGGBB“ gelten nicht.");
   }
