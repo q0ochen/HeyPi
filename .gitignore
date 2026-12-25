@@ -12,3 +12,6 @@ playwright-report/
 
 # TV-App (tv/build.sh)
 tv/build/
+
+# Python (deploy/heypi-powerline, Tests)
+__pycache__/

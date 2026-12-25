@@ -5,6 +5,7 @@
 #   sudo bash install.sh pruefen           nur nachsehen, nichts ändern
 #   sudo bash install.sh zurueck           HeyPi entfernen; Einstellungen und Music-Assistant-Daten bleiben
 #   sudo bash install.sh zurueck --alles   zusätzlich Einstellungen, Countdown, Music-Assistant-Daten und -Abbild löschen
+#                                          (und was der letzte Neustart des Powerline-Adapters ergab)
 #
 # Was eingerichtet wird:
 #   - Pakete aus Debian: nodejs, podman, squeezelite, pipewire-alsa, curl
@@ -13,6 +14,8 @@
 #   - squeezelite als Benutzerdienst des Desktop-Benutzers (spielt über PipeWire), der Systemdienst wird maskiert
 #   - Helfer heypi-lautstaerke (läuft als Desktop-Benutzer): HeyPi regelt die Lautstärke des ganzen Pi
 #   - nginx-Seite für https://hey.pi.e-ip.eu mit dem vorhandenen Zertifikat
+#   - Knöpfe „Pi neu starten“ und „Powerline neu starten“: je eine Pfad-Einheit und ein kleiner Dienst als root, HeyPi legt
+#     nur einen Vermerk an. Die Adresse des Powerline-Adapters am Kabel sucht die Einrichtung selbst (nur in heypi.env)
 #   - Befehl `heypi` (status, schluessel, ma-schluessel, update …)
 #
 # Protokoll: /var/log/heypi/einrichtung.log
@@ -56,6 +59,12 @@ VOLUME_SOCKET=/run/heypi-lautstaerke/socket
 REBOOT_PATH=/etc/systemd/system/heypi-neustart.path
 REBOOT_SERVICE=/etc/systemd/system/heypi-neustart.service
 REBOOT_FILE=/run/heypi/neustart
+POWERLINE_PATH=/etc/systemd/system/heypi-powerline.path
+POWERLINE_SERVICE=/etc/systemd/system/heypi-powerline.service
+POWERLINE_FILE=/run/heypi/powerline
+# Was der letzte Neustart des Adapters ergab; legt systemd an (StateDirectory= in heypi-powerline.service).
+POWERLINE_DATA=/var/lib/heypi-powerline
+POWERLINE_PROGRAM=$INSTALL_ROOT/current/deploy/heypi-powerline
 NGINX_SITE=/etc/nginx/sites-available/$SERVER_NAME
 NGINX_LINK=/etc/nginx/sites-enabled/$SERVER_NAME
 ADMIN_CMD=/usr/local/sbin/heypi
@@ -330,7 +339,7 @@ install_release() {
     fi
     chown -R root:root "$target.neu"
     chmod -R u+rwX,go+rX,go-w "$target.neu"
-    chmod 0755 "$target.neu/deploy/heypi" "$target.neu/deploy/install.sh"
+    chmod 0755 "$target.neu/deploy/heypi" "$target.neu/deploy/install.sh" "$target.neu/deploy/heypi-powerline"
     rm -rf "$target"
     mv "$target.neu" "$target"
   fi
@@ -404,6 +413,18 @@ EOF
       info "Keine Statusseite unter $status_page – später eintragen: sudo heypi statusseite $status_page"
     fi
   fi
+  # Seit 0.2.20: Knopf „Neustart“ → „Powerline“. Die Adresse des Adapters am Kabel steht nur hier (das Repo ist öffentlich).
+  # Antwortet keiner (keine Powerline am Kabel, der Adapter hängt gerade, der Pi ist im WLAN), sieht das nächste Update wieder
+  # nach. Eine leere Einstellung („sudo heypi powerline aus“) bleibt leer.
+  if ! grep -q '^HEYPI_POWERLINE=' "$ENV_FILE"; then
+    local adapter
+    if adapter="$("$POWERLINE_PROGRAM" suchen 2> /dev/null)" && [[ -n $adapter ]]; then
+      printf '# Powerline-Adapter am Kabel des Pi für den Knopf „Neustart“ → „Powerline“ (sudo heypi powerline suchen|aus)\nHEYPI_POWERLINE=%s\n' "$adapter" >> "$ENV_FILE"
+      ok "Powerline-Adapter am Kabel: $adapter – die Web-App bekommt den Knopf „Powerline“"
+    else
+      info "Kein Powerline-Adapter am Kabel gefunden, darum kein Knopf „Powerline“ (später: sudo heypi powerline suchen)"
+    fi
+  fi
   chown root:heypi "$ENV_FILE"
   chmod 0640 "$ENV_FILE"
 }
@@ -437,9 +458,14 @@ install_service() {
   install -m 0644 "$HERE/heypi-neustart.service" "$REBOOT_SERVICE"
   install -m 0644 "$HERE/heypi-neustart.path" "$REBOOT_PATH"
   rm -f "$REBOOT_FILE"
+  # Knopf „Powerline neu starten“ genauso; der Dienst darf als einziges Recht rohe Netzwerk-Rahmen schicken.
+  install -m 0644 "$HERE/heypi-powerline.service" "$POWERLINE_SERVICE"
+  install -m 0644 "$HERE/heypi-powerline.path" "$POWERLINE_PATH"
+  rm -f "$POWERLINE_FILE"
   systemctl daemon-reload
   systemctl enable heypi.service > /dev/null 2>&1
   systemctl enable --now heypi-neustart.path > /dev/null 2>&1
+  systemctl enable --now heypi-powerline.path > /dev/null 2>&1
   systemctl restart heypi.service
   ok "Dienst heypi läuft neu"
 }
@@ -598,6 +624,7 @@ verify() {
     else
       warn "Knopf „Pi neu starten“ ist nicht bereit – systemctl status heypi-neustart.path"
     fi
+    verify_powerline
   else
     journalctl -u heypi -n 20 --no-pager || true
     rollback_release
@@ -626,6 +653,18 @@ verify() {
     else
       warn "HeyPi erreicht Music Assistant oder den Lautsprecher noch nicht: sudo heypi status"
     fi
+  fi
+}
+
+# Nur nachfragen: Antwortet der Adapter, den der Knopf neu starten würde? (Die Versionsfrage ändert nichts.)
+verify_powerline() {
+  [[ -n $(env_get HEYPI_POWERLINE) ]] || return 0
+  if ! systemctl is-active --quiet heypi-powerline.path; then
+    warn "Knopf „Powerline neu starten“ ist nicht bereit – systemctl status heypi-powerline.path"
+  elif HEYPI_POWERLINE="$(env_get HEYPI_POWERLINE)" "$POWERLINE_PROGRAM" probe > /dev/null 2>&1; then
+    ok "Knopf „Powerline neu starten“ bereit, der Adapter antwortet"
+  else
+    warn "Knopf „Powerline neu starten“ bereit, aber der Adapter antwortet gerade nicht – sudo heypi powerline"
   fi
 }
 
@@ -704,6 +743,12 @@ uninstall_all() {
     rm -f "$REBOOT_PATH" "$REBOOT_SERVICE"
     ok "Knopf „Pi neu starten“ entfernt"
   fi
+  if [[ -f $POWERLINE_PATH || -f $POWERLINE_SERVICE ]]; then
+    systemctl disable --now heypi-powerline.path > /dev/null 2>&1 || true
+    systemctl stop heypi-powerline.service > /dev/null 2>&1 || true
+    rm -f "$POWERLINE_PATH" "$POWERLINE_SERVICE"
+    ok "Knopf „Powerline neu starten“ entfernt"
+  fi
   rm -f "$ADMIN_CMD" "$MONITOR_CMD"
   local home
   home="$(getent passwd "$DESKTOP_USER" | cut -d: -f6)"
@@ -747,9 +792,9 @@ uninstall_all() {
   rm -rf "${INSTALL_ROOT:?}"
   ok "Programm $INSTALL_ROOT entfernt"
   if [[ $ALLES == --alles ]]; then
-    rm -rf "${MA_DATA:?}" "${HEYPI_DATA:?}" "${ENV_DIR:?}"
+    rm -rf "${MA_DATA:?}" "${HEYPI_DATA:?}" "${ENV_DIR:?}" "${POWERLINE_DATA:?}"
     userdel heypi 2>/dev/null || true
-    ok "Einstellungen, Countdown, Music-Assistant-Daten und Benutzer heypi gelöscht"
+    ok "Einstellungen, Countdown, letzter Powerline-Neustart, Music-Assistant-Daten und Benutzer heypi gelöscht"
   else
     info "Bleiben für eine neue Einrichtung: $ENV_FILE (Schlüssel), $HEYPI_DATA (Countdown), $MA_DATA (Music Assistant)"
   fi

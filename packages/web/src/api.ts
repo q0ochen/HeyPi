@@ -1,4 +1,4 @@
-import type { CalendarResponse, CountdownSetting, Day, WeatherResponse } from "@heypi/core";
+import type { CalendarResponse, CountdownSetting, Day, PowerlineState, WeatherResponse } from "@heypi/core";
 
 /** Antwort von `POST /api/befehl`. */
 export interface CommandResponse {
@@ -20,6 +20,8 @@ export interface StatusResponse {
   readonly statusseite?: string | null;
   /** Der Countdown oben, auch ausgeblendet; `null`: nie gestellt. Erst ab 0.2.17. */
   readonly countdown?: CountdownSetting | null;
+  /** Was sich unter „Neustart“ neu starten lässt, und der letzte Neustart des Powerline-Adapters (`null`: keiner eingerichtet). Erst ab 0.2.20. */
+  readonly neustart?: { readonly pi: boolean; readonly powerline: PowerlineState | null };
   readonly musik: {
     readonly erreichbar: boolean;
     readonly zustand: PlaybackState;
@@ -51,6 +53,12 @@ export interface CountdownRequest {
 /** Antwort von `PUT /api/countdown`: ein Satz wie bei einem Befehl und der Countdown, wie er jetzt gilt. */
 export interface CountdownResponse extends CommandResponse {
   readonly countdown: CountdownSetting | null;
+}
+
+/** Antwort von `POST /api/powerline`: ein Satz wie bei einem Befehl und wann der Pi den Neustart angefordert hat. */
+export interface PowerlineResponse extends CommandResponse {
+  /** ISO-Zeitpunkt nach der Uhr des Pi: Ein Lauf, der danach beginnt, ist dieser. */
+  readonly angefordert: string;
 }
 
 /** Antwort von `GET /api/gesund` (ohne Schlüssel): lebt HeyPi, und in welcher Fassung. */
@@ -88,6 +96,8 @@ export interface HeyPiApi {
   calendar(from: Day, to: Day, options?: { readonly fresh?: boolean }): Promise<CalendarResponse>;
   /** Startet den Pi neu (nur mit dem Hauptschlüssel). */
   reboot(): Promise<CommandResponse>;
+  /** Startet den Powerline-Adapter am Pi neu (nur mit dem Hauptschlüssel); wie es ausgeht, steht danach im Status. */
+  powerline(): Promise<PowerlineResponse>;
   /** Stellt den Countdown oben, blendet ihn ein oder aus (nur mit dem Hauptschlüssel). */
   countdown(request: CountdownRequest): Promise<CountdownResponse>;
   /** Einstellungen der Konsole am Fernseher. */
@@ -182,6 +192,7 @@ export function createApi(token: string, fetchImpl: FetchLike = (url, init) => f
         { method: "GET" },
       ),
     reboot: () => whileAlive<CommandResponse>("/api/neustart", { method: "POST" }),
+    powerline: () => whileAlive<PowerlineResponse>("/api/powerline", { method: "POST" }),
     countdown: (body) =>
       whileAlive<CountdownResponse>("/api/countdown", {
         method: "PUT",

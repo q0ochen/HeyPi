@@ -62,7 +62,10 @@ sudo heypi schluessel
 
 Den angezeigten Link einmal auf jedem Gerät öffnen (Laptop, iPhone); die Web-App merkt sich den Schlüssel. Dann den Mikrofon-Knopf antippen und „Spiel Radio Bayern 3“ sagen. Auf dem iPhone als Home-Bildschirm-App fragt sie einmal nach dem Schlüssel (Safari und Home-Bildschirm teilen ihn nicht).
 
-Ganz unten in der Web-App startet **Pi neu starten** den Pi neu – erst nach einer Rückfrage und nur mit dem normalen Schlüssel, nicht mit dem des Monitors. Nach etwa einer Minute ist HeyPi wieder da; die Musik startet danach nicht von selbst.
+Ganz unten in der Web-App klappt **Neustart** zwei Knöpfe auf, nur mit dem normalen Schlüssel, nicht mit dem des Monitors; die Auswahl ist zugleich die Rückfrage:
+
+- **Powerline neu starten** (ab 0.2.20): startet den Powerline-Adapter am Pi neu, wenn er hängt – statt über das Menü der Fritzbox. Etwa 10 Sekunden kein Netz über das Kabel; so lange steht oben „Powerline startet neu …“. Danach steht bei den Antworten, ob es geklappt hat, und unter dem Knopf, wie der letzte Neustart ausging. Antwortet der Adapter gar nicht, schickt der Pi nichts. War der Pi im Notweg über das WLAN, holt er sich danach gleich zurück ans Kabel. Den Knopf gibt es nur, wenn die Einrichtung den Adapter am Kabel gefunden hat (sonst `sudo heypi powerline suchen`).
+- **Pi neu starten**: Nach etwa einer Minute ist HeyPi wieder da; die Musik startet danach nicht von selbst.
 
 ## 7. Siri-Kurzbefehl
 
@@ -179,6 +182,9 @@ Unter der Lautstärke steht in der Web-App, wie es dem Pi geht: „Pi: Alles in 
 | `sudo heypi wetter ['Ort Netz Breite Länge; …'\|aus]` | Orte für das Wetter unten in der Konsole zeigen oder setzen, mit dem Wetter je Ort |
 | `sudo heypi statusseite [ADRESSE\|aus]` | Statuszeile der Web-App: Statusseite zeigen, setzen oder abschalten |
 | `sudo heypi lautstaerke [N]` | Lautstärke des Pi zeigen oder auf N % setzen, mit Dauer |
+| `sudo heypi powerline` | Powerline-Adapter am Pi: eingetragene Adresse, letzter Neustart samt Journal, Versionsfrage über Kabel und WLAN (ändert nichts) |
+| `sudo heypi powerline neustart` | den Adapter vom Terminal aus neu starten (wie der Knopf; eine SSH-Verbindung über das Kabel steht dabei etwa 10 Sekunden) |
+| `sudo heypi powerline suchen` / `ADRESSE` / `aus` | Adresse des Adapters am Kabel suchen oder von Hand eintragen / den Knopf abschalten |
 | `sudo systemctl restart heypi-lautstaerke` | Lautstärke-Helfer neu starten (macht auch `heypi neustart`) |
 
 Regelmäßig: alle 180 Tage Apple Music in Music Assistant neu anmelden, einmal im Jahr `sudo heypi ma-schluessel`.
@@ -199,6 +205,8 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | `/var/log/heypi/einrichtung.log` | Protokoll der Einrichtung |
 | `/usr/local/bin/heypi-monitor` | Befehl zum Öffnen und Schließen des Monitors |
 | `/etc/systemd/system/heypi-neustart.path` und `.service` | Knopf „Pi neu starten“: HeyPi legt `/run/heypi/neustart` an, systemd startet den Pi neu |
+| `/etc/systemd/system/heypi-powerline.path` und `.service` | Knopf „Powerline neu starten“: HeyPi legt `/run/heypi/powerline` an, der Dienst (root, darf nur rohe Netzwerk-Rahmen schicken) startet den Adapter neu |
+| `/var/lib/heypi-powerline/stand.json` | wie der letzte Powerline-Neustart lief oder läuft (liest HeyPi für die Web-App; ohne die Adresse des Adapters) |
 | `~/.config/heypi/monitor-adresse` | Adresse samt Monitor-Schlüssel für den Kiosk (nur für den Benutzer lesbar) |
 | `~/.local/share/applications/heypi-monitor.desktop` | Eintrag „HeyPi-Monitor“ im Startmenü (legt `heypi monitor an` an, nur mit Chromium) |
 | `~/.local/share/applications/heypi-monitor-text.desktop` | Eintrag „HeyPi-Monitor (Text)“ im Startmenü (öffnet das Terminal mit `heypi-monitor text`) |
@@ -221,5 +229,8 @@ Entfernen: `sudo bash /opt/heypi/current/deploy/install.sh zurueck` – Schlüss
 | Monitor: „Diesem Bildschirm fehlt der Schlüssel“ | `sudo heypi monitor an`, dann `heypi-monitor zu` und `heypi-monitor`, oder den Monitor-Link aus `sudo heypi schluessel` öffnen |
 | Abgelehnte Termine erscheinen nicht durchgestrichen | Bei Google-Kalendern erkennt HeyPi die Absage von selbst, auch in weiteren Kalendern (seit 0.2.18; vorher nur im Hauptkalender): `sudo heypi update`. Bei anderen Kalendern die eigene Adresse in `/etc/heypi/heypi.env` als `HEYPI_KALENDER_ICH=…` eintragen, `sudo systemctl restart heypi` |
 | „Die Lautstärke des Pi kann ich gerade nicht ändern“ | `sudo heypi lautstaerke 30` zeigt Fehler und Dauer; Helfer neu starten: `sudo systemctl restart heypi-lautstaerke`; Protokoll: `journalctl -u heypi-lautstaerke` |
+| Unter „Neustart“ fehlt „Powerline neu starten“ | Die Einrichtung hat keinen Adapter am Kabel gefunden (hing er gerade?): `sudo heypi powerline suchen` |
+| „Der Powerline-Adapter antwortet nicht …“ | Weder über das Kabel noch über WLAN und Fritzbox: Meist ist die Strecke über die Stromleitung getrennt und kommt von selbst wieder, sonst hat er keinen Strom. `sudo heypi powerline` fragt noch einmal nach |
+| „… ist nicht angelaufen“ oder „Vom Pi kommt keine Rückmeldung …“ | `sudo heypi powerline` zeigt den letzten Lauf aus dem Journal; `systemctl status heypi-powerline.path` |
 | Pi wirkt träge, Ton setzt aus | `heypi auslastung 10` während es passiert: Wer rechnet? Wird es zu heiß (ab 80 °C bremst der Pi)? Meldet „Drosselung“ Unterspannung, ist das Netzteil zu schwach |
 | Musik zu leise, obwohl der Pi laut steht | in Music Assistant den Lautsprecher „1337-Pi“ auf 100 % (HeyPi macht das beim nächsten „spiel …“ oder „weiter“ selbst) |

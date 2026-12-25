@@ -1,4 +1,4 @@
-import { COMMAND_GUIDE, insightKey, type CountdownSetting } from "@heypi/core";
+import { COMMAND_GUIDE, insightKey, isPowerlineBusy, type CountdownSetting } from "@heypi/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   ApiError,
@@ -18,6 +18,16 @@ import { describePi, loadPiReport, statusPageLink, type PiReport } from "./pista
 import { copyText } from "./platform/clipboard";
 import type { SpeechRecognizer } from "./platform/recognition";
 import type { Speaker } from "./platform/speech";
+import {
+  lastPowerlineLine,
+  OLD_RESTARTS,
+  POWERLINE_LINE,
+  POWERLINE_WAIT_MS,
+  powerlineProgress,
+  type PendingPowerline,
+  type PowerlineProgress,
+  type Restarts,
+} from "./restart";
 import type { Settings } from "./settings";
 import { deviceZone, readTimerFields, timerFields, type TimerFields } from "./timer";
 
@@ -39,6 +49,9 @@ export interface AppProps {
 
 /** Kopieren für den Siri-Kurzbefehl: nichts zu zeigen, erledigt, oder Feld zum Abschreiben. */
 type SiriCopy = "idle" | "copied" | "manual";
+
+/** So steht der Powerline-Neustart unter den Antworten. */
+const POWERLINE_SAID = "Powerline neu starten";
 
 /** Der Satz hinter dem Titel-Link: macht aus dem laufenden Lied einen Sender. */
 const STATION_COMMAND = "Sender aus diesem Lied";
@@ -88,6 +101,9 @@ function MicIcon() {
 export function App({ settings, recognizer, speaker, createApi: makeApi = createApi, copy = copyText }: AppProps) {
   const [token, setToken] = useState<string | null>(settings.token);
   const [speak, setSpeak] = useState(settings.speak);
+  /** Für den Ausgang des Powerline-Neustarts, der später mit dem Status kommt. */
+  const speakRef = useRef(settings.speak);
+  speakRef.current = speak;
   const [entries, setEntries] = useState<readonly Entry[]>([]);
   const [music, setMusic] = useState<MusicLines>(() => describeMusic(null));
   /** Die Steuerleiste; Pause/Weiter, Wiederholen und Zufall richten sich nach dem Status. */
@@ -106,8 +122,12 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   const [text, setText] = useState("");
   const [tokenInput, setTokenInput] = useState("");
   const [siriCopy, setSiriCopy] = useState<SiriCopy>("idle");
-  /** „Pi neu starten“ angetippt: erst nachfragen. */
-  const [rebootAsk, setRebootAsk] = useState(false);
+  /** „Neustart“ angetippt: Die Auswahl (Powerline oder Pi) ist die Rückfrage, vorher passiert nichts. */
+  const [restartPanel, setRestartPanel] = useState(false);
+  /** Was sich neu starten lässt und wie der letzte Powerline-Neustart steht, wie der Pi es zuletzt gemeldet hat. */
+  const [restarts, setRestarts] = useState<Restarts>(OLD_RESTARTS);
+  /** Ein Powerline-Neustart von dieser Seite, bis sein Ausgang da ist. */
+  const pendingPowerline = useRef<PendingPowerline | null>(null);
   /** „Schlüssel“ angetippt: Kopieren für Siri und Ändern zeigen. */
   const [keyPanel, setKeyPanel] = useState(false);
   /** Der Countdown oben, wie ihn der Pi zuletzt gemeldet hat (gemerkt: so steht er auch unterwegs ohne Pi da). */
@@ -144,12 +164,35 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     [settings],
   );
 
+  /** Ausgang eines eigenen Powerline-Neustarts: in seinen Eintrag unter den Antworten (ganz nach oben) und vorlesen. */
+  const settlePowerline = useCallback(
+    (progress: PowerlineProgress): boolean => {
+      if (progress.kind !== "done") return progress.kind === "running";
+      const entry = pendingPowerline.current?.entry ?? nextId.current++;
+      pendingPowerline.current = null;
+      const settled = { id: entry, said: POWERLINE_SAID, answer: progress.text, understood: progress.ok };
+      setEntries((previous) => [settled, ...previous.filter((item) => item.id !== entry)].slice(0, MAX_ENTRIES));
+      if (speakRef.current) speaker.speak(progress.text);
+      return false;
+    },
+    [speaker],
+  );
+
   const refresh = useCallback(async () => {
     if (api === null) return;
     try {
       const status = await api.status();
-      setMusic(describeMusic(status));
-      setControlRow(controls(status));
+      const neustart = status.neustart ?? OLD_RESTARTS;
+      setRestarts(neustart);
+      // Solange der Adapter neu startet, steht das oben statt des Liedes, auch wenn ein anderes Gerät ihn angestoßen hat.
+      if (settlePowerline(powerlineProgress(pendingPowerline.current, neustart.powerline, Date.now()))) {
+        // Die Lautstärke bleibt stehen, wenn der Pi sie gerade gemeldet hat.
+        setMusic({ ...messageLines(POWERLINE_LINE), volume: describeMusic(status).volume });
+        setControlRow(controls(null));
+      } else {
+        setMusic(describeMusic(status));
+        setControlRow(controls(status));
+      }
       setVersion(status.version);
       setReachable(true);
       // Ältere Fassungen von HeyPi nennen keine Statusseite.
@@ -166,11 +209,13 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       } else {
         // Auch eine Fehlermeldung (etwa 502 von nginx) kommt vom Pi; keine Antwort oder eine fremde Seite nicht.
         setReachable(error instanceof ApiError && error.status >= 400);
-        setMusic(messageLines(error instanceof ApiError ? error.message : "Status unbekannt."));
+        // Während des eigenen Powerline-Neustarts ist der Pi kurz weg: Das ist dann kein Fehler.
+        const restarting = settlePowerline(powerlineProgress(pendingPowerline.current, undefined, Date.now()));
+        setMusic(messageLines(restarting ? POWERLINE_LINE : error instanceof ApiError ? error.message : "Status unbekannt."));
         setControlRow(controls(null));
       }
     }
-  }, [api, logout, settings]);
+  }, [api, logout, settings, settlePowerline]);
 
   // Aus dem Zugangsschlüssel abgeleitet, nicht vom Pi geholt: So geht der Link auch, wenn der Pi weg ist.
   useEffect(() => {
@@ -258,9 +303,10 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     return undefined;
   }, [siriCopy]);
 
-  const addEntry = (said: string, answer: string, understood: boolean) => {
+  const addEntry = (said: string, answer: string, understood: boolean): number => {
     const entry = { id: nextId.current++, said, answer, understood };
     setEntries((previous) => [entry, ...previous].slice(0, MAX_ENTRIES));
+    return entry.id;
   };
 
   const say = (answer: string) => {
@@ -370,7 +416,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
 
   const openGuide = () => {
     setKeyPanel(false);
-    setRebootAsk(false);
+    setRestartPanel(false);
     setTimerPanel(false);
     guideRef.current?.showModal();
   };
@@ -384,7 +430,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
 
   const toggleTimer = () => {
     setKeyPanel(false);
-    setRebootAsk(false);
+    setRestartPanel(false);
     if (!timerPanel) {
       setTimer(timerFields(countdown, Date.now(), ZONE));
       setTimerError(null);
@@ -474,7 +520,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   };
 
   const onReboot = async () => {
-    setRebootAsk(false);
+    setRestartPanel(false);
     if (api === null) return;
     try {
       const response = await api.reboot();
@@ -488,6 +534,29 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
       }
       const message = error instanceof ApiError ? error.message : "Das hat nicht geklappt.";
       addEntry("Pi neu starten", message, false);
+      say(message);
+    }
+  };
+
+  /** Powerline-Adapter am Pi neu starten; der Ausgang kommt später mit dem Status in denselben Eintrag. */
+  const onPowerline = async () => {
+    setRestartPanel(false);
+    if (api === null) return;
+    try {
+      const response = await api.powerline();
+      const entry = addEntry(POWERLINE_SAID, response.antwort, true);
+      say(response.antwort);
+      const since = Date.parse(response.angefordert);
+      pendingPowerline.current = { since: Number.isFinite(since) ? since : Date.now(), until: Date.now() + POWERLINE_WAIT_MS, entry };
+      setMusic(messageLines(POWERLINE_LINE));
+      setControlRow(controls(null));
+    } catch (error) {
+      if (error instanceof UnauthorizedError) {
+        logout(error.message);
+        return;
+      }
+      const message = error instanceof ApiError ? error.message : "Das hat nicht geklappt.";
+      addEntry(POWERLINE_SAID, message, false);
       say(message);
     }
   };
@@ -531,6 +600,8 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
   }
 
   const [latest, ...earlier] = entries;
+  /** Unter „Powerline neu starten“: wie es letztes Mal ausging. */
+  const powerlineLast = lastPowerlineLine(restarts.powerline, Date.now(), ZONE);
   const pi = statusPage === null ? null : describePi(piReport, reachable);
   // Ist der Pi weg, wäre die Frage nach Heimnetz und VPN eine falsche Fährte.
   const lead = reachable === false && pi?.level === "rot" ? "HeyPi ist gerade nicht erreichbar." : music.lead;
@@ -692,7 +763,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
             class="link"
             aria-expanded={keyPanel}
             onClick={() => {
-              setRebootAsk(false);
+              setRestartPanel(false);
               setTimerPanel(false);
               setKeyPanel(!keyPanel);
             }}
@@ -705,14 +776,14 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
           <button
             type="button"
             class="link"
-            aria-expanded={rebootAsk}
+            aria-expanded={restartPanel}
             onClick={() => {
               setKeyPanel(false);
               setTimerPanel(false);
-              setRebootAsk(true);
+              setRestartPanel(!restartPanel);
             }}
           >
-            Pi neu starten
+            Neustart
           </button>
         </nav>
         {timerPanel && (
@@ -777,24 +848,48 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
             Kopiert. Im Siri-Kurzbefehl als Wert des Headers „Authorization“ einfügen.
           </p>
         )}
-        {rebootAsk && (
-          <div class="reboot-ask" role="group" aria-label="Neustart bestätigen">
-            <p>Den Pi wirklich neu starten? Die Musik hört auf, und HeyPi ist etwa eine Minute weg.</p>
-            <div class="reboot-buttons">
-              <button
-                type="button"
-                class="danger"
-                onClick={() => {
-                  prepareSpeech();
-                  void onReboot();
-                }}
-              >
-                Ja, neu starten
-              </button>
-              <button type="button" onClick={() => setRebootAsk(false)}>
-                Abbrechen
-              </button>
-            </div>
+        {restartPanel && (
+          <div class="restart" role="group" aria-label="Neustart">
+            <p class="restart-question">Was soll neu starten?</p>
+            {restarts.powerline !== null && (
+              <div class="restart-choice">
+                <button
+                  type="button"
+                  disabled={isPowerlineBusy(restarts.powerline)}
+                  onClick={() => {
+                    prepareSpeech();
+                    void onPowerline();
+                  }}
+                >
+                  Powerline neu starten
+                </button>
+                <p>
+                  {isPowerlineBusy(restarts.powerline)
+                    ? "Der Adapter startet gerade neu."
+                    : "Der Adapter am Pi: etwa 10 Sekunden kein Netz, so lange ist HeyPi weg."}
+                </p>
+                {powerlineLast !== null && <p class="restart-last">{powerlineLast}</p>}
+              </div>
+            )}
+            {restarts.pi && (
+              <div class="restart-choice">
+                <button
+                  type="button"
+                  class="danger"
+                  onClick={() => {
+                    prepareSpeech();
+                    void onReboot();
+                  }}
+                >
+                  Pi neu starten
+                </button>
+                <p>Die Musik hört auf, und HeyPi ist etwa eine Minute weg.</p>
+              </div>
+            )}
+            {!restarts.pi && restarts.powerline === null && <p>Auf diesem Pi ist kein Neustart eingerichtet.</p>}
+            <button type="button" onClick={() => setRestartPanel(false)}>
+              Abbrechen
+            </button>
           </div>
         )}
         {siriCopy === "manual" && (

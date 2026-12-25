@@ -1,0 +1,12 @@
+# HeyPi – von install.sh nach /etc/systemd/system/heypi-powerline.path kopiert.
+# Knopf „Neustart“ → „Powerline neu starten“ in der Web-App: HeyPi legt /run/heypi/powerline an, diese Einheit startet dann
+# heypi-powerline.service. HeyPi selbst bekommt so keine Rechte am Netz unterhalb von IP.
+[Unit]
+Description=HeyPi – wartet auf den Wunsch, den Powerline-Adapter neu zu starten
+
+[Path]
+PathExists=/run/heypi/powerline
+Unit=heypi-powerline.service
+
+[Install]
+WantedBy=multi-user.target

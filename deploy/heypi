@@ -13,6 +13,7 @@
 #   sudo heypi konsole ausblenden ['Name; …'|aus]  Kalender, die langes OK an der Konsole aus- und einblendet
 #   sudo heypi wetter ['Ort Netz Breite Länge; …'|aus]  Orte für das Wetter unten in der Konsole zeigen oder setzen
 #   sudo heypi statusseite [ADRESSE|aus]  Statuszeile der Web-App: Adresse der Statusseite zeigen, setzen oder abschalten
+#   sudo heypi powerline [suchen|neustart|aus|ADRESSE]  Powerline-Adapter am Pi: Stand zeigen, Adresse suchen oder setzen, neu starten
 #   sudo heypi lautstaerke [N]   Lautstärke des Pi zeigen oder auf N % setzen (mit Dauer, zum Prüfen)
 #   sudo heypi ma-schluessel     HeyPi bei Music Assistant anmelden (fragt Benutzername und Passwort)
 #   sudo heypi smart-fades-aus   die rechenhungrigen KI-Überblendungen von Music Assistant abschalten
@@ -30,6 +31,8 @@ INSTALL_ROOT=/opt/heypi
 ENV_FILE=/etc/heypi/heypi.env
 QUADLET=/etc/containers/systemd/music-assistant.container
 STATE_FILE=/var/lib/heypi/einrichtung.state
+POWERLINE_PROGRAM=$INSTALL_ROOT/current/deploy/heypi-powerline
+POWERLINE_STATE=/var/lib/heypi-powerline/stand.json
 MA_IMAGE_REPO="ghcr.io/music-assistant/server"
 SERVER_NAME="${HEYPI_SERVER_NAME:-hey.pi.e-ip.eu}"
 # Temperatur des Prozessors in Tausendstel Grad
@@ -126,6 +129,13 @@ cmd_status() {
   state="$(unit_state heypi.service)"
   [[ $state == active ]] && ok "Dienst heypi läuft" || bad "Dienst heypi: $state"
   systemctl is-active --quiet heypi-neustart.path && ok "Knopf „Pi neu starten“ bereit" || info "Knopf „Pi neu starten“ nicht bereit: sudo heypi update"
+  if ! systemctl is-active --quiet heypi-powerline.path; then
+    info "Knopf „Powerline neu starten“ nicht bereit: sudo heypi update"
+  elif [[ -r $ENV_FILE && -z $(env_get HEYPI_POWERLINE) ]]; then
+    info "Kein Knopf „Powerline neu starten“, die Adresse des Adapters fehlt: sudo heypi powerline suchen"
+  else
+    ok "Knopf „Powerline neu starten“ bereit"
+  fi
   state="$(unit_state music-assistant.service)"
   local image
   image="$(sed -n 's/^Image=//p' "$QUADLET" 2>/dev/null | head -n 1 || true)"
@@ -460,6 +470,114 @@ cmd_statusseite() {
       env_set HEYPI_STATUSSEITE "$value"
       systemctl restart heypi.service
       ok "Gespeichert, die Seite sagt gerade „$line“. Die Web-App zeigt die Zeile nach dem nächsten Laden"
+      ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Powerline-Adapter am Pi (Knopf „Neustart“ → „Powerline“ in der Web-App)
+
+# Der letzte Neustart in einer Zeile, aus der Datei, die heypi-powerline.service schreibt.
+powerline_last() {
+  local body zustand beginn dauer kabel when
+  body="$(cat "$POWERLINE_STATE" 2> /dev/null || true)"
+  if [[ -z $body ]]; then
+    info "Noch kein Neustart des Adapters über HeyPi"
+    return
+  fi
+  zustand="$(json_get zustand <<< "$body" || true)"
+  beginn="$(json_get beginn <<< "$body" || true)"
+  dauer="$(json_get dauer <<< "$body" || true)"
+  kabel="$(json_get kabel <<< "$body" || true)"
+  when="$(date -d "$beginn" '+%d.%m. um %H:%M Uhr' 2> /dev/null || echo '(Zeit unbekannt)')"
+  case "$zustand" in
+    geklappt)
+      [[ $kabel == false ]] && bad "Letzter Neustart $when: Der Adapter war nach ${dauer:-?} Sekunden wieder da, über das Kabel ging es danach aber nicht" ||
+        ok "Letzter Neustart $when: geklappt, nach ${dauer:-?} Sekunden wieder da"
+      ;;
+    laeuft) info "Der Adapter startet gerade neu (seit $when)" ;;
+    nicht-zurueck) bad "Letzter Neustart $when: Der Adapter kam nach zwei Minuten nicht wieder" ;;
+    nicht-neu-gestartet) bad "Letzter Neustart $when: Der Adapter hat sich nicht neu gestartet" ;;
+    keine-antwort) bad "Letzter Neustart $when: Der Adapter antwortete nicht, darum nichts geschickt" ;;
+    nicht-eingerichtet) bad "Letzter Neustart $when: Es war keine Adresse eingetragen" ;;
+    abgebrochen) bad "Letzter Neustart $when: abgebrochen" ;;
+    *) bad "Letzter Neustart $when: Fehler (Journal unten)" ;;
+  esac
+}
+
+# Was der letzte Lauf ins Journal geschrieben hat (seit dem Start des Pi; sonst die letzten Zeilen).
+powerline_journal() {
+  local id lines
+  id="$(systemctl show -p InvocationID --value heypi-powerline.service 2> /dev/null || true)"
+  if [[ -n $id ]]; then
+    lines="$(journalctl "_SYSTEMD_INVOCATION_ID=$id" -o cat --no-pager 2> /dev/null || true)"
+  else
+    lines="$(journalctl -u heypi-powerline.service -n 20 -o cat --no-pager 2> /dev/null | grep -v '^-- ' || true)"
+  fi
+  [[ -n $lines ]] || return 0
+  printf '\nAus dem Journal:\n'
+  local line
+  while IFS= read -r line; do printf '  %s\n' "$line"; done <<< "$lines"
+}
+
+# Prüft eine Adresse wie der Dienst: sechs Hexpaare, ein einzelnes Gerät, nicht „der Adapter am Kabel“ der Adapter selbst.
+powerline_address() {
+  local normal
+  normal="$(tr '[:lower:]' '[:upper:]' <<< "$1")"
+  [[ $normal =~ ^[0-9A-F]{2}(:[0-9A-F]{2}){5}$ ]] || return 1
+  (((16#${normal:0:2} & 1) == 0)) || return 1
+  [[ $normal != 00:00:00:00:00:00 && $normal != 00:B0:52:00:00:01 ]] || return 1
+  printf '%s' "$normal"
+}
+
+powerline_save() {
+  env_set HEYPI_POWERLINE "$1"
+  systemctl restart heypi.service
+  heypi_comes_up || bad "HeyPi startet nicht: sudo heypi protokoll"
+}
+
+cmd_powerline() {
+  need_root powerline
+  local value=${1-} adapter
+  case "$value" in
+    "")
+      adapter="$(env_get HEYPI_POWERLINE)"
+      if [[ -z $adapter ]]; then
+        info "Keine Adresse eingetragen, darum kein Knopf „Powerline“ in der Web-App – suchen: sudo heypi powerline suchen"
+        return
+      fi
+      ok "Adapter: $adapter"
+      systemctl is-active --quiet heypi-powerline.path && ok "Knopf „Powerline neu starten“ bereit" || bad "Knopf „Powerline neu starten“ nicht bereit: sudo heypi update"
+      powerline_last
+      printf '\nGefragt nach der Version (ändert nichts):\n'
+      HEYPI_POWERLINE="$adapter" "$POWERLINE_PROGRAM" probe | sed 's/^/  /' || true
+      powerline_journal
+      printf '\nNeu starten: sudo heypi powerline neustart · Adresse neu suchen: sudo heypi powerline suchen · Knopf weg: sudo heypi powerline aus\n'
+      ;;
+    suchen)
+      adapter="$("$POWERLINE_PROGRAM" suchen 2> /dev/null)" || fail "Am Kabel antwortet kein Powerline-Adapter. Hängt er gerade, nach seinem Neustart noch einmal versuchen."
+      powerline_save "$adapter"
+      ok "Adapter $adapter eingetragen – in der Web-App steht unter „Neustart“ jetzt auch „Powerline“"
+      ;;
+    neustart)
+      [[ -n $(env_get HEYPI_POWERLINE) ]] || fail "Keine Adresse eingetragen: sudo heypi powerline suchen"
+      printf 'Der Adapter startet neu: etwa 10 Sekunden kein Netz über das Kabel, eine SSH-Verbindung darüber steht so lange …\n'
+      systemctl start heypi-powerline.service || true
+      powerline_last
+      powerline_journal
+      ;;
+    aus)
+      powerline_save ""
+      ok "Kein Knopf „Powerline“ mehr in der Web-App (wieder: sudo heypi powerline suchen)"
+      ;;
+    *)
+      adapter="$(powerline_address "$value")" || fail "Das ist keine Adresse eines Adapters wie 02:00:5E:10:00:01: $value"
+      powerline_save "$adapter"
+      if HEYPI_POWERLINE="$adapter" "$POWERLINE_PROGRAM" probe > /dev/null 2>&1; then
+        ok "Adapter $adapter eingetragen, er antwortet"
+      else
+        bad "Eingetragen, aber $adapter antwortet gerade nicht. Tippfehler? Am Kabel suchen: sudo heypi powerline suchen"
+      fi
       ;;
   esac
 }
@@ -1150,6 +1268,7 @@ case "${1:-hilfe}" in
     ;;
   wetter) cmd_wetter "${2-}" ;;
   statusseite) cmd_statusseite "${2:-}" ;;
+  powerline) cmd_powerline "${2-}" ;;
   lautstaerke) cmd_lautstaerke "${2:-}" ;;
   ma-schluessel) cmd_ma_schluessel ;;
   smart-fades-aus) cmd_smart_fades_aus ;;

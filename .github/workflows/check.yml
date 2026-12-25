@@ -26,6 +26,9 @@ jobs:
       - name: Shell-Skripte prüfen (shellcheck)
         run: shellcheck -s bash deploy/install.sh deploy/heypi deploy/heypi-kiosk packages/web/scripts/icons.sh packages/web/scripts/schrift.sh tv/build.sh tv/grafik/erzeugen.sh status/einrichten.sh status/packen.sh
 
+      - name: Powerline-Neustart prüfen (Python, mit Attrappen)
+        run: python3 deploy/test/test_powerline.py
+
       - name: Statusmonitor prüfen (PHP, Python, fertiges Skript)
         run: |
           php status/test/kern.test.php

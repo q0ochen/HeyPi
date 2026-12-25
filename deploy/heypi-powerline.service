@@ -1,0 +1,44 @@
+# HeyPi – von install.sh nach /etc/systemd/system/heypi-powerline.service kopiert.
+# Läuft nur über heypi-powerline.path: startet den Powerline-Adapter am Pi neu (Adresse in HEYPI_POWERLINE, nur auf dem Pi)
+# und schreibt nach /var/lib/heypi-powerline/stand.json, wie es läuft. Daraus liest HeyPi das Ergebnis für die Web-App.
+[Unit]
+Description=HeyPi – Powerline-Adapter auf Wunsch neu starten
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/heypi/heypi.env
+# Der Vermerk liegt in /run/heypi (gehört heypi, 0700); dort kommt das Programm mit seinen wenigen Rechten nicht hinein.
+# systemd löscht ihn darum selbst („+“: ohne die Abschottung unten), am Anfang und am Ende – sonst startet PathExists= den
+# Dienst gleich noch einmal.
+ExecStartPre=+/usr/bin/rm -f /run/heypi/powerline
+ExecStart=/opt/heypi/current/deploy/heypi-powerline neustart
+ExecStopPost=+/usr/bin/rm -f /run/heypi/powerline
+StateDirectory=heypi-powerline
+StateDirectoryMode=0755
+UMask=0022
+# Das Programm hört nach spätestens gut vier Minuten auf (zwei Minuten, bis der Adapter wieder da ist, drei bis zum Kabel).
+TimeoutStartSec=6min
+MemoryMax=128M
+
+# Abschotten: root, aber nur mit dem Recht, rohe Netzwerk-Rahmen zu schicken (die zwei Nachrichten an den Adapter, dazu ping).
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+# Dort legt „internetstabilitaet heim“ seine Anfrage an den Wächter ab (holt den Pi aus dem Notweg zurück ans Kabel).
+ReadWritePaths=-/run/internetstabilitaet
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# AF_PACKET für die Nachrichten an den Adapter, AF_NETLINK für ip, AF_INET für ping, AF_UNIX für den Wächter.
+RestrictAddressFamilies=AF_PACKET AF_NETLINK AF_INET AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native

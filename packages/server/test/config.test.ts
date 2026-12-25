@@ -25,6 +25,8 @@ describe("Einstellungen", () => {
       fakeCalendar: false,
       volumeSocket: null,
       rebootFile: null,
+      powerline: null,
+      powerlineInvalid: false,
       statusPage: null,
       places: [],
       fakeWeather: false,
@@ -63,6 +65,39 @@ describe("Einstellungen", () => {
   it("nimmt den Vermerk für „Pi neu starten“ nur als absoluten Pfad", () => {
     expect(loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_NEUSTART_DATEI: "/run/heypi/neustart" }).rebootFile).toBe("/run/heypi/neustart");
     expect(() => loadConfig({ HEYPI_TOKEN: TOKEN, HEYPI_NEUSTART_DATEI: "neustart" })).toThrow("HEYPI_NEUSTART_DATEI");
+  });
+
+  describe("„Powerline neu starten“", () => {
+    // Erfundene Adresse: Die echte steht nur auf dem Pi, das Repo ist öffentlich.
+    const ADAPTER = "02:00:5e:10:00:01";
+    const FILES = { HEYPI_POWERLINE_DATEI: "/run/heypi/powerline", HEYPI_POWERLINE_STAND: "/var/lib/heypi-powerline/stand.json" };
+    const powerline = (env: Record<string, string>) => loadConfig({ HEYPI_TOKEN: TOKEN, ...env });
+
+    it("gibt es mit Adresse, Vermerk und Zustandsdatei", () => {
+      expect(powerline({ HEYPI_POWERLINE: ` ${ADAPTER} `, ...FILES })).toMatchObject({
+        powerline: { marker: "/run/heypi/powerline", stateFile: "/var/lib/heypi-powerline/stand.json" },
+        powerlineInvalid: false,
+      });
+    });
+
+    it("gibt es nicht ohne Adresse oder ohne die Dateien vom Dienst", () => {
+      expect(powerline(FILES).powerline).toBeNull();
+      expect(powerline({ HEYPI_POWERLINE: "", ...FILES }).powerline).toBeNull();
+      expect(powerline({ HEYPI_POWERLINE: ADAPTER, HEYPI_POWERLINE_DATEI: FILES.HEYPI_POWERLINE_DATEI }).powerline).toBeNull();
+      expect(powerline({ HEYPI_POWERLINE: ADAPTER, HEYPI_POWERLINE_STAND: FILES.HEYPI_POWERLINE_STAND }).powerline).toBeNull();
+      expect(powerline({ HEYPI_POWERLINE: ADAPTER }).powerlineInvalid).toBe(false);
+    });
+
+    it("nimmt eine falsche Adresse nicht, startet aber trotzdem", () => {
+      for (const bad of ["02:00:5e:10:00", "02-00-5e-10-00-01", "01:00:5e:10:00:01", "ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00", "00:b0:52:00:00:01", "adapter"]) {
+        expect(powerline({ HEYPI_POWERLINE: bad, ...FILES }), bad).toMatchObject({ powerline: null, powerlineInvalid: true });
+      }
+    });
+
+    it("nimmt die Dateien nur als absolute Pfade", () => {
+      expect(() => powerline({ HEYPI_POWERLINE: ADAPTER, ...FILES, HEYPI_POWERLINE_DATEI: "powerline" })).toThrow("HEYPI_POWERLINE_DATEI");
+      expect(() => powerline({ HEYPI_POWERLINE: ADAPTER, ...FILES, HEYPI_POWERLINE_STAND: "stand.json" })).toThrow("HEYPI_POWERLINE_STAND");
+    });
   });
 
   it("liest Kalender und Monitor-Schlüssel", () => {

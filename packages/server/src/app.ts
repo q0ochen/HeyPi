@@ -9,6 +9,7 @@ import {
   daysBetween,
   insightFingerprint,
   isDay,
+  isPowerlineBusy,
   listArtists,
   MAX_CALENDAR_DAYS,
   MAX_COUNTDOWN_MS,
@@ -16,6 +17,7 @@ import {
   type CalendarResponse,
   type CountdownSetting,
   type MediaKind,
+  type PowerlineState,
   type WeatherResponse,
 } from "@heypi/core";
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
@@ -23,6 +25,7 @@ import { NoCalendar, type CalendarPort } from "./calendar/port";
 import { describeCountdown, type CountdownPort } from "./countdown";
 import { errorAnswer, executeCommand, type CommandResult } from "./handler";
 import type { MusicPort, PlaybackState, RepeatMode } from "./music/port";
+import type { PowerlinePort } from "./powerline";
 import type { RebootPort } from "./reboot";
 import type { VolumePort } from "./volume/port";
 import { findPlace, placeFor, type Place } from "./weather/places";
@@ -46,6 +49,8 @@ export interface AppOptions {
   readonly calendar?: CalendarPort;
   /** „Pi neu starten“; ohne Angabe gibt es den Knopf nicht. */
   readonly reboot?: RebootPort;
+  /** „Powerline neu starten“ (Adapter am Pi); ohne Angabe gibt es den Knopf nicht. */
+  readonly powerline?: PowerlinePort;
   /** Kalender (Namen), die langes OK an der Konsole am Fernseher aus- und einblendet. */
   readonly consoleHide?: readonly string[];
   /** Adresse der Statusseite, deren Zeile die Web-App zeigt (mit Schrägstrich am Ende). */
@@ -86,6 +91,12 @@ export interface StatusResult {
   readonly statusseite: string | null;
   /** Der Countdown oben in der Web-App, auch ausgeblendet (`an: false`); `null`: nie gestellt. */
   readonly countdown: CountdownSetting | null;
+  /** Was sich unten in der Web-App unter „Neustart“ neu starten lässt, und wie der letzte Neustart des Powerline-Adapters steht. */
+  readonly neustart: {
+    readonly pi: boolean;
+    /** `null`: kein Powerline-Neustart eingerichtet (keine Adresse des Adapters). */
+    readonly powerline: PowerlineState | null;
+  };
   readonly musik: {
     readonly erreichbar: boolean;
     readonly zustand: PlaybackState;
@@ -116,6 +127,12 @@ interface CountdownBody {
   readonly an: boolean;
   readonly ende?: string;
   readonly titel?: string | null;
+}
+
+/** Antwort auf `POST /api/powerline`: wie ein Befehl, dazu wann der Neustart angefordert wurde (die Web-App erkennt daran ihren Lauf). */
+export interface PowerlineResult extends Omit<CommandResult, "aktion"> {
+  readonly aktion: "powerline";
+  readonly angefordert: string;
 }
 
 /** Antwort auf `PUT /api/countdown`: wie ein Befehl, dazu der Countdown, wie er jetzt gilt. */
@@ -306,6 +323,25 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       return reply.code(202).send(body);
     });
 
+    // Den Powerline-Adapter am Pi neu starten, auch nur mit dem Hauptschlüssel. Wie beim Pi legt HeyPi nur einen Vermerk an;
+    // den Rest macht heypi-powerline.service. Danach ist HeyPi kurz weg (am Kabel hängt es selbst an diesem Adapter):
+    // Der Dienst wartet darum etwas, damit diese Antwort noch durchkommt.
+    api.post("/api/powerline", async (request, reply) => {
+      const powerline = options.powerline;
+      if (powerline === undefined) return failure(reply, 503, answers.powerlineUnavailable, "Powerline-Neustart ist nicht eingerichtet.");
+      if (isPowerlineBusy(powerline.state())) return failure(reply, 409, answers.powerlineBusy, "Der Powerline-Adapter startet schon neu.");
+      let angefordert: string;
+      try {
+        angefordert = await powerline.request();
+      } catch (error) {
+        request.log.error({ err: error }, "Neustart des Powerline-Adapters ließ sich nicht anstoßen");
+        return failure(reply, 500, answers.powerlineFailed, "Neustart des Powerline-Adapters ließ sich nicht anstoßen.");
+      }
+      request.log.warn("Neustart des Powerline-Adapters angefordert");
+      const body: PowerlineResult = { verstanden: true, aktion: "powerline", antwort: answers.powerlineRestarting, angefordert };
+      return reply.code(202).send(body);
+    });
+
     // Den Countdown stellen, ein- oder ausblenden (Fußzeile der Web-App, „Timer“). Nur mit dem Hauptschlüssel: Der Monitor
     // zeigt ihn nicht und stellt ihn nicht; per Sprache („Countdown aus“) geht es über /api/befehl.
     api.put<{ Body: CountdownBody }>("/api/countdown", { schema: countdownSchema }, async (request, reply): Promise<CountdownResult | FastifyReply> => {
@@ -371,6 +407,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
                 return null;
               });
       }
+      // Der Zustand des Powerline-Neustarts kommt von hier, ob die Musik antwortet oder nicht: So sieht die Web-App den Ausgang.
+      const neustart = { pi: options.reboot !== undefined, powerline: options.powerline?.state() ?? null };
       try {
         const status = await music.status();
         const level = await systemVolume;
@@ -379,6 +417,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           version,
           statusseite: statusPage,
           countdown: countdown?.get() ?? null,
+          neustart,
           musik: {
             erreichbar: true,
             zustand: status.state,
@@ -398,6 +437,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           version,
           statusseite: statusPage,
           countdown: countdown?.get() ?? null,
+          neustart,
           musik: {
             erreichbar: false,
             zustand: "unknown",

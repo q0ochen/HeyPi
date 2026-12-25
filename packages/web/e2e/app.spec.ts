@@ -1,6 +1,5 @@
-import { existsSync, rmSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { E2E_REBOOT_FILE, E2E_TOKEN } from "../playwright.config";
+import { E2E_TOKEN } from "../playwright.config";
 
 /** Sammelt Fehler der Seite, z. B. Verstöße gegen die Content-Security-Policy. */
 function collectErrors(page: Page): string[] {
@@ -191,26 +190,6 @@ test("zeigt die Header-Zeile zum Abschreiben, wenn Kopieren nicht geht", async (
   );
 });
 
-test("startet den Pi erst nach der Rückfrage neu", async ({ page }) => {
-  rmSync(E2E_REBOOT_FILE, { force: true });
-  const errors = collectErrors(page);
-  await page.goto(`/#token=${E2E_TOKEN}`);
-  await page.getByRole("button", { name: "Pi neu starten" }).click();
-  const ask = page.getByRole("group", { name: "Neustart bestätigen" });
-  await expect(ask).toContainText("Den Pi wirklich neu starten?");
-  await ask.getByRole("button", { name: "Abbrechen" }).click();
-  await expect(ask).toHaveCount(0);
-  expect(existsSync(E2E_REBOOT_FILE)).toBe(false);
-
-  await page.getByRole("button", { name: "Pi neu starten" }).click();
-  await ask.getByRole("button", { name: "Ja, neu starten" }).click();
-  await expect(page.locator(".answer.latest .reply")).toHaveText("Der Pi startet neu. In etwa einer Minute ist HeyPi wieder da.");
-  await expect(ask).toHaveCount(0);
-  expect(existsSync(E2E_REBOOT_FILE)).toBe(true);
-  rmSync(E2E_REBOOT_FILE, { force: true });
-  expect(errors).toEqual([]);
-});
-
 test("macht per Klick auf den Titel einen Sender aus dem laufenden Lied", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto(`/#token=${E2E_TOKEN}`);
@@ -335,6 +314,7 @@ for (const width of [320, 360, 390, 1000]) {
             wiederholen: "one",
             zufall: false,
           },
+          neustart: { pi: true, powerline: { zustand: "geklappt", beginn: new Date(Date.now() - 3_600_000).toISOString(), dauer: 8 } },
         },
       }),
     );
@@ -362,6 +342,17 @@ for (const width of [320, 360, 390, 1000]) {
       expect(box.width).toBeGreaterThanOrEqual(34);
       expect(box.height).toBeGreaterThanOrEqual(44);
     }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    // Aufgeklappt: beide Knöpfe ganz zu sehen, jeder mit seinem Satz darunter, nichts ragt heraus.
+    await page.getByRole("button", { name: "Neustart", exact: true }).click();
+    const panel = page.getByRole("group", { name: "Neustart" });
+    for (const name of ["Powerline neu starten", "Pi neu starten", "Abbrechen"]) {
+      const box = await panel.getByRole("button", { name }).boundingBox();
+      expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+      expect((box?.x ?? 0) + (box?.width ?? width)).toBeLessThanOrEqual(width);
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    }
+    await expect(panel).toContainText(/Zuletzt .*: nach 8 Sekunden wieder da/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
 }

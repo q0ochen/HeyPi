@@ -458,7 +458,7 @@ input:focus-visible {
   padding-top: 1rem;
 }
 
-/* Die Punkte etwas enger: So passt „Befehle · Timer · Schlüssel · Pi neu starten“ ab 360 px auch mit breiter Schrift in eine Zeile. */
+/* Die Punkte etwas enger: So passt „Befehle · Timer · Schlüssel · Neustart“ ab 360 px auch mit breiter Schrift in eine Zeile. */
 .bottom-row {
   display: flex;
   flex-wrap: wrap;
@@ -496,25 +496,37 @@ input:focus-visible {
   gap: 0.5rem;
 }
 
-.reboot-ask {
+/* „Neustart“: Die Auswahl ist die Rückfrage, vorher passiert nichts. Unter jedem Knopf ein Satz, was kurz ausfällt. */
+.restart {
   align-self: stretch;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.8rem;
   text-align: center;
 }
 
-.reboot-ask p {
+.restart p {
   margin: 0;
-  color: var(--text);
+  /* Zwei gleich lange Zeilen statt eines einzelnen Wortes in der zweiten. */
+  text-wrap: balance;
 }
 
-.reboot-buttons {
+.restart-question {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.restart-choice {
+  width: min(100%, 20rem);
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.75rem;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.3rem;
+}
+
+.restart-last {
+  font-size: 0.8rem;
 }
 
 /* „Timer“ in der Fußzeile. Felder mit 1rem Schrift: Kleiner vergrößert das iPhone beim Antippen die ganze Seite. */

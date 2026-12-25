@@ -1,13 +1,14 @@
 import { existsSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answers, insightFingerprint } from "@heypi/core";
+import { answers, insightFingerprint, type PowerlineState } from "@heypi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
 import { FakeCalendar } from "../src/calendar/fake";
 import { NO_CALENDAR_HINT, type CalendarPort } from "../src/calendar/port";
 import { FakeMusic } from "../src/music/fake";
 import { MusicUnavailableError } from "../src/music/port";
+import { FilePowerline, PICKUP_MS, STALE_MS, type PowerlinePort } from "../src/powerline";
 import { FileReboot, type RebootPort } from "../src/reboot";
 import { FakeVolume, VolumeUnavailableError } from "../src/volume/port";
 import { FakeWeather } from "../src/weather/fake";
@@ -125,6 +126,7 @@ describe("Schnittstelle", () => {
       version: "9.9.9",
       statusseite: null,
       countdown: null,
+      neustart: { pi: false, powerline: null },
       musik: {
         erreichbar: true,
         zustand: "playing",
@@ -177,6 +179,7 @@ describe("Schnittstelle", () => {
       version: "9.9.9",
       statusseite: null,
       countdown: null,
+      neustart: { pi: false, powerline: null },
       musik: {
         erreichbar: false,
         zustand: "unknown",
@@ -492,5 +495,173 @@ describe("Neustart des Pi", () => {
     await new FileReboot(file).request();
     expect(existsSync(file)).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("Neustart des Powerline-Adapters", () => {
+  class FakePowerline implements PowerlinePort {
+    requests = 0;
+    current: PowerlineState = { zustand: "bereit" };
+    fail = false;
+    state(): PowerlineState {
+      return this.current;
+    }
+    async request(): Promise<string> {
+      if (this.fail) throw new Error("Vermerk geht nicht");
+      this.requests += 1;
+      this.current = { zustand: "angefordert", angefordert: "2026-12-25T00:31:05.000Z" };
+      return "2026-12-25T00:31:05.000Z";
+    }
+  }
+  const monitorToken = "monitor-0123456789";
+  const server = (powerline?: PowerlinePort) =>
+    buildApp({ token: TOKEN, monitorToken, music: new FakeMusic(), powerline, reboot: new FileReboot("/gibt-es-nicht/neustart"), version: "9.9.9" });
+
+  it("stößt den Neustart mit dem Hauptschlüssel an und sagt, wann", async () => {
+    const powerline = new FakePowerline();
+    const app = await server(powerline);
+    const response = await app.inject({ method: "POST", url: "/api/powerline", headers: auth });
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toEqual({ verstanden: true, aktion: "powerline", antwort: answers.powerlineRestarting, angefordert: "2026-12-25T00:31:05.000Z" });
+    expect(powerline.requests).toBe(1);
+  });
+
+  it("nimmt keinen zweiten an, solange einer läuft", async () => {
+    const powerline = new FakePowerline();
+    const app = await server(powerline);
+    await app.inject({ method: "POST", url: "/api/powerline", headers: auth });
+    const again = await app.inject({ method: "POST", url: "/api/powerline", headers: auth });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().antwort).toBe(answers.powerlineBusy);
+    powerline.current = { zustand: "laeuft", schritt: "wartet", beginn: "2026-12-25T00:31:05.500Z" };
+    expect((await app.inject({ method: "POST", url: "/api/powerline", headers: auth })).statusCode).toBe(409);
+    powerline.current = { zustand: "geklappt", beginn: "2026-12-25T00:31:05.500Z", dauer: 8 };
+    expect((await app.inject({ method: "POST", url: "/api/powerline", headers: auth })).statusCode).toBe(202);
+    expect(powerline.requests).toBe(2);
+  });
+
+  it("lässt den Monitor-Schlüssel und Fremde nicht neu starten", async () => {
+    const powerline = new FakePowerline();
+    const app = await server(powerline);
+    expect((await app.inject({ method: "POST", url: "/api/powerline", headers: { authorization: `Bearer ${monitorToken}` } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: "/api/powerline" })).statusCode).toBe(401);
+    expect(powerline.requests).toBe(0);
+  });
+
+  it("sagt, wenn er nicht eingerichtet ist oder der Vermerk nicht geht", async () => {
+    const missing = await (await server()).inject({ method: "POST", url: "/api/powerline", headers: auth });
+    expect(missing.statusCode).toBe(503);
+    expect(missing.json().antwort).toBe(answers.powerlineUnavailable);
+    const powerline = new FakePowerline();
+    powerline.fail = true;
+    const failed = await (await server(powerline)).inject({ method: "POST", url: "/api/powerline", headers: auth });
+    expect(failed.statusCode).toBe(500);
+    expect(failed.json().antwort).toBe(answers.powerlineFailed);
+  });
+
+  it("meldet im Status, was sich neu starten lässt und wie der letzte Lauf steht", async () => {
+    const powerline = new FakePowerline();
+    powerline.current = { zustand: "geklappt", beginn: "2026-12-25T00:31:05.500Z", ende: "2026-12-25T00:31:16.000Z", weg: "kabel", dauer: 8 };
+    const app = await server(powerline);
+    const status = await app.inject({ method: "GET", url: "/api/status", headers: auth });
+    expect(status.json().neustart).toEqual({ pi: true, powerline: powerline.current });
+    // Auch der Monitor fragt den Status; den Ausgang darf er sehen, auslösen nicht.
+    const monitor = await app.inject({ method: "GET", url: "/api/status?lautstaerke=nein", headers: { authorization: `Bearer ${monitorToken}` } });
+    expect(monitor.json().neustart.powerline.zustand).toBe("geklappt");
+    // Ohne Musik kommt der Zustand trotzdem.
+    const music = new FakeMusic();
+    music.failure = new MusicUnavailableError("weg");
+    const quiet = await buildApp({ token: TOKEN, music, powerline, version: "9.9.9" });
+    expect((await quiet.inject({ method: "GET", url: "/api/status", headers: auth })).json()).toMatchObject({
+      musik: { erreichbar: false },
+      neustart: { pi: false, powerline: { zustand: "geklappt", dauer: 8 } },
+    });
+  });
+});
+
+describe("FilePowerline", () => {
+  const T0 = Date.parse("2026-12-25T00:31:05.000Z");
+  const files = () => {
+    const dir = mkdtempSync(join(tmpdir(), "heypi-powerline-"));
+    return { marker: join(dir, "powerline"), state: join(dir, "stand.json") };
+  };
+
+  it("legt den Vermerk nur für HeyPi lesbar an und meldet ihn als angefordert", async () => {
+    const { marker, state } = files();
+    let now = T0;
+    const powerline = new FilePowerline(marker, state, () => now);
+    expect(powerline.state()).toEqual({ zustand: "bereit" });
+    expect(await powerline.request()).toBe("2026-12-25T00:31:05.000Z");
+    expect(statSync(marker).mode & 0o777).toBe(0o600);
+    expect(powerline.state()).toEqual({ zustand: "angefordert", angefordert: "2026-12-25T00:31:05.000Z" });
+    // Holt der Dienst den Vermerk nicht ab, ist er nicht angelaufen; ein neuer Versuch geht dann wieder.
+    now = T0 + PICKUP_MS + 1;
+    expect(powerline.state()).toEqual({ zustand: "nicht-gestartet", angefordert: "2026-12-25T00:31:05.000Z" });
+  });
+
+  it("überbrückt die Lücke, in der der Dienst den Vermerk schon gelöscht, aber noch nichts geschrieben hat", async () => {
+    const { marker, state } = files();
+    let now = T0;
+    const powerline = new FilePowerline(marker, state, () => now);
+    writeFileSync(state, JSON.stringify({ zustand: "geklappt", beginn: "2026-12-24T22:00:00Z", ende: "2026-12-24T22:00:10Z", dauer: 8 }));
+    await powerline.request();
+    rmSync(marker); // ExecStartPre
+    now = T0 + 300;
+    // Noch nicht der alte Lauf: sonst nähme ein zweites Gerät gleich noch einen Neustart an (409 bleibt).
+    expect(powerline.state()).toEqual({ zustand: "angefordert", angefordert: "2026-12-25T00:31:05.000Z" });
+    writeFileSync(state, JSON.stringify({ zustand: "laeuft", schritt: "fragt", beginn: "2026-12-25T00:31:05.400Z" }));
+    expect(powerline.state()).toEqual({ zustand: "laeuft", schritt: "fragt", beginn: "2026-12-25T00:31:05.400Z" });
+    writeFileSync(state, JSON.stringify({ zustand: "geklappt", beginn: "2026-12-25T00:31:05.400Z", ende: "2026-12-25T00:31:15Z", dauer: 8 }));
+    expect(powerline.state()).toMatchObject({ zustand: "geklappt", beginn: "2026-12-25T00:31:05.400Z" });
+  });
+
+  it("schreibt der Dienst nach dem Abholen nichts, ist er nicht angelaufen – auch nach einem alten Ergebnis", async () => {
+    const { marker, state } = files();
+    let now = T0;
+    const powerline = new FilePowerline(marker, state, () => now);
+    writeFileSync(state, JSON.stringify({ zustand: "geklappt", beginn: "2026-12-24T22:00:00Z", dauer: 8 }));
+    await powerline.request();
+    rmSync(marker);
+    now = T0 + PICKUP_MS + 1;
+    expect(powerline.state()).toEqual({ zustand: "nicht-gestartet", angefordert: "2026-12-25T00:31:05.000Z" });
+    rmSync(state);
+    expect(powerline.state().zustand).toBe("nicht-gestartet");
+  });
+
+  it("liest, was der Dienst schreibt, ohne Fremdes", () => {
+    const { marker, state } = files();
+    const powerline = new FilePowerline(marker, state, () => T0 + 20_000);
+    writeFileSync(state, JSON.stringify({ zustand: "laeuft", schritt: "wartet", beginn: "2026-12-25T00:31:06Z", weg: "kabel", adresse: "02:00:5e:10:00:01" }));
+    expect(powerline.state()).toEqual({ zustand: "laeuft", schritt: "wartet", beginn: "2026-12-25T00:31:06.000Z", weg: "kabel" });
+    writeFileSync(state, JSON.stringify({ zustand: "geklappt", beginn: "2026-12-25T00:31:06Z", ende: "2026-12-25T00:31:16Z", weg: "kabel", dauer: 8, kabel: true }));
+    expect(powerline.state()).toMatchObject({ zustand: "geklappt", dauer: 8, kabel: true });
+  });
+
+  it("hält einen Lauf, der nicht zu Ende kam, für abgebrochen", () => {
+    const { marker, state } = files();
+    writeFileSync(state, JSON.stringify({ zustand: "laeuft", schritt: "kabel", beginn: "2026-12-25T00:31:06Z", weg: "wlan" }));
+    expect(new FilePowerline(marker, state, () => Date.parse("2026-12-25T00:31:06Z") + STALE_MS).state().zustand).toBe("laeuft");
+    expect(new FilePowerline(marker, state, () => Date.parse("2026-12-25T00:31:06Z") + STALE_MS + 1).state()).toEqual({
+      zustand: "abgebrochen",
+      beginn: "2026-12-25T00:31:06.000Z",
+      weg: "wlan",
+    });
+    writeFileSync(state, JSON.stringify({ zustand: "laeuft" }));
+    expect(new FilePowerline(marker, state, () => T0).state().zustand).toBe("abgebrochen");
+  });
+
+  it("übersteht Unsinn, eine riesige Datei und einen Vermerk ohne Zeit", () => {
+    const { marker, state } = files();
+    const powerline = new FilePowerline(marker, state, () => Date.now());
+    writeFileSync(state, "{kaputt");
+    expect(powerline.state()).toEqual({ zustand: "bereit" });
+    writeFileSync(state, JSON.stringify({ zustand: "geklappt", fuell: "x".repeat(70_000) }));
+    expect(powerline.state()).toEqual({ zustand: "bereit" });
+    mkdirSync(`${state}.ordner`);
+    expect(new FilePowerline(marker, `${state}.ordner`).state()).toEqual({ zustand: "bereit" });
+    writeFileSync(marker, "");
+    expect(powerline.state().zustand).toBe("angefordert");
+    rmSync(marker);
+    expect(powerline.state()).toEqual({ zustand: "bereit" });
   });
 });

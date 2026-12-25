@@ -1,0 +1,360 @@
+#!/usr/bin/python3 -I
+# heypi-powerline – startet den Powerline-Adapter am Pi neu (Web-App: „Neustart“ → „Powerline neu starten“).
+#
+#   heypi-powerline neustart   den Adapter aus HEYPI_POWERLINE neu starten und aufschreiben, wie es läuft (so ruft es
+#                              heypi-powerline.service auf, angestoßen von HeyPi über heypi-powerline.path)
+#   heypi-powerline probe      den Adapter nur nach seiner Version fragen, über das Kabel und das WLAN (sudo heypi powerline)
+#   heypi-powerline suchen     die Adresse des Adapters am Kabel nennen (install.sh, sudo heypi powerline suchen)
+#
+# Läuft als root, braucht aber nur CAP_NET_RAW: Die Nachrichten gehen direkt an den Adapter, unterhalb von IP (HomePlug AV,
+# EtherType 0x88E1). Das Programm kennt nur zwei davon, „Version nennen“ und „neu starten“, Byte für Byte wie plctool aus
+# dem Debian-Paket plc-utils. Werkseinstellungen, Firmware und Netzwerkschlüssel kann es nicht anfassen.
+# Erprobt am 24.12.2026 am echten Gerät (Fassung 1.1 von 34-powerline-probe.sh): nach 8 Sekunden war der Adapter wieder da.
+#
+# Die Adresse des Adapters steht nur in /etc/heypi/heypi.env (HEYPI_POWERLINE), nicht im Repo: Das ist öffentlich.
+# Hängt der Pi am Kabel, hängt auch HeyPi an diesem Adapter. Darum wartet das Programm erst kurz, damit HeyPi noch
+# antworten kann, und schickt „neu starten“ nur über einen Weg, auf dem der Adapter gerade geantwortet hat.
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+import traceback
+from datetime import datetime, timezone
+from pathlib import Path
+
+FASSUNG = "1"
+AM_KABEL = "00:B0:52:00:00:01"  # darauf hört jeder solche Adapter, an dem man selbst per Netzwerkkabel hängt
+ALLE = "FF:FF:FF:FF:FF:FF"
+ETHERTYPE = 0x88E1
+OUI = b"\x00\xb0\x52"
+VERSION, NEUSTART = 0xA000, 0xA01C
+WEGE = {"kabel": "eth0", "wlan": "wlan0"}
+WEG_TEXT = {"kabel": "über das Kabel", "wlan": "über WLAN, Fritzbox und den Adapter dort"}
+KABEL = WEGE["kabel"]
+# Kindprozesse (ip, ping, internetstabilitaet) bekommen nicht die Einstellungen von HeyPi mit (darin stehen Schlüssel).
+SAUBER = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
+
+ANTWORTZEIT = 1.5  # so lange darf HeyPi noch antworten, bevor der Adapter weg ist
+WIEDER_DA = 120  # so lange wartet das Programm, bis der Adapter wieder antwortet
+NICHT_NEU = 30  # antwortet er danach noch immer ohne Unterbrechung, hat er nicht neu gestartet
+ANS_KABEL = 180  # so lange (ab „neu starten“) wartet es, bis die Fritzbox über das Kabel antwortet
+HEIM_ALLE = 45  # so oft bittet es den Wächter, im Notweg zurück ans Kabel zu gehen
+OHNE_ADRESSE = 15  # so lange darf das Kabel nach dem Neustart ohne Adresse sein, bevor es als Notweg gilt
+
+
+def sage(text=""):
+    print(text, flush=True)
+
+
+def jetzt_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def adresse(text):
+    """Die Adresse des Adapters in Großbuchstaben, oder None, wenn sie nicht taugt (Gruppenadresse, „der am Kabel“)."""
+    teile = text.strip().upper().split(":")
+    if len(teile) != 6 or any(len(t) != 2 or any(z not in "0123456789ABCDEF" for z in t) for t in teile):
+        return None
+    normal = ":".join(teile)
+    # Bit 0 im ersten Byte: Gruppenadresse. 00:B0:52:00:00:01 hört über WLAN der Adapter an der Fritzbox – der falsche.
+    if int(teile[0], 16) & 1 or normal in ("00:00:00:00:00:00", AM_KABEL):
+        return None
+    return normal
+
+
+class Weg:
+    """Ein Anschluss des Pi, über den er mit Adaptern spricht."""
+
+    def __init__(self, anschluss):
+        self.s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETHERTYPE))
+        self.s.bind((anschluss, ETHERTYPE))
+        self.eigene = self.s.getsockname()[4]
+
+    def fragen(self, ziel, art, sekunden, alle=False):
+        """Schickt eine Nachricht und sammelt die Antworten: (Adresse, Inhalt ab Stelle 20, Millisekunden)."""
+        merker = os.urandom(4) if art == VERSION else b""
+        rahmen = bytes.fromhex(ziel.replace(":", "")) + self.eigene + ETHERTYPE.to_bytes(2, "big") + b"\x00" + art.to_bytes(2, "little") + OUI + merker
+        beginn, funde = time.monotonic(), []
+        try:
+            self.s.setblocking(False)
+            try:
+                while self.s.recv(2048):  # Reste von vorher wegwerfen
+                    pass
+            except BlockingIOError:
+                pass
+            self.s.send(rahmen.ljust(60, b"\x00"))
+            while (rest := beginn + sekunden - time.monotonic()) > 0:
+                self.s.settimeout(rest)
+                d = self.s.recv(2048)
+                if d[:6] == self.eigene and d[15:17] == (art + 1).to_bytes(2, "little") and d[17:20] == OUI:
+                    funde.append((d[6:12].hex(":").upper(), d[20:], (time.monotonic() - beginn) * 1000))
+                    if not alle:
+                        break
+        except TimeoutError:
+            pass
+        except OSError:  # Hängt der Adapter, ist der Sendepuffer am Kabel voll; startet er neu, ist das Kabel kurz weg.
+            time.sleep(max(0, beginn + sekunden - time.monotonic()))
+        return funde
+
+    def version(self, ziel, versuche=3, sekunden=1.0):
+        for _ in range(versuche):
+            if funde := self.fragen(ziel, VERSION, sekunden):
+                return funde[0]
+        return None
+
+
+def firmware(inhalt):
+    if len(inhalt) < 4 or inhalt[0]:
+        return "ohne Angabe"
+    return inhalt[3 : 3 + inhalt[2]].split(b"\0")[0].decode("ascii", "replace") or "ohne Angabe"
+
+
+class System:
+    """Was das Programm vom Pi braucht. Die Tests ersetzen es durch eine Attrappe."""
+
+    def oeffnen(self, art):
+        anschluss = WEGE[art]
+        zustand = Path("/sys/class/net", anschluss, "operstate")
+        if not zustand.exists() or zustand.read_text().strip() != "up":
+            return None
+        return Weg(anschluss)
+
+    def leitungswechsel(self):
+        try:
+            return int(Path("/sys/class/net", KABEL, "carrier_changes").read_text())
+        except (OSError, ValueError):
+            return 0
+
+    def _ip(self, *argumente):
+        r = subprocess.run(["ip", "-j", "-4", *argumente], capture_output=True, text=True, env=SAUBER, timeout=10)
+        try:
+            return json.loads(r.stdout or "[]")
+        except ValueError:
+            return []
+
+    def adresse_am_kabel(self):
+        """Hat das Kabel eine Adresse? Im Notweg trennt der Wächter es, dann hat es keine."""
+        return any(a.get("addr_info") for a in self._ip("addr", "show", "dev", KABEL, "scope", "global"))
+
+    def fritzbox_am_kabel(self):
+        """Antwortet der Router über das Kabel (die Standardroute dort)?"""
+        routen = [r.get("gateway") for r in self._ip("route", "show", "default", "dev", KABEL) if r.get("gateway")]
+        if not routen:
+            return False
+        r = subprocess.run(["ping", "-4", "-n", "-q", "-I", KABEL, "-c", "1", "-W", "1", routen[0]], capture_output=True, env=SAUBER, timeout=10)
+        return r.returncode == 0
+
+    def heim(self):
+        """Bittet den Wächter, aus dem Notweg zurück ans Kabel zu gehen (sonst wartet er bis zu 40 Minuten)."""
+        try:
+            return subprocess.run(["internetstabilitaet", "heim"], capture_output=True, env=SAUBER, timeout=60).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def jetzt(self):
+        return time.monotonic()
+
+    def schlafen(self, sekunden):
+        time.sleep(sekunden)
+
+
+def neustart(adapter, system, melden):
+    """Startet den Adapter neu; gibt den Ausgang zurück (Felder für die Zustandsdatei). `melden` schreibt Zwischenstände."""
+    system.schlafen(ANTWORTZEIT)
+    notweg = not system.adresse_am_kabel()
+    for art in ["kabel", "wlan"]:
+        weg = system.oeffnen(art)
+        if weg and (a := weg.version(adapter)):  # nur über einen Weg, der gerade geantwortet hat
+            sage(f"Weg {WEG_TEXT[art]} ({WEGE[art]}): antwortet nach {a[2]:.0f} ms, Firmware {firmware(a[1])}")
+            break
+        sage(f"Weg {WEG_TEXT[art]} ({WEGE[art]}): " + ("keine Antwort" if weg else "nicht verbunden"))
+    else:
+        return {"zustand": "keine-antwort", "notweg": notweg}
+
+    melden(schritt="startet", weg=art)
+    vorher, beginn = system.leitungswechsel(), system.jetzt()
+    b = weg.fragen(adapter, NEUSTART, 2)
+    if b and b[0][1][:1] != b"\x00":
+        kennziffer = b[0][1][0] if b[0][1] else 255
+        sage(f"„neu starten“ {WEG_TEXT[art]} geschickt, abgelehnt (Kennziffer {kennziffer})")
+        return {"zustand": "nicht-neu-gestartet", "weg": art, "kennziffer": kennziffer, "notweg": notweg}
+    sage(f"„neu starten“ {WEG_TEXT[art]} geschickt, " + ("bestätigt" if b else "keine Bestätigung"))
+
+    fehlt, weg_seit, zurueck = 0, None, None
+    while (seit := system.jetzt() - beginn) < WIEDER_DA:
+        da = weg.version(adapter, 1, 0.8)
+        seit = system.jetzt() - beginn
+        fehlt = 0 if da else fehlt + 1
+        if weg_seit is None:
+            if fehlt == 2 or system.leitungswechsel() > vorher:  # eine einzelne verlorene Antwort zählt nicht
+                weg_seit = seit
+                melden(schritt="wartet")
+                sage(f"  nach {seit:3.0f} s: startet neu")
+        elif da:
+            zurueck = seit
+            sage(f"  nach {seit:3.0f} s: wieder da, Firmware {firmware(da[1])}")
+            break
+        if da and seit > NICHT_NEU:
+            break
+        system.schlafen(0.5)
+    if zurueck is None:
+        if weg_seit is None:
+            return {"zustand": "nicht-neu-gestartet", "weg": art, "notweg": notweg}
+        return {"zustand": "nicht-zurueck", "weg": art, "notweg": notweg}
+
+    # Zurück ans Kabel: Im Notweg (oder wenn das Kabel nach dem Neustart keine Adresse mehr bekommt) den Wächter bitten.
+    melden(schritt="kabel", dauer=round(zurueck))
+    kabel, gebeten, ohne_seit = False, None, None
+    while system.jetzt() - beginn < ANS_KABEL:
+        seit = system.jetzt() - beginn
+        if system.adresse_am_kabel():
+            ohne_seit = None
+            if system.fritzbox_am_kabel():
+                kabel = True
+                sage(f"  nach {seit:3.0f} s: Fritzbox über das Kabel erreichbar")
+                break
+        else:
+            ohne_seit = seit if ohne_seit is None else ohne_seit
+            if (notweg or seit - ohne_seit >= OHNE_ADRESSE) and (gebeten is None or seit - gebeten >= HEIM_ALLE):
+                notweg = True
+                sage("  der Pi ist im Notweg und soll zurück ans Kabel")
+                system.heim()
+                gebeten = seit
+        system.schlafen(0.5)
+    else:
+        sage("  Fritzbox über das Kabel nach drei Minuten noch nicht erreichbar")
+    return {"zustand": "geklappt", "weg": art, "dauer": round(zurueck), "notweg": notweg, "kabel": kabel}
+
+
+class Stand:
+    """Die Datei, aus der HeyPi liest, wie es läuft: immer ganz ersetzt, lesbar für HeyPi, ohne die Adresse des Adapters."""
+
+    def __init__(self, pfad):
+        self.pfad = Path(pfad)
+        self.felder = {}
+
+    def schreiben(self, **felder):
+        self.felder.update(felder)
+        if self.felder.get("zustand") != "laeuft":
+            self.felder.pop("schritt", None)
+        inhalt = {"fassung": FASSUNG, **{k: v for k, v in self.felder.items() if v is not None}}
+        neu = self.pfad.with_name(self.pfad.name + ".neu")
+        neu.write_text(json.dumps(inhalt, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.chmod(neu, 0o644)
+        os.replace(neu, self.pfad)
+
+
+def stand_pfad():
+    if pfad := os.environ.get("HEYPI_POWERLINE_STAND"):
+        return pfad
+    return os.path.join(os.environ.get("STATE_DIRECTORY", "/var/lib/heypi-powerline"), "stand.json")
+
+
+class Abbruch(BaseException):
+    """SIGTERM (systemctl stop, Herunterfahren): kein Fehler, den ein „except Exception“ unterwegs schlucken darf."""
+
+
+def auftrag(system=None):
+    """Der Lauf für HeyPi: Zustand schreiben, neu starten, Ausgang schreiben. Endet mit 0, auch wenn es nicht klappt –
+    ein Neustart, der nicht klappt, ist kein ausgefallener Dienst (sonst wäre die Statuszeile orange)."""
+    stand = Stand(stand_pfad())
+
+    def abbrechen(_nummer, _rahmen):
+        raise Abbruch()
+
+    signal.signal(signal.SIGTERM, abbrechen)
+    stand.schreiben(zustand="laeuft", schritt="fragt", beginn=jetzt_iso())
+    try:
+        adapter = adresse(os.environ.get("HEYPI_POWERLINE", ""))
+        if adapter is None:
+            sage("HEYPI_POWERLINE ist keine Adresse wie 02:00:5E:10:00:01 – nichts geschickt (sudo heypi powerline suchen).")
+            ausgang = {"zustand": "nicht-eingerichtet"}
+        else:
+            sage(f"Neustart des Powerline-Adapters {adapter}")
+            ausgang = neustart(adapter, system or System(), lambda **felder: stand.schreiben(**felder))
+    except Abbruch:
+        sage("Abgebrochen (SIGTERM).")
+        ausgang = {"zustand": "abgebrochen"}
+    except Exception as f:  # jeder Fehler soll in HeyPi ankommen
+        traceback.print_exc()
+        sage(f"FEHLER: {type(f).__name__}")
+        ausgang = {"zustand": "fehler"}
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    stand.schreiben(**ausgang, ende=jetzt_iso())
+    sage(f"ERGEBNIS: {ergebnis(ausgang)}")
+    return 0
+
+
+def ergebnis(ausgang):
+    """Der Ausgang in einem Satz fürs Journal (die Sätze der Web-App stehen in packages/core/src/powerline.ts)."""
+    zustand = ausgang["zustand"]
+    if zustand == "geklappt":
+        satz = f"geklappt, der Adapter war nach {ausgang['dauer']} Sekunden wieder da"
+        if ausgang.get("notweg"):
+            return satz + (", der Pi ist zurück am Kabel." if ausgang.get("kabel") else ", zurück am Kabel ist der Pi aber noch nicht.")
+        return satz + ("." if ausgang.get("kabel") else ", über das Kabel erreicht der Pi die Fritzbox aber noch nicht.")
+    return {
+        "nicht-zurueck": "Der Adapter hat neu gestartet, ist aber nach zwei Minuten noch nicht wieder da.",
+        "nicht-neu-gestartet": "Der Adapter hat sich nicht neu gestartet"
+        + (f" (abgelehnt, Kennziffer {ausgang['kennziffer']})." if "kennziffer" in ausgang else "."),
+        "keine-antwort": "Der Adapter antwortet auf keinem Weg, nichts geschickt.",
+        "nicht-eingerichtet": "Keine Adresse des Adapters eingetragen, nichts geschickt.",
+        "abgebrochen": "Abgebrochen.",
+    }.get(zustand, "Fehler, siehe oben.")
+
+
+def probe(system=None):
+    """Fragt den Adapter auf beiden Wegen nach seiner Version, ändert nichts. 0: antwortet, 1: nicht, 2: keine Adresse."""
+    system = system or System()
+    adapter = adresse(os.environ.get("HEYPI_POWERLINE", ""))
+    gefunden = False
+    for art in ["kabel", "wlan"]:
+        anfang = f"{WEG_TEXT[art][0].upper()}{WEG_TEXT[art][1:]} ({WEGE[art]})"
+        weg = system.oeffnen(art)
+        if not weg:
+            sage(f"{anfang}: nicht verbunden" + (" – das WLAN ist nur im Notweg an" if art == "wlan" else ""))
+            continue
+        if adapter:
+            a = weg.version(adapter)
+            gefunden = gefunden or bool(a)
+            sage(f"{anfang}: " + (f"antwortet nach {a[2]:.0f} ms, Firmware {firmware(a[1])}" if a else "keine Antwort"))
+        if art == "kabel":
+            # Der Adapter am Kabel nennt seine eigene Adresse; so fällt eine falsch eingetragene auf.
+            a = weg.version(AM_KABEL, 1)
+            if a and a[0] != adapter:
+                sage(f"  Am Kabel hängt der Adapter {a[0]}" + (" – nicht der eingetragene" if adapter else ""))
+            elif not a and not adapter:
+                sage(f"{anfang}: kein Adapter antwortet")
+    if not adapter:
+        sage("Keine Adresse eingetragen (HEYPI_POWERLINE): sudo heypi powerline suchen")
+        return 2
+    return 0 if gefunden else 1
+
+
+def suchen(system=None):
+    weg = (system or System()).oeffnen("kabel")
+    a = weg.version(AM_KABEL) if weg else None
+    if not a or not adresse(a[0]):
+        print("Kein Powerline-Adapter am Kabel gefunden.", file=sys.stderr)
+        return 1
+    print(adresse(a[0]))
+    return 0
+
+
+def main(argumente):
+    was = argumente[1] if len(argumente) > 1 else ""
+    if was == "neustart":
+        return auftrag()
+    if was == "probe":
+        return probe()
+    if was == "suchen":
+        return suchen()
+    print("Aufruf: heypi-powerline neustart|probe|suchen (als root)", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

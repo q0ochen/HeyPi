@@ -21,6 +21,19 @@ export type { Choice, RankableItem, Ranked } from "./rank";
 export { answers, listArtists } from "./answers";
 export { COMMAND_GUIDE } from "./guide";
 export { insightFingerprint, insightKey } from "./insights";
+export {
+  isPowerlineBusy,
+  isPowerlineFinal,
+  isPowerlineOutcome,
+  POWERLINE_OUTCOMES,
+  POWERLINE_STEPS,
+  POWERLINE_TYPICAL_SECONDS,
+  powerlineBrief,
+  powerlineSentence,
+  powerlineSince,
+  readPowerlineState,
+} from "./powerline";
+export type { PowerlineOutcome, PowerlinePath, PowerlineState, PowerlineStep } from "./powerline";
 export { DARK_TEXT, LIGHT_TEXT, normalizeColor, relativeLuminance, textColorOn } from "./colors";
 export type { GuideExample, GuideSection } from "./guide";
 export type { DescribedItem, NowPlayingInfo } from "./answers";

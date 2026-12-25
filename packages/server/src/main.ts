@@ -11,6 +11,7 @@ import { ConfigError, loadConfig, type Config } from "./config";
 import { FileCountdown, MemoryCountdown } from "./countdown";
 import { FakeMusic } from "./music/fake";
 import { MusicAssistantMusic } from "./music/musicAssistant";
+import { FilePowerline } from "./powerline";
 import { FileReboot } from "./reboot";
 import type { MusicPort } from "./music/port";
 import { VERSION } from "./version";
@@ -81,6 +82,7 @@ async function main(): Promise<void> {
     volume: config.volumeSocket === null ? undefined : new RememberedVolume(new SystemVolume(config.volumeSocket)),
     calendar: createCalendar(config, () => logger),
     reboot: config.rebootFile === null ? undefined : new FileReboot(config.rebootFile),
+    powerline: config.powerline === null ? undefined : new FilePowerline(config.powerline.marker, config.powerline.stateFile),
     countdown:
       config.countdownFile === null
         ? new MemoryCountdown()
@@ -117,10 +119,12 @@ async function main(): Promise<void> {
       wetter: config.fakeWeather ? "Attrappe" : config.places.map((place) => place.name).join(", ") || "kein Ort",
       lautstaerke: config.volumeSocket === null ? "Music Assistant" : "Pi (heypi-lautstaerke)",
       countdown: config.countdownFile ?? "nur im Speicher",
+      powerline: config.powerline !== null,
     },
     "HeyPi läuft",
   );
   if (!config.fakeMusic && config.musicAssistantToken === null) app.log.warn("MA_TOKEN fehlt: Music Assistant verlangt einen Zugangsschlüssel.");
+  if (config.powerlineInvalid) app.log.warn("HEYPI_POWERLINE ist keine Adresse wie 02:00:5E:10:00:01 – „Powerline neu starten“ gibt es so nicht.");
   if (config.calendarColors.invalid.length > 0) {
     app.log.warn({ eintraege: config.calendarColors.invalid }, "HEYPI_KALENDER_FARBEN: Einträge ohne „Name=#RRGGBB“ gelten nicht.");
   }

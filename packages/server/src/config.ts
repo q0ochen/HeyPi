@@ -2,6 +2,7 @@ import { parseCalendarColors, type CalendarColors } from "./calendar/colors";
 import { resolve } from "node:path";
 import { isTimeZone } from "@heypi/core";
 import { isValidLocation } from "./calendar/load";
+import { isAdapterAddress } from "./powerline";
 import { parsePlaces, type Place } from "./weather/places";
 
 /** Einstellungen aus der Umgebung (auf dem Pi aus /etc/heypi/heypi.env). */
@@ -37,6 +38,14 @@ export interface Config {
   readonly volumeSocket: string | null;
   /** Vermerk-Datei für „Pi neu starten“ (heypi-neustart.path wacht darüber); `null`: kein Knopf. */
   readonly rebootFile: string | null;
+  /**
+   * „Powerline neu starten“: Vermerk (HEYPI_POWERLINE_DATEI, heypi-powerline.path wacht darüber) und die Datei, in die
+   * heypi-powerline.service schreibt, wie es läuft (HEYPI_POWERLINE_STAND). Nur mit gültiger Adresse des Adapters in
+   * HEYPI_POWERLINE; die steht nur auf dem Pi (das Repo ist öffentlich). `null`: kein Knopf.
+   */
+  readonly powerline: { readonly marker: string; readonly stateFile: string } | null;
+  /** HEYPI_POWERLINE ist gesetzt, aber keine Adresse wie 02:00:5E:10:00:01: Der Knopf bleibt aus, eine Warnung steht im Journal. */
+  readonly powerlineInvalid: boolean;
   /** HEYPI_KONSOLE_AUSBLENDEN: Kalender (Namen), die langes OK an der Konsole am Fernseher aus- und wieder einblendet. */
   readonly consoleHide: readonly string[];
   /** HEYPI_STATUSSEITE: Adresse der Statusseite (Ordner status/) mit Schrägstrich am Ende; `null`: keine Statuszeile. */
@@ -176,6 +185,19 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
   if (rebootFile !== null && !rebootFile.startsWith("/")) {
     throw new ConfigError(`HEYPI_NEUSTART_DATEI ist kein absoluter Pfad: ${rebootFile}`);
   }
+  const powerlineMarker = text(env.HEYPI_POWERLINE_DATEI);
+  const powerlineState = text(env.HEYPI_POWERLINE_STAND);
+  for (const [name, value] of [
+    ["HEYPI_POWERLINE_DATEI", powerlineMarker],
+    ["HEYPI_POWERLINE_STAND", powerlineState],
+  ] as const) {
+    if (value !== null && !value.startsWith("/")) throw new ConfigError(`${name} ist kein absoluter Pfad: ${value}`);
+  }
+  // Ein Tippfehler in der Adresse hält HeyPi nicht auf, er nimmt nur den Knopf weg. Die Adresse selbst kommt nicht ins Journal.
+  const adapter = text(env.HEYPI_POWERLINE);
+  const powerlineInvalid = adapter !== null && !isAdapterAddress(adapter);
+  const powerline =
+    adapter !== null && !powerlineInvalid && powerlineMarker !== null && powerlineState !== null ? { marker: powerlineMarker, stateFile: powerlineState } : null;
   return {
     host: text(env.HEYPI_HOST) ?? "127.0.0.1",
     port,
@@ -196,6 +218,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, de
     fakeCalendar: flag(env.HEYPI_FAKE_KALENDER),
     volumeSocket,
     rebootFile,
+    powerline,
+    powerlineInvalid,
     consoleHide: consoleHide(env.HEYPI_KONSOLE_AUSBLENDEN),
     statusPage: statusPage(env.HEYPI_STATUSSEITE),
     places: places(env.HEYPI_ORTE),

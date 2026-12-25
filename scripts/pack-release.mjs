@@ -1,7 +1,7 @@
 // Packt das Release-Archiv release/heypi-<version>.tar.gz (vorher: npm run build).
 // Inhalt: server/heypi-server.mjs, server/heypi-lautstaerke.mjs, server/heypi-monitor-text.mjs, web/, LICENSE, README.md,
 // THIRD-PARTY-LICENSES.txt, VERSION
-// und – sobald vorhanden – deploy/ mit den Dateien für die Einrichtung auf dem Pi.
+// und – sobald vorhanden – deploy/ mit den Dateien für die Einrichtung auf dem Pi (ohne deploy/test).
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -31,7 +31,11 @@ for (const file of programs) cpSync(join(serverDist, file), join(stage, "server"
 cpSync(join(serverDist, "THIRD-PARTY-LICENSES.txt"), join(stage, "THIRD-PARTY-LICENSES.txt"));
 cpSync(webDist, join(stage, "web"), { recursive: true });
 for (const file of ["LICENSE", "README.md"]) cpSync(join(root, file), join(stage, file));
-if (existsSync(join(root, "deploy"))) cpSync(join(root, "deploy"), join(stage, "deploy"), { recursive: true });
+// Ohne deploy/test: Die Tests laufen auf GitHub, auf dem Pi braucht sie niemand.
+const deployTests = join(root, "deploy", "test");
+if (existsSync(join(root, "deploy"))) {
+  cpSync(join(root, "deploy"), join(stage, "deploy"), { recursive: true, filter: (source) => source !== deployTests && !source.startsWith(`${deployTests}/`) });
+}
 writeFileSync(join(stage, "VERSION"), `${version}\n`);
 
 const archive = `${name}.tar.gz`;

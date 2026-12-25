@@ -172,6 +172,30 @@ describe("Neustart", () => {
     expect(calls[0]?.init.method).toBe("POST");
     expect((calls[0]?.init.headers as Record<string, string>).Authorization).toBe("Bearer geheim-0123456789");
   });
+
+  it("schickt POST /api/powerline und gibt den Zeitpunkt der Anforderung weiter", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetchImpl: FetchLike = async (url, init) => {
+      calls.push({ url, init });
+      const body = { verstanden: true, aktion: "powerline", antwort: "Der Powerline-Adapter am Pi startet neu.", angefordert: "2026-12-25T00:31:05.000Z" };
+      return new Response(JSON.stringify(body), { status: 202 });
+    };
+    const response = await createApi("geheim-0123456789", fetchImpl).powerline();
+    expect(response).toMatchObject({ aktion: "powerline", angefordert: "2026-12-25T00:31:05.000Z" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("/api/powerline");
+    expect(calls[0]?.init.method).toBe("POST");
+    expect((calls[0]?.init.headers as Record<string, string>).Authorization).toBe("Bearer geheim-0123456789");
+  });
+
+  it("gibt beim Powerline-Neustart den Satz des Pi weiter, wenn er schon läuft", async () => {
+    const fetchImpl: FetchLike = async () =>
+      new Response(JSON.stringify({ verstanden: false, aktion: "unknown", antwort: "Der Powerline-Adapter startet gerade schon neu." }), { status: 409 });
+    await expect(createApi("geheim-0123456789", fetchImpl).powerline()).rejects.toMatchObject({
+      status: 409,
+      message: "Der Powerline-Adapter startet gerade schon neu.",
+    });
+  });
 });
 
 describe("Kopfzeilen über die Musik", () => {
