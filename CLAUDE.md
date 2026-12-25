@@ -169,6 +169,17 @@ npm-Workspaces, TypeScript strict, Bezeichner englisch, Oberfläche/Antworten/Do
 3. **Version 2 – Heizung:** Bosch Smart Home Controller II (lokale REST-Schnittstelle mit Client-Zertifikat; Kopplung über die Taste am Controller und das Systempasswort): Raumtemperatur setzen und abfragen, Räume per unscharfem Abgleich („stell das Wohnzimmer auf 21 Grad“), Raumtemperatur als Kachel auf dem Monitor. Der Controller hängt per LAN-Kabel an der Fritzbox (Florian, 09.12.).
 4. **Danach:** Claude über MCP, Mikrofon am Pi mit openWakeWord für ein echtes „Hey Pi“, weitere Lautsprecher in Music Assistant, Wetter-Kachel.
 
+## Vor 1.0.0
+
+Florian (25.12., 10:13): keine eigene Aufgabe in Todoist und keine eigenen Tests – Claude führt die Liste hier und hakt einen Punkt ab, wenn er bei Tests, die ohnehin anstehen, nebenbei mitgeprüft wird (mit Datum und was zu sehen war). „1.0.0 gibt es dann, wenn es eben so sein soll“: kein Termin, nicht drängen; ist die Liste leer, einmal erwähnen, den Zeitpunkt bestimmt Florian.
+
+- [ ] Wiederholen, Zufall, Endlos und Favorit gegen das echte Music Assistant; erscheint der Favorit in Apple Music?
+- [ ] „Wie lange noch?“ mit Siri
+- [ ] Text-Ansicht (`heypi-monitor text`) am Pi
+- [ ] Fire TV: Tasten, Bildschirmschoner und die Striche der Konsole (0.2.19); Chromecast: die Striche
+- [ ] abgelehnte Termine in weiteren Kalendern durchgestrichen, etwa in „Work (fix)“ (0.2.18)
+- [ ] „Nur Powerline“ und „Powerline und Pi“ am echten Adapter (0.2.20); dabei auf der Statusseite der Neustart als Strich im Band
+
 ## Arbeitsweise
 
 - Entwickelt wird im Chat des Projekts „Digitalisierungen“: Claude schreibt Code und Tests in seiner Arbeitsumgebung und schiebt nach GitHub. Commits auf Deutsch, kurz, mit Co-Autor-Zeile.
