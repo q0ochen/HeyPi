@@ -1,9 +1,21 @@
 # HeyPi – von install.sh nach /etc/systemd/system/heypi-neustart.service kopiert.
-# Läuft nur über heypi-neustart.path und kann nichts anderes, als den Pi neu zu starten.
+# Läuft nur über heypi-neustart.path: Knopf „Powerline und Pi“ (ohne eingetragenen Adapter „Pi neu starten“). Startet den
+# Powerline-Adapter am Pi gleich mit neu, wenn einer eingetragen ist, und danach in jedem Fall den Pi.
+# Hängt der Adapter, hilft ein Neustart des Pi allein nicht (17. und 18.12.2026). sudo reboot startet weiter nur den Pi.
 [Unit]
-Description=HeyPi – Pi auf Wunsch neu starten
+Description=HeyPi – Pi auf Wunsch neu starten, den Powerline-Adapter gleich mit
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/rm -f /run/heypi/neustart
+# Die Adresse des Adapters (HEYPI_POWERLINE); fehlt die Datei, startet der Pi trotzdem neu.
+EnvironmentFile=-/etc/heypi/heypi.env
+# Das Minus vor den ersten beiden Schritten: Scheitert einer, startet der Pi trotzdem neu.
+ExecStart=-/usr/bin/rm -f /run/heypi/neustart
+# Dem Adapter „neu starten“ schicken, ohne auf ihn zu warten: Er ist nach 8 Sekunden wieder da, der Pi erst nach rund 50 –
+# so reißt die Verbindung nur einmal ab. Höchstens 10 Sekunden (hört das Programm nicht auf das Ende-Signal, 2 mehr),
+# als Benutzer nobody und nur mit dem Recht, rohe Netzwerk-Rahmen zu schicken: schreiben kann es nirgends.
+ExecStart=-/usr/bin/timeout -k 2 10 \
+    /usr/bin/setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs \
+        --bounding-set=-all,+net_raw --inh-caps=-all,+net_raw --ambient-caps=-all,+net_raw \
+    /opt/heypi/current/deploy/heypi-powerline anstossen
 ExecStart=/usr/bin/systemctl --no-block reboot

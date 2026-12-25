@@ -50,8 +50,10 @@ export interface AppProps {
 /** Kopieren für den Siri-Kurzbefehl: nichts zu zeigen, erledigt, oder Feld zum Abschreiben. */
 type SiriCopy = "idle" | "copied" | "manual";
 
-/** So steht der Powerline-Neustart unter den Antworten. */
+/** So stehen die Neustarts unter den Antworten. */
 const POWERLINE_SAID = "Powerline neu starten";
+const BOTH_SAID = "Powerline und Pi neu starten";
+const PI_SAID = "Pi neu starten";
 
 /** Der Satz hinter dem Titel-Link: macht aus dem laufenden Lied einen Sender. */
 const STATION_COMMAND = "Sender aus diesem Lied";
@@ -519,21 +521,23 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
     setSiriCopy((await copy(authorizationValue(token))) ? "copied" : "manual");
   };
 
+  /** Pi neu starten; mit eingetragenem Adapter startet der Pi ihn gleich mit neu (Knopf „Powerline und Pi“). */
   const onReboot = async () => {
     setRestartPanel(false);
     if (api === null) return;
+    const said = restarts.powerline !== null ? BOTH_SAID : PI_SAID;
     try {
       const response = await api.reboot();
-      addEntry("Pi neu starten", response.antwort, true);
+      addEntry(said, response.antwort, true);
       say(response.antwort);
-      setMusic(messageLines("Der Pi startet neu …"));
+      setMusic(messageLines(restarts.powerline !== null ? "Powerline und Pi starten neu …" : "Der Pi startet neu …"));
     } catch (error) {
       if (error instanceof UnauthorizedError) {
         logout(error.message);
         return;
       }
       const message = error instanceof ApiError ? error.message : "Das hat nicht geklappt.";
-      addEntry("Pi neu starten", message, false);
+      addEntry(said, message, false);
       say(message);
     }
   };
@@ -861,7 +865,7 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
                     void onPowerline();
                   }}
                 >
-                  Powerline neu starten
+                  Nur Powerline
                 </button>
                 <p>
                   {isPowerlineBusy(restarts.powerline)
@@ -881,9 +885,13 @@ export function App({ settings, recognizer, speaker, createApi: makeApi = create
                     void onReboot();
                   }}
                 >
-                  Pi neu starten
+                  {restarts.powerline !== null ? "Powerline und Pi" : "Pi neu starten"}
                 </button>
-                <p>Die Musik hört auf, und HeyPi ist etwa eine Minute weg.</p>
+                <p>
+                  {restarts.powerline !== null
+                    ? "Erst der Adapter, gleich danach der Pi. Die Musik hört auf, und HeyPi ist etwa eine Minute weg."
+                    : "Die Musik hört auf, und HeyPi ist etwa eine Minute weg."}
+                </p>
               </div>
             )}
             {!restarts.pi && restarts.powerline === null && <p>Auf diesem Pi ist kein Neustart eingerichtet.</p>}

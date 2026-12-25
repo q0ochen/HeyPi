@@ -346,7 +346,7 @@ for (const width of [320, 360, 390, 1000]) {
     // Aufgeklappt: beide Knöpfe ganz zu sehen, jeder mit seinem Satz darunter, nichts ragt heraus.
     await page.getByRole("button", { name: "Neustart", exact: true }).click();
     const panel = page.getByRole("group", { name: "Neustart" });
-    for (const name of ["Powerline neu starten", "Pi neu starten", "Abbrechen"]) {
+    for (const name of ["Nur Powerline", "Powerline und Pi", "Abbrechen"]) {
       const box = await panel.getByRole("button", { name }).boundingBox();
       expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
       expect((box?.x ?? 0) + (box?.width ?? width)).toBeLessThanOrEqual(width);

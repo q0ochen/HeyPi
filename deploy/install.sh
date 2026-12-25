@@ -413,16 +413,17 @@ EOF
       info "Keine Statusseite unter $status_page – später eintragen: sudo heypi statusseite $status_page"
     fi
   fi
-  # Seit 0.2.20: Knopf „Neustart“ → „Powerline“. Die Adresse des Adapters am Kabel steht nur hier (das Repo ist öffentlich).
+  # Seit 0.2.20: Knöpfe „Nur Powerline“ und „Powerline und Pi“ unter „Neustart“. Die Adresse des Adapters am Kabel steht nur
+  # hier (das Repo ist öffentlich).
   # Antwortet keiner (keine Powerline am Kabel, der Adapter hängt gerade, der Pi ist im WLAN), sieht das nächste Update wieder
   # nach. Eine leere Einstellung („sudo heypi powerline aus“) bleibt leer.
   if ! grep -q '^HEYPI_POWERLINE=' "$ENV_FILE"; then
     local adapter
     if adapter="$("$POWERLINE_PROGRAM" suchen 2> /dev/null)" && [[ -n $adapter ]]; then
-      printf '# Powerline-Adapter am Kabel des Pi für den Knopf „Neustart“ → „Powerline“ (sudo heypi powerline suchen|aus)\nHEYPI_POWERLINE=%s\n' "$adapter" >> "$ENV_FILE"
-      ok "Powerline-Adapter am Kabel: $adapter – die Web-App bekommt den Knopf „Powerline“"
+      printf '# Powerline-Adapter am Kabel des Pi für „Nur Powerline“ und „Powerline und Pi“ (sudo heypi powerline suchen|aus)\nHEYPI_POWERLINE=%s\n' "$adapter" >> "$ENV_FILE"
+      ok "Powerline-Adapter am Kabel: $adapter – unter „Neustart“ in der Web-App: „Nur Powerline“ und „Powerline und Pi“"
     else
-      info "Kein Powerline-Adapter am Kabel gefunden, darum kein Knopf „Powerline“ (später: sudo heypi powerline suchen)"
+      info "Kein Powerline-Adapter am Kabel gefunden, in der Web-App bleibt „Pi neu starten“ (später: sudo heypi powerline suchen)"
     fi
   fi
   chown root:heypi "$ENV_FILE"
@@ -619,10 +620,12 @@ verify() {
   port="${port:-8930}"
   if wait_for_url "http://127.0.0.1:$port/api/gesund" 30; then
     ok "HeyPi antwortet auf 127.0.0.1:$port"
+    local reboot_button="Pi neu starten"
+    [[ -n $(env_get HEYPI_POWERLINE) ]] && reboot_button="Powerline und Pi"
     if systemctl is-active --quiet heypi-neustart.path; then
-      ok "Knopf „Pi neu starten“ bereit"
+      ok "Knopf „$reboot_button“ bereit"
     else
-      warn "Knopf „Pi neu starten“ ist nicht bereit – systemctl status heypi-neustart.path"
+      warn "Knopf „$reboot_button“ ist nicht bereit – systemctl status heypi-neustart.path"
     fi
     verify_powerline
   else
@@ -660,11 +663,11 @@ verify() {
 verify_powerline() {
   [[ -n $(env_get HEYPI_POWERLINE) ]] || return 0
   if ! systemctl is-active --quiet heypi-powerline.path; then
-    warn "Knopf „Powerline neu starten“ ist nicht bereit – systemctl status heypi-powerline.path"
+    warn "Knopf „Nur Powerline“ ist nicht bereit – systemctl status heypi-powerline.path"
   elif HEYPI_POWERLINE="$(env_get HEYPI_POWERLINE)" "$POWERLINE_PROGRAM" probe > /dev/null 2>&1; then
-    ok "Knopf „Powerline neu starten“ bereit, der Adapter antwortet"
+    ok "Knopf „Nur Powerline“ bereit, der Adapter antwortet"
   else
-    warn "Knopf „Powerline neu starten“ bereit, aber der Adapter antwortet gerade nicht – sudo heypi powerline"
+    warn "Knopf „Nur Powerline“ bereit, aber der Adapter antwortet gerade nicht – sudo heypi powerline"
   fi
 }
 

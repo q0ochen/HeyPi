@@ -35,7 +35,7 @@ Im Kopf der Web-App steht in einer Zeile, **wie es dem Pi geht**: grün, orange 
 
 Die Web-App zeigt die Sätze unten unter **Befehle**; ein Klick legt einen Satz ins Eingabefeld. Das Feld bedient sich wie eine Befehlszeile: ↑ und ↓ holen frühere Eingaben zurück, Esc leert es, und am Rechner kann man einfach lostippen. Darunter liegt eine Steuerleiste aus Symbolen: zurück, Pause/Weiter, nächstes Lied, Wiederholen, Zufallswiedergabe, leiser, lauter. Der Wiederholen-Knopf schaltet reihum: Lied wiederholen, endlos weiterspielen (∞), aus. Was an ist, ist hervorgehoben; bei einem Sender sind Wiederholen und Zufall blass. Der Stern rechts neben dem Titel macht das laufende Lied zum Favoriten (gefüllt: schon einer).
 
-Unten unter **Neustart** lässt sich der Powerline-Adapter am Pi neu starten (wenn er hängt; etwa 10 Sekunden) oder der ganze Pi (etwa eine Minute). Beides nur mit dem Hauptschlüssel; was danach herauskam, steht in der Web-App bei den Antworten. HeyPi legt dafür nur einen Vermerk an, den Rest machen zwei kleine Dienste. Die Adresse des Adapters sucht die Einrichtung selbst; sie steht nur in den Einstellungen auf dem Pi.
+Unten unter **Neustart** gibt es zwei Knöpfe: „Nur Powerline“ startet den Powerline-Adapter am Pi neu (wenn er hängt; etwa 10 Sekunden), und was dabei herauskam, steht in der Web-App bei den Antworten. „Powerline und Pi“ schickt dem Adapter „neu starten“ und startet gleich danach den Pi neu (etwa eine Minute) – hängt der Adapter, hilft ein Neustart des Pi allein nicht. Beides nur mit dem Hauptschlüssel. HeyPi legt dafür nur einen Vermerk an, den Rest machen zwei kleine Dienste. Die Adresse des Adapters sucht die Einrichtung selbst; sie steht nur in den Einstellungen auf dem Pi. Ohne Adapter heißt der zweite Knopf wie früher „Pi neu starten“.
 
 Ganz oben, über dem Lied, kann ein **Countdown** stehen: Tage, Stunden, Minuten und Sekunden, darunter groß die Stunden insgesamt. Gestellt wird er unten unter **Timer** (Ende, Uhrzeit, Titel); er gilt für alle Geräte. Der Pfeil klappt ihn zu einer Zeile zusammen, das merkt sich jedes Gerät selbst. Er rechnet nur mit der Uhr des Geräts und steht darum auch unterwegs ohne Verbindung zum Pi da.
 
@@ -50,7 +50,8 @@ Terminal (heypi-monitor text) ──── http://127.0.0.1 ─┤
 Chromecast/Fire TV (/konsole) ──── HTTPS über nginx ─┤
                                                     ├──► Google Kalender (Privatadresse im iCal-Format)
                                                     ├──► heypi-lautstaerke (als Desktop-Benutzer) ─► PipeWire (Lautstärke des Pi)
-                                                    └──► Vermerk in /run/heypi ─► heypi-powerline (root, nur CAP_NET_RAW) ─► Powerline-Adapter
+                                                    └──► Vermerk in /run/heypi ─► heypi-powerline (nur CAP_NET_RAW) ─► Powerline-Adapter
+                                                                                 └─► heypi-neustart ─► (Adapter anstoßen) ─► Neustart des Pi
 
 statusmelder auf dem Pi ── alle 2 Minuten ──► Statusseite beim Webhoster ──► Statuszeile in der Web-App, RSS
 ```
@@ -78,7 +79,7 @@ Content-Type: application/json
 { "verstanden": true, "aktion": "play", "antwort": "Ich spiele Musik von Norah Jones.", "erkannt": "Spiel Musik von Norah Jones", "gespielt": { "art": "artist", "name": "Norah Jones", "kuenstler": [] } }
 ```
 
-Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrscheinlichste zuerst). `GET /api/status` meldet Musik, Lautstärke, Wiederholen, Zufall, endlos, ob das laufende Lied ein Favorit ist (`favorit`), ob Music Assistant erreichbar ist und welche Statusseite eingetragen ist (`statusseite`). `neustart` sagt, was sich unter „Neustart“ neu starten lässt, und wie der letzte Powerline-Neustart steht (`zustand`: `angefordert`, `laeuft` mit `schritt`, dann `geklappt`, `nicht-zurueck`, `nicht-neu-gestartet`, `keine-antwort` …). `POST /api/powerline` (nur Hauptschlüssel) stößt ihn an: 202, oder 409, wenn schon einer läuft. `GET /api/statusseite` antwortet nur Programmen auf dem Pi selbst: Der Melder holt dort den Fingerabdruck des Schlüssels, mit dem der Link aus HeyPi die Einblicke der Statusseite öffnet.
+Statt `text` geht auch `kandidaten` (bis zu 10 Erkennungsergebnisse, das wahrscheinlichste zuerst). `GET /api/status` meldet Musik, Lautstärke, Wiederholen, Zufall, endlos, ob das laufende Lied ein Favorit ist (`favorit`), ob Music Assistant erreichbar ist und welche Statusseite eingetragen ist (`statusseite`). `neustart` sagt, was sich unter „Neustart“ neu starten lässt, und wie der letzte Powerline-Neustart steht (`zustand`: `angefordert`, `laeuft` mit `schritt`, dann `geklappt`, `nicht-zurueck`, `nicht-neu-gestartet`, `keine-antwort` …). `POST /api/powerline` (nur Hauptschlüssel) stößt ihn an: 202, oder 409, wenn schon einer läuft. `POST /api/neustart` startet den Pi neu, mit eingetragenem Adapter den Adapter gleich mit. `GET /api/statusseite` antwortet nur Programmen auf dem Pi selbst: Der Melder holt dort den Fingerabdruck des Schlüssels, mit dem der Link aus HeyPi die Einblicke der Statusseite öffnet.
 
 `GET /api/kalender?von=2026-12-07&bis=2026-12-13` liefert die Termine der Tage (höchstens sechs Wochen, `bis` einschließlich): Wiederholungen aufgeklappt, abgesagte Termine weggelassen, eigene Absagen als `"abgesagt": true` (wie in Google Kalender: Abgelehnt hat die Adresse des Kalenders selbst, bei weiteren Kalendern also `…@group.calendar.google.com`), doppelte Termine aus mehreren Kalendern nur einmal.
 

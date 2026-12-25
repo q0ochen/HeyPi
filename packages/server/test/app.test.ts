@@ -467,6 +467,19 @@ describe("Neustart des Pi", () => {
     expect(reboot.requests).toBe(1);
   });
 
+  it("sagt mit eingetragenem Adapter, dass er mit neu startet (das macht heypi-neustart.service, nicht HeyPi)", async () => {
+    const reboot = new FakeReboot();
+    const powerline: PowerlinePort = {
+      state: () => ({ zustand: "bereit" }),
+      request: () => Promise.reject(new Error("nicht hier")),
+    };
+    const server = await buildApp({ token: TOKEN, music: new FakeMusic(), reboot, powerline, version: "9.9.9" });
+    const response = await server.inject({ method: "POST", url: "/api/neustart", headers: auth });
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toEqual({ verstanden: true, aktion: "reboot", antwort: answers.rebootingWithPowerline });
+    expect(reboot.requests).toBe(1);
+  });
+
   it("lässt den Monitor-Schlüssel und Fremde nicht neu starten", async () => {
     const reboot = new FakeReboot();
     const monitorToken = "monitor-0123456789";

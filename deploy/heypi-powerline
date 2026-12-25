@@ -1,8 +1,10 @@
 #!/usr/bin/python3 -I
-# heypi-powerline – startet den Powerline-Adapter am Pi neu (Web-App: „Neustart“ → „Powerline neu starten“).
+# heypi-powerline – startet den Powerline-Adapter am Pi neu (Web-App: „Neustart“ → „Nur Powerline“ oder „Powerline und Pi“).
 #
 #   heypi-powerline neustart   den Adapter aus HEYPI_POWERLINE neu starten und aufschreiben, wie es läuft (so ruft es
 #                              heypi-powerline.service auf, angestoßen von HeyPi über heypi-powerline.path)
+#   heypi-powerline anstossen  nur „neu starten“ schicken und nach der Bestätigung enden, ohne zu warten, bis der Adapter
+#                              wieder da ist (heypi-neustart.service, gleich danach startet der Pi neu)
 #   heypi-powerline probe      den Adapter nur nach seiner Version fragen, über das Kabel und das WLAN (sudo heypi powerline)
 #   heypi-powerline suchen     die Adresse des Adapters am Kabel nennen (install.sh, sudo heypi powerline suchen)
 #
@@ -306,6 +308,61 @@ def ergebnis(ausgang):
     }.get(zustand, "Fehler, siehe oben.")
 
 
+def anstossen(adapter, system):
+    """Für „Powerline und Pi“: fragen, „neu starten“ schicken, nach der Bestätigung enden. Auf den Adapter wartet es nicht
+    (er ist nach 8 Sekunden wieder da, der Pi erst nach rund 50), und den Wächter braucht es nicht (der Pi beginnt am Kabel).
+    Vorher darf HeyPi noch antworten, sonst stünde in der Web-App ein Fehler statt „starten neu“. Zwei Versuche je Weg:
+    Alles zusammen dauert höchstens 7,5 Sekunden, der Dienst lässt 10."""
+    system.schlafen(ANTWORTZEIT)
+    for art in ["kabel", "wlan"]:
+        weg = system.oeffnen(art)
+        if weg and (a := weg.version(adapter, 2, 1.0)):
+            sage(f"Weg {WEG_TEXT[art]} ({WEGE[art]}): antwortet nach {a[2]:.0f} ms")
+            break
+        sage(f"Weg {WEG_TEXT[art]} ({WEGE[art]}): " + ("keine Antwort" if weg else "nicht verbunden"))
+    else:
+        return {"zustand": "keine-antwort"}
+    b = weg.fragen(adapter, NEUSTART, 2)
+    if not b:
+        return {"zustand": "unbestaetigt", "weg": art}
+    if b[0][1][:1] != b"\x00":
+        return {"zustand": "abgelehnt", "weg": art, "kennziffer": b[0][1][0] if b[0][1] else 255}
+    return {"zustand": "geschickt", "weg": art}
+
+
+def anstossen_auftrag(system=None):
+    """Der Schritt vor dem Neustart des Pi. Endet immer mit 0: Der Pi startet danach in jedem Fall neu (in
+    heypi-neustart.service steht dazu ein Minus vor dem Aufruf, dazu timeout 10)."""
+
+    def zu_spaet(_nummer, _rahmen):
+        sage("ERGEBNIS: Zeit abgelaufen, abgebrochen; der Pi startet trotzdem neu.")
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, zu_spaet)
+    try:
+        adapter = adresse(os.environ.get("HEYPI_POWERLINE", ""))
+        if adapter is None:
+            sage("Kein Powerline-Adapter eingetragen (HEYPI_POWERLINE), es startet nur der Pi neu.")
+            return 0
+        sage(f"Neustart des Powerline-Adapters {adapter}, gleich danach der Pi")
+        ausgang = anstossen(adapter, system or System())
+    except Exception as f:  # der Pi startet trotzdem neu
+        traceback.print_exc()
+        sage(f"ERGEBNIS: FEHLER {type(f).__name__}, der Pi startet trotzdem neu.")
+        return 0
+    weg = WEG_TEXT.get(ausgang.get("weg", ""), "")
+    sage(
+        "ERGEBNIS: "
+        + {
+            "geschickt": f"„neu starten“ {weg} geschickt und bestätigt, jetzt startet der Pi neu.",
+            "unbestaetigt": f"„neu starten“ {weg} geschickt, aber nicht bestätigt; der Pi startet trotzdem neu.",
+            "abgelehnt": f"Der Adapter hat „neu starten“ abgelehnt (Kennziffer {ausgang.get('kennziffer')}); der Pi startet trotzdem neu.",
+            "keine-antwort": "Der Adapter antwortet auf keinem Weg, nichts geschickt; der Pi startet trotzdem neu.",
+        }[ausgang["zustand"]]
+    )
+    return 0
+
+
 def probe(system=None):
     """Fragt den Adapter auf beiden Wegen nach seiner Version, ändert nichts. 0: antwortet, 1: nicht, 2: keine Adresse."""
     system = system or System()
@@ -348,11 +405,13 @@ def main(argumente):
     was = argumente[1] if len(argumente) > 1 else ""
     if was == "neustart":
         return auftrag()
+    if was == "anstossen":
+        return anstossen_auftrag()
     if was == "probe":
         return probe()
     if was == "suchen":
         return suchen()
-    print("Aufruf: heypi-powerline neustart|probe|suchen (als root)", file=sys.stderr)
+    print("Aufruf: heypi-powerline neustart|anstossen|probe|suchen (als root)", file=sys.stderr)
     return 2
 
 

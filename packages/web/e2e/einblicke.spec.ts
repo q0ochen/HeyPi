@@ -105,18 +105,20 @@ async function remember(
   runs: [beginMinutesAgo: number, endMinutesAgo: number | null, result: string][] = [],
   restarts: [startMinutesAgo: number, offSeconds: number | null, clean: boolean | null, lastReportMinutesAgo: number][] = [],
 ): Promise<number> {
-  // Alle 10 Minuten rückt der Verlauf ein Fach weiter; mitten im Test soll das nicht sein.
+  // Alle 10 Minuten rückt der Verlauf ein Fach weiter; mitten im Test soll das nicht sein. Kam die Meldung kurz vor dem
+  // Wechsel, gilt sie nach dem Warten als eben empfangen – sonst fehlte der Kurve das laufende Fach (25.12., 2:00 Uhr).
   const left = 600_000 - (Date.now() % 600_000);
-  if (left < 8000) await new Promise((resolve) => setTimeout(resolve, left + 100));
+  const waited = left < 8000;
+  if (waited) await new Promise((resolve) => setTimeout(resolve, left + 100));
   const file = join(dir, "daten", "stand.json");
   const state = JSON.parse(readFileSync(file, "utf8")) as { empfangen: number; tag: object };
-  const now = state.empfangen;
+  const now = waited ? Math.floor(Date.now() / 1000) : state.empfangen;
   const slot = Math.floor(now / 600);
   const temperatur = Object.fromEntries(Array.from({ length: 144 }, (_, ago) => [slot - ago, degrees(ago / 6)]));
   const wege = ways.map(([minutesAgo, way]) => [now - minutesAgo * 60, way]);
   const sicherungen = runs.map(([begin, end, result]) => [now - begin * 60, end === null ? null : now - end * 60, result]);
   const neustarts = restarts.map(([start, off, clean, last], i) => [now - start * 60, off, clean, now - last * 60, `bbbb000${i}`]);
-  writeFileSync(file, JSON.stringify({ ...state, tag: { seit: now - 200_000, temperatur, wege, stoerungen: [[now - 31_000, now - 31_000]], sicherungen, neustarts } }));
+  writeFileSync(file, JSON.stringify({ ...state, empfangen: now, tag: { seit: now - 200_000, temperatur, wege, stoerungen: [[now - 31_000, now - 31_000]], sicherungen, neustarts } }));
   return now;
 }
 /** Uhrzeit wie auf der Statusseite, `minutesAgo` vor `now`. */

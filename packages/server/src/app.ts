@@ -317,9 +317,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         request.log.error({ err: error }, "Neustart ließ sich nicht anstoßen");
         return failure(reply, 500, answers.rebootFailed, "Neustart ließ sich nicht anstoßen.");
       }
-      request.log.warn("Neustart des Pi angefordert");
+      // Mit eingetragenem Adapter startet heypi-neustart.service ihn gleich mit neu (Knopf „Powerline und Pi“).
+      const withPowerline = options.powerline !== undefined;
+      request.log.warn(withPowerline ? "Neustart des Powerline-Adapters und des Pi angefordert" : "Neustart des Pi angefordert");
       // Dieselbe Form wie die Antwort auf einen Befehl, damit die Web-App sie genauso zeigt.
-      const body: Omit<CommandResult, "aktion"> & { aktion: "reboot" } = { verstanden: true, aktion: "reboot", antwort: answers.rebooting };
+      const antwort = withPowerline ? answers.rebootingWithPowerline : answers.rebooting;
+      const body: Omit<CommandResult, "aktion"> & { aktion: "reboot" } = { verstanden: true, aktion: "reboot", antwort };
       return reply.code(202).send(body);
     });
 

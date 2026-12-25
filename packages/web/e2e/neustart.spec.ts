@@ -53,10 +53,16 @@ test("startet nichts, solange man nur aufklappt, und den Pi erst nach der Auswah
   expect(existsSync(E2E_REBOOT_FILE)).toBe(false);
   expect(existsSync(E2E_POWERLINE_FILE)).toBe(false);
 
+  // Mit eingetragenem Adapter ersetzt „Powerline und Pi“ den Knopf „Pi neu starten“.
   await footerRestart(page).click();
-  await panel.getByRole("button", { name: "Pi neu starten" }).click();
-  await expect(reply(page)).toHaveText(answers.rebooting);
+  await expect(panel.getByRole("button")).toHaveText(["Nur Powerline", "Powerline und Pi", "Abbrechen"]);
+  await expect(panel).toContainText("Erst der Adapter, gleich danach der Pi. Die Musik hört auf, und HeyPi ist etwa eine Minute weg.");
+  await panel.getByRole("button", { name: "Powerline und Pi" }).click();
+  await expect(page.locator(".answer.latest .said")).toHaveText("„Powerline und Pi neu starten“");
+  await expect(reply(page)).toHaveText(answers.rebootingWithPowerline);
+  await expect(page.locator(".now")).toHaveText("Powerline und Pi starten neu …");
   await expect(panel).toHaveCount(0);
+  // Den Adapter startet heypi-neustart.service gleich mit; HeyPi legt nur den Vermerk für den Pi an.
   expect(existsSync(E2E_REBOOT_FILE)).toBe(true);
   expect(existsSync(E2E_POWERLINE_FILE)).toBe(false);
   expect(errors).toEqual([]);
@@ -68,7 +74,7 @@ test("startet den Powerline-Adapter neu, zeigt währenddessen „startet neu“ 
   await page.goto(`/#token=${E2E_TOKEN}`);
   await expect(page.locator(".version")).toBeVisible();
   await footerRestart(page).click();
-  await panelOf(page).getByRole("button", { name: "Powerline neu starten" }).click();
+  await panelOf(page).getByRole("button", { name: "Nur Powerline" }).click();
   await expect(panelOf(page)).toHaveCount(0);
   await expect(page.locator(".answer.latest .said")).toHaveText("„Powerline neu starten“");
   await expect(reply(page)).toHaveText(answers.powerlineRestarting);
@@ -117,7 +123,7 @@ test("sagt, wenn der Adapter nicht antwortet, und nimmt kein altes Ergebnis für
   await page.clock.install();
   await page.goto(`/#token=${E2E_TOKEN}`);
   await footerRestart(page).click();
-  await panelOf(page).getByRole("button", { name: "Powerline neu starten" }).click();
+  await panelOf(page).getByRole("button", { name: "Nur Powerline" }).click();
   await expect(reply(page)).toHaveText(answers.powerlineRestarting);
   const asked = pickUp();
   await page.clock.runFor(5_000);
@@ -142,7 +148,7 @@ test("zeigt einen Neustart, den ein anderes Gerät angestoßen hat, und lässt k
   // Antwortet der Pi dabei, bleibt seine Lautstärke stehen.
   await expect(page.locator(".volume")).toHaveText(/^Lautstärke \d+ %$/);
   await footerRestart(page).click();
-  await expect(panelOf(page).getByRole("button", { name: "Powerline neu starten" })).toBeDisabled();
+  await expect(panelOf(page).getByRole("button", { name: "Nur Powerline" })).toBeDisabled();
   await expect(panelOf(page)).toContainText("Der Adapter startet gerade neu.");
   // Auch am Knopf vorbei nimmt der Pi keinen zweiten an.
   const response = await page.request.post("/api/powerline", { headers: { Authorization: `Bearer ${E2E_TOKEN}` } });
@@ -163,5 +169,7 @@ test("bietet ohne Adresse des Adapters nur den Pi an", async ({ page }) => {
   await expect(page.locator(".version")).toBeVisible();
   await footerRestart(page).click();
   await expect(panelOf(page).getByRole("button")).toHaveText(["Pi neu starten", "Abbrechen"]);
+  await expect(panelOf(page)).toContainText("Die Musik hört auf, und HeyPi ist etwa eine Minute weg.");
+  await expect(panelOf(page)).not.toContainText("Adapter");
   expect(errors).toEqual([]);
 });

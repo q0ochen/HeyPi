@@ -126,6 +126,7 @@ export const answers = {
   },
   unauthorized: "Der Zugangsschlüssel für HeyPi fehlt oder stimmt nicht.",
   rebooting: "Der Pi startet neu. In etwa einer Minute ist HeyPi wieder da.",
+  rebootingWithPowerline: "Der Powerline-Adapter und der Pi starten neu. In etwa einer Minute ist HeyPi wieder da.",
   rebootUnavailable: "Neu starten ist auf diesem Pi nicht eingerichtet.",
   rebootFailed: "Den Neustart konnte ich nicht anstoßen.",
   powerlineRestarting: "Der Powerline-Adapter am Pi startet neu. HeyPi ist gleich kurz weg, meist etwa 10 Sekunden.",

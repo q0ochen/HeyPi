@@ -128,13 +128,16 @@ cmd_status() {
   printf 'HeyPi %s\n' "$version"
   state="$(unit_state heypi.service)"
   [[ $state == active ]] && ok "Dienst heypi läuft" || bad "Dienst heypi: $state"
-  systemctl is-active --quiet heypi-neustart.path && ok "Knopf „Pi neu starten“ bereit" || info "Knopf „Pi neu starten“ nicht bereit: sudo heypi update"
+  # Mit Adresse des Adapters heißen die Knöpfe „Nur Powerline“ und „Powerline und Pi“ (der startet den Adapter mit).
+  local reboot_button="Pi neu starten" adapter_set=no
+  [[ -r $ENV_FILE && -n $(env_get HEYPI_POWERLINE) ]] && adapter_set=yes reboot_button="Powerline und Pi"
+  systemctl is-active --quiet heypi-neustart.path && ok "Knopf „$reboot_button“ bereit" || info "Knopf „$reboot_button“ nicht bereit: sudo heypi update"
   if ! systemctl is-active --quiet heypi-powerline.path; then
-    info "Knopf „Powerline neu starten“ nicht bereit: sudo heypi update"
-  elif [[ -r $ENV_FILE && -z $(env_get HEYPI_POWERLINE) ]]; then
-    info "Kein Knopf „Powerline neu starten“, die Adresse des Adapters fehlt: sudo heypi powerline suchen"
+    info "Knopf „Nur Powerline“ nicht bereit: sudo heypi update"
+  elif [[ $adapter_set == no ]]; then
+    info "Kein Knopf für den Powerline-Adapter, seine Adresse fehlt: sudo heypi powerline suchen"
   else
-    ok "Knopf „Powerline neu starten“ bereit"
+    ok "Knopf „Nur Powerline“ bereit"
   fi
   state="$(unit_state music-assistant.service)"
   local image
@@ -475,7 +478,7 @@ cmd_statusseite() {
 }
 
 # ---------------------------------------------------------------------------------------------------------------
-# Powerline-Adapter am Pi (Knopf „Neustart“ → „Powerline“ in der Web-App)
+# Powerline-Adapter am Pi (Knöpfe „Nur Powerline“ und „Powerline und Pi“ unter „Neustart“ in der Web-App)
 
 # Der letzte Neustart in einer Zeile, aus der Datei, die heypi-powerline.service schreibt.
 powerline_last() {
@@ -520,6 +523,18 @@ powerline_journal() {
   while IFS= read -r line; do printf '  %s\n' "$line"; done <<< "$lines"
 }
 
+# Was der Adapter beim letzten „Powerline und Pi“ abbekam (steht im Journal von heypi-neustart.service, nur solange es das
+# Journal vom Start davor noch gibt).
+powerline_with_pi() {
+  local line
+  line="$(journalctl -u heypi-neustart.service -n 200 -o short-iso --no-pager 2> /dev/null | grep 'ERGEBNIS:' | tail -1 || true)"
+  [[ -n $line ]] || return 0
+  printf '
+Zuletzt mit dem Pi („Powerline und Pi“, %s):
+  %s
+' "${line%% *}" "${line#*ERGEBNIS: }"
+}
+
 # Prüft eine Adresse wie der Dienst: sechs Hexpaare, ein einzelnes Gerät, nicht „der Adapter am Kabel“ der Adapter selbst.
 powerline_address() {
   local normal
@@ -543,21 +558,22 @@ cmd_powerline() {
     "")
       adapter="$(env_get HEYPI_POWERLINE)"
       if [[ -z $adapter ]]; then
-        info "Keine Adresse eingetragen, darum kein Knopf „Powerline“ in der Web-App – suchen: sudo heypi powerline suchen"
+        info "Keine Adresse eingetragen: In der Web-App steht nur „Pi neu starten“, ohne den Adapter – suchen: sudo heypi powerline suchen"
         return
       fi
       ok "Adapter: $adapter"
-      systemctl is-active --quiet heypi-powerline.path && ok "Knopf „Powerline neu starten“ bereit" || bad "Knopf „Powerline neu starten“ nicht bereit: sudo heypi update"
+      systemctl is-active --quiet heypi-powerline.path && ok "Knopf „Nur Powerline“ bereit" || bad "Knopf „Nur Powerline“ nicht bereit: sudo heypi update"
       powerline_last
       printf '\nGefragt nach der Version (ändert nichts):\n'
       HEYPI_POWERLINE="$adapter" "$POWERLINE_PROGRAM" probe | sed 's/^/  /' || true
       powerline_journal
+      powerline_with_pi
       printf '\nNeu starten: sudo heypi powerline neustart · Adresse neu suchen: sudo heypi powerline suchen · Knopf weg: sudo heypi powerline aus\n'
       ;;
     suchen)
       adapter="$("$POWERLINE_PROGRAM" suchen 2> /dev/null)" || fail "Am Kabel antwortet kein Powerline-Adapter. Hängt er gerade, nach seinem Neustart noch einmal versuchen."
       powerline_save "$adapter"
-      ok "Adapter $adapter eingetragen – in der Web-App steht unter „Neustart“ jetzt auch „Powerline“"
+      ok "Adapter $adapter eingetragen – unter „Neustart“ in der Web-App jetzt „Nur Powerline“ und „Powerline und Pi“"
       ;;
     neustart)
       [[ -n $(env_get HEYPI_POWERLINE) ]] || fail "Keine Adresse eingetragen: sudo heypi powerline suchen"
@@ -568,7 +584,7 @@ cmd_powerline() {
       ;;
     aus)
       powerline_save ""
-      ok "Kein Knopf „Powerline“ mehr in der Web-App (wieder: sudo heypi powerline suchen)"
+      ok "In der Web-App wieder nur „Pi neu starten“, ohne den Adapter (wieder: sudo heypi powerline suchen)"
       ;;
     *)
       adapter="$(powerline_address "$value")" || fail "Das ist keine Adresse eines Adapters wie 02:00:5E:10:00:01: $value"

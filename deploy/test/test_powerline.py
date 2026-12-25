@@ -243,6 +243,108 @@ class Neustart(unittest.TestCase):
         self.assertGreaterEqual(pi.uhr.t - adapter.neustarts[0][0], pl.ANS_KABEL)
 
 
+class Anstossen(unittest.TestCase):
+    """„Powerline und Pi“: nur „neu starten“ schicken, gleich danach startet der Pi neu."""
+
+    def lauf(self, **einstellungen):
+        uhr = Uhr()
+        adapter = Adapter(uhr, **{k: v for k, v in einstellungen.items() if k in ("wege", "antwort")})
+        pi = Pi(adapter, uhr, **{k: v for k, v in einstellungen.items() if k in ("verbunden",)})
+        pi.heim = mock.Mock(side_effect=AssertionError("kein heim"))
+        pi.adresse_am_kabel = mock.Mock(side_effect=AssertionError("braucht es nicht"))
+        with mock.patch("sys.stdout"):
+            ausgang = pl.anstossen(ADAPTER, pi)
+        return ausgang, adapter, uhr
+
+    def test_schickt_und_endet_gleich_nach_der_bestaetigung(self):
+        ausgang, adapter, uhr = self.lauf()
+        self.assertEqual(ausgang, {"zustand": "geschickt", "weg": "kabel"})
+        self.assertEqual([w for _, w in adapter.neustarts], ["kabel"])
+        # Erst 1,5 s für die Antwort von HeyPi, dann kein Warten, bis der Adapter wieder da ist.
+        self.assertGreaterEqual(adapter.neustarts[0][0], pl.ANTWORTZEIT)
+        self.assertLess(uhr.t, pl.ANTWORTZEIT + 0.1)
+
+    def test_haengt_das_kabel_geht_es_ueber_das_wlan(self):
+        ausgang, adapter, uhr = self.lauf(wege=("wlan",), verbunden=("kabel", "wlan"))
+        self.assertEqual(ausgang, {"zustand": "geschickt", "weg": "wlan"})
+        self.assertEqual([w for _, w in adapter.neustarts], ["wlan"])
+        self.assertLess(uhr.t, pl.ANTWORTZEIT + 2.5)
+
+    def test_antwortet_er_nicht_wird_nichts_geschickt(self):
+        ausgang, adapter, uhr = self.lauf(wege=(), verbunden=("kabel", "wlan"))
+        self.assertEqual(ausgang, {"zustand": "keine-antwort"})
+        self.assertEqual(adapter.neustarts, [])
+        self.assertLessEqual(uhr.t, pl.ANTWORTZEIT + 4.1)
+
+    def test_ablehnen_und_keine_bestaetigung(self):
+        self.assertEqual(self.lauf(antwort=3)[0], {"zustand": "abgelehnt", "weg": "kabel", "kennziffer": 3})
+        ausgang, _, uhr = self.lauf(antwort=None)
+        self.assertEqual(ausgang, {"zustand": "unbestaetigt", "weg": "kabel"})
+        self.assertLessEqual(uhr.t, pl.ANTWORTZEIT + 2.1)
+
+    def test_auch_im_schlimmsten_fall_unter_der_grenze_des_dienstes(self):
+        # Kabel taub, über das WLAN antwortet er, bestätigt aber nicht: 1,5 + 2 + 2 Sekunden, dazu die Antwort über WLAN.
+        ausgang, _, uhr = self.lauf(wege=("wlan",), verbunden=("kabel", "wlan"), antwort=None)
+        self.assertEqual(ausgang["zustand"], "unbestaetigt")
+        self.assertLess(uhr.t, 8)
+
+    def auftrag(self, system, umgebung):
+        with mock.patch.dict(os.environ, umgebung, clear=True), mock.patch("sys.stdout") as aus, mock.patch("sys.stderr"), mock.patch.object(pl.signal, "signal"):
+            code = pl.anstossen_auftrag(system)
+        return code, "".join(c.args[0] for c in aus.write.call_args_list)
+
+    def test_endet_immer_mit_0_und_schreibt_keine_zustandsdatei(self):
+        ordner = tempfile.mkdtemp()
+        stand = os.path.join(ordner, "stand.json")
+        uhr = Uhr()
+        for umgebung, erwartet in [
+            ({"HEYPI_POWERLINE": ADAPTER}, "geschickt und bestätigt, jetzt startet der Pi neu"),
+            ({}, "Kein Powerline-Adapter eingetragen"),
+            ({"HEYPI_POWERLINE": "kein Adapter"}, "Kein Powerline-Adapter eingetragen"),
+        ]:
+            code, ausgabe = self.auftrag(Pi(Adapter(uhr), uhr), {**umgebung, "HEYPI_POWERLINE_STAND": stand, "STATE_DIRECTORY": ordner})
+            self.assertEqual(code, 0)
+            self.assertIn(erwartet, ausgabe)
+        kaputt = mock.Mock()
+        kaputt.oeffnen.side_effect = OSError("kaputt")
+        code, ausgabe = self.auftrag(kaputt, {"HEYPI_POWERLINE": ADAPTER})
+        self.assertEqual(code, 0)
+        self.assertIn("FEHLER OSError, der Pi startet trotzdem neu", ausgabe)
+        self.assertEqual(os.listdir(ordner), [])
+
+
+class AnstossenAlsProzess(unittest.TestCase):
+    """Das echte Programm als eigener Prozess, wie es timeout aufruft."""
+
+    def test_endet_beim_ende_signal_von_timeout_gleich_und_mit_0(self):
+        import signal
+        import subprocess
+        import time
+
+        # Lange Wartezeit vor dem Fragen, damit das Ende-Signal mitten hineinfällt; Sockets braucht es so nicht.
+        start = (
+            "import importlib.machinery, importlib.util, sys\n"
+            f"lader = importlib.machinery.SourceFileLoader('pl', {PROGRAMM!r})\n"
+            "pl = importlib.util.module_from_spec(importlib.util.spec_from_loader('pl', lader))\n"
+            "lader.exec_module(pl)\n"
+            "pl.ANTWORTZEIT = 30\n"
+            "sys.exit(pl.main(['heypi-powerline', 'anstossen']))\n"
+        )
+        umgebung = {"PATH": "/usr/bin:/bin", "HEYPI_POWERLINE": ADAPTER}
+        p = subprocess.Popen([sys.executable, "-I", "-c", start], env=umgebung, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            time.sleep(0.8)
+            beginn = time.monotonic()
+            p.send_signal(signal.SIGTERM)
+            ausgabe, fehler = p.communicate(timeout=5)
+        finally:
+            p.kill()
+        self.assertEqual(p.returncode, 0, fehler)
+        self.assertLess(time.monotonic() - beginn, 1)
+        self.assertIn("gleich danach der Pi", ausgabe)
+        self.assertIn("ERGEBNIS: Zeit abgelaufen, abgebrochen; der Pi startet trotzdem neu.", ausgabe)
+
+
 class Adresse(unittest.TestCase):
     def test_nimmt_nur_einzeladressen(self):
         self.assertEqual(pl.adresse(" 02:00:5e:10:00:01 "), ADAPTER)
@@ -460,12 +562,14 @@ class Ergebnis(unittest.TestCase):
 
     def test_jeder_ausgang_ist_einer_den_heypi_kennt(self):
         # packages/core/src/powerline.ts: POWERLINE_OUTCOMES
-        kern = (open(os.path.join(HIER, "..", "..", "packages", "core", "src", "powerline.ts"), encoding="utf-8")).read()
+        with open(os.path.join(HIER, "..", "..", "packages", "core", "src", "powerline.ts"), encoding="utf-8") as datei:
+            kern = datei.read()
         bekannt = kern.split("POWERLINE_OUTCOMES = [", 1)[1].split("]", 1)[0]
         for zustand in ["geklappt", "nicht-zurueck", "nicht-neu-gestartet", "keine-antwort", "fehler", "nicht-eingerichtet", "abgebrochen"]:
             self.assertIn(f'"{zustand}"', bekannt)
         schritte = kern.split("POWERLINE_STEPS = [", 1)[1].split("]", 1)[0]
-        programm = open(PROGRAMM, encoding="utf-8").read()
+        with open(PROGRAMM, encoding="utf-8") as datei:
+            programm = datei.read()
         for schritt in ["fragt", "startet", "wartet", "kabel"]:
             self.assertIn(f'"{schritt}"', schritte)
             self.assertIn(f'schritt="{schritt}"', programm)
